@@ -16,6 +16,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ApiError, NetworkError } from '@/api/client';
 import type { Invoice, ShareLink } from '@/api/types';
 import { sellPackage } from '@/features/billing';
+import { markInvoiceShared } from '@/features/onboarding';
 import { useApp } from '@/state/app';
 import {
   Avatar, Banner, Body, Button, Card, FieldRow, HStack, IconBubble, Section, Segmented, T, VStack,
@@ -25,7 +26,7 @@ import { space } from '@/ui/theme';
 
 export default function SellPackageScreen() {
   const { client, name } = useLocalSearchParams<{ client: string; name?: string }>();
-  const { api, account, sync, syncNow, touch } = useApp();
+  const { api, db, account, sync, syncNow, touch } = useApp();
   const router = useRouter();
 
   const currency = account?.currency ?? 'EUR';
@@ -67,10 +68,16 @@ export default function SellPackageScreen() {
 
   const shareLink = async () => {
     if (!issued?.share) return;
-    await Share.share({
+    const result = await Share.share({
       message: `Here's your invoice ${issued.invoice.number ?? ''} — it has my bank details on it. ${issued.share.url}`.trim(),
       url: issued.share.url,
     });
+    // Ticks "Share an invoice" off the set-up checklist. Android cannot say
+    // whether the sheet was used, only that it opened, and that is enough.
+    if (db && result.action !== Share.dismissedAction) {
+      await markInvoiceShared(db);
+      touch();
+    }
   };
 
   if (issued) {

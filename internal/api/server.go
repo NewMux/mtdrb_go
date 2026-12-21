@@ -149,15 +149,21 @@ func (s *Server) routes(deps Deps) chi.Router {
 
 					// Money endpoints carry idempotency, so the offline outbox
 					// can retry a payment without recording it twice.
+					//
+					// The practice set-up the app does on first run (its payment
+					// details, first place and first offer) carries it too: the
+					// wizard queues those requests when there is no signal and
+					// sends them later, and a retry after a lost response must
+					// not leave two IBANs or a refused duplicate place behind.
 					trainer.Group(func(m chi.Router) {
 						m.Use(httpx.Idempotent(s.pool))
 						m.Mount("/invoices", deps.Billing.InvoiceRoutes())
+						m.Mount("/payment-methods", deps.Billing.PaymentMethodRoutes())
+						m.Mount("/locations", deps.Catalog.LocationRoutes())
+						m.Mount("/package-offers", deps.Catalog.OfferRoutes())
 					})
-					trainer.Mount("/payment-methods", deps.Billing.PaymentMethodRoutes())
 					trainer.Mount("/receivables", deps.Billing.ReceivablesRoutes())
 					trainer.Mount("/programs", deps.Programming.ProgramRoutes())
-					trainer.Mount("/locations", deps.Catalog.LocationRoutes())
-					trainer.Mount("/package-offers", deps.Catalog.OfferRoutes())
 
 					// Trainer-only: it carries revenue and receivables, which a
 					// portal client must never see.

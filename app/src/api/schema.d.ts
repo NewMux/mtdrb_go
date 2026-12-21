@@ -965,7 +965,15 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -1170,7 +1178,15 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -3060,7 +3076,15 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
                 path?: never;
                 cookie?: never;
             };

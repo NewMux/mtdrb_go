@@ -78,6 +78,21 @@ const ymd = (d: Date) => localDay(d);
  * the person did last time rather than wiping it.
  */
 export async function seedDemo(db: Database): Promise<void> {
+  // The practice's own row, set up two months ago: the set-up wizard (opened
+  // from Settings) starts from it, and the calendar draws its hours. Outside
+  // the early return so a browser seeded before it existed gains it too.
+  await db.execute(
+    `INSERT OR IGNORE INTO settings (id, business_name, currency, timezone, country, language, week_start,
+       working_hours, buffer_minutes, low_balance_threshold, plan, plan_status, vat_registered,
+       vat_rate_bp, prices_include_vat, onboarded_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'en', 1, ?, 15, 2, 'pro', 'active', 0, 0, 1, ?, ?)`,
+    [
+      DEMO_ACCOUNT.tenant_id, 'Rivera Strength', DEMO_ACCOUNT.currency, 'Europe/Dublin', 'IE',
+      JSON.stringify(Object.fromEntries(['1', '2', '3', '4', '5'].map((d) => [d, [['06:30', '20:00']]]))),
+      new Date(Date.now() - 60 * 86_400_000).toISOString(), new Date().toISOString(),
+    ],
+  );
+
   const existing = await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM clients');
   if ((existing?.n ?? 0) > 0) return;
 

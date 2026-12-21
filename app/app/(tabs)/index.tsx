@@ -18,16 +18,19 @@ import { useFocusEffect, useRouter } from 'expo-router';
 
 import { markAttendance } from '@/features/actions';
 import { nudges, weekGlance, type Nudge } from '@/features/insights';
+import { dismissChecklist, setupChecklist, type ChecklistKey } from '@/features/onboarding';
 import { nextSession } from '@/features/programs';
 import { todaysRoster, type RosterEntry } from '@/features/queries';
 import { openOrStartWorkout } from '@/features/workflow';
 import type { AttendanceStatus } from '@/api/types';
+import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import { Ring } from '@/ui/charts';
 import {
-  Avatar, Button, Card, EmptyState, HStack, IconButton, IconTile, ListRow, Page, Section,
+  Avatar, Button, Card, EmptyState, HStack, IconButton, IconTile, ListRow, Page, ProgressBar, Section,
   Spacer, Stat, StatGrid, T, Tag, tap, VStack,
 } from '@/ui/components';
+import { Icon } from '@/ui/icon';
 import { ActionSheet } from '@/ui/sheet';
 import { SyncBadge } from '@/ui/sync-badge';
 import { clockTime } from '@/ui/format';
@@ -149,6 +152,8 @@ export default function TodayScreen() {
           </VStack>
         </HStack>
       </Card>
+
+      <SetupCard />
 
       {(tips.data ?? []).length > 0 ? (
         <Section
@@ -284,6 +289,70 @@ export default function TodayScreen() {
         ] : []}
       />
     </Page>
+  );
+}
+
+const CHECKLIST_ICON: Record<ChecklistKey, IconName> = {
+  client: 'personAdd', goal: 'target', programme: 'programs', booking: 'calendar', package: 'cart', invoice: 'share',
+};
+
+/**
+ * "Get set up": the first week of a practice as six things to do, from the
+ * local mirror, so it ticks itself off the moment the trainer acts. Hidden
+ * once dismissed; when everything is done it says so and offers to go.
+ */
+function SetupCard() {
+  const { db, touch } = useApp();
+  const { t } = useT();
+  const router = useRouter();
+  const { c } = useTheme();
+  const list = useQuery((database) => setupChecklist(database), []);
+  useFocusEffect(useCallback(() => { list.reload(); }, [list.reload]));
+
+  const data = list.data;
+  if (!data || data.dismissed) return null;
+  const complete = data.done === data.total;
+
+  const dismiss = async () => {
+    if (!db) return;
+    await dismissChecklist(db);
+    touch();
+  };
+  const open = (key: ChecklistKey) => {
+    switch (key) {
+      case 'client': router.push('/client/new'); break;
+      case 'goal': router.push('/clients'); break;
+      case 'programme': router.push('/programs'); break;
+      case 'booking': router.push('/session/new'); break;
+      case 'package':
+      case 'invoice': router.push({ pathname: '/client/pick', params: { next: 'sell' } }); break;
+    }
+  };
+
+  return (
+    <Section title={t('checklist.title')} action={t('checklist.dismiss')} onAction={() => { void dismiss(); }}>
+      <View style={{ padding: space.lg, gap: space.sm }}>
+        <HStack justify="space-between">
+          <T variant="subhead" weight="600">{complete ? t('checklist.allDone') : t('checklist.progress', { done: data.done, total: data.total })}</T>
+          <T variant="subhead" tone="label2">{`${Math.round((data.done / data.total) * 100)}%`}</T>
+        </HStack>
+        <ProgressBar value={data.done / data.total} hue={complete ? 'green' : 'tint'} />
+        {complete ? <T variant="footnote" tone="label2">{t('checklist.allDoneBody')}</T> : null}
+      </View>
+      {complete ? null : data.items.map((item) => (
+        <ListRow
+          key={item.key}
+          leading={item.done
+            ? <Icon name="checkCircle" size={26} color={c.green} />
+            : <IconTile icon={CHECKLIST_ICON[item.key]} hue="tint" />}
+          title={t(`checklist.items.${item.key}.title`)}
+          titleTone={item.done ? 'label3' : 'label'}
+          subtitle={item.done ? undefined : t(`checklist.items.${item.key}.hint`)}
+          accessibilityLabel={item.done ? `${t(`checklist.items.${item.key}.title`)}, ${t('common.done')}` : undefined}
+          onPress={item.done ? undefined : () => open(item.key)}
+        />
+      ))}
+    </Section>
   );
 }
 

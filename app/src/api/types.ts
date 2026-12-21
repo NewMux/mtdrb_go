@@ -30,6 +30,7 @@ export const ErrorCode = {
   IdempotencyMismatch: 'idempotency_key_reused',
   SessionCancelled: 'session_cancelled',
   StaleProgram: 'stale_program',
+  EmailTaken: 'email_taken',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

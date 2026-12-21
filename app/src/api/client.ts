@@ -97,6 +97,14 @@ export class ApiClient {
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
+  /**
+   * An absolute address on the API's host, for the pages the server serves
+   * to a browser — the terms and the privacy policy.
+   */
+  url(path: string): string {
+    return this.options.baseUrl + path;
+  }
+
   async request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json';

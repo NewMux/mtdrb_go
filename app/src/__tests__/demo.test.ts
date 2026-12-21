@@ -1,6 +1,7 @@
 import { MemoryDatabase } from './support';
 import { migrate } from '@/db/migrate';
-import { seedDemo } from '@/demo/seed';
+import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
+import { needsSetup, setupChecklist } from '@/features/onboarding';
 import { localDay } from '@/lib/day';
 
 /**
@@ -26,6 +27,24 @@ describe('the demo device', () => {
     // Seeding again is a no-op, as it is on every launch of the demo.
     await seedDemo(db);
     expect((await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM clients'))?.n).toBe(clients?.n);
+    db.close();
+  });
+
+  it('is a practice already set up, with the set-up checklist part done', async () => {
+    const db = new MemoryDatabase({ baseOnly: true });
+    await migrate(db);
+    await seedDemo(db);
+
+    const settings = await db.selectOne<{ business_name: string; onboarded_at: string | null }>(
+      'SELECT business_name, onboarded_at FROM settings',
+    );
+    expect(settings?.business_name).toBe('Rivera Strength');
+    expect(settings?.onboarded_at).not.toBeNull();
+    expect(await needsSetup(db, { ...DEMO_ACCOUNT, role: 'owner' })).toBe(false);
+
+    // Everything but sharing an invoice, which needs a server to make the link.
+    const list = await setupChecklist(db);
+    expect(list.items.filter((i) => !i.done).map((i) => i.key)).toEqual(['invoice']);
     db.close();
   });
 });

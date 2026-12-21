@@ -11,6 +11,7 @@ import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 
+import { useT } from '@/i18n';
 import { DEMO, useApp } from '@/state/app';
 import { Avatar, Body, HStack, ListRow, Section, Segmented, T, VStack } from '@/ui/components';
 import { ActionSheet } from '@/ui/sheet';
@@ -19,7 +20,10 @@ import { space } from '@/ui/theme';
 
 export default function SettingsScreen() {
   const { account, prefs, setPrefs, sync, signOut } = useApp();
+  const { t } = useT();
   const router = useRouter();
+  // Setting the practice up is the owner's; the demo shows it too.
+  const canSetUp = DEMO || account?.role === 'owner';
   const status = describe(sync);
 
   const [confirming, setConfirming] = useState(false);
@@ -41,6 +45,19 @@ export default function SettingsScreen() {
           </HStack>
         </View>
       </Section>
+
+      {canSetUp ? (
+        <Section>
+          <ListRow
+            first
+            icon="sparkles"
+            hue="indigo"
+            title={t('onboarding.rerun')}
+            subtitle={t('onboarding.rerunHint')}
+            onPress={() => router.push({ pathname: '/onboarding', params: { from: 'settings' } })}
+          />
+        </Section>
+      ) : null}
 
       <Section title="Appearance">
         <View style={{ padding: space.lg, gap: space.md }}>

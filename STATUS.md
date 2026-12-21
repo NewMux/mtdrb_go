@@ -25,8 +25,8 @@ leaves:
   database.
 - **An app that is the v2 redesign without main's app features.** Main's
   screens were built on its design system and could not come across. Their
-  server endpoints are all here; the app does not call them yet:
-  onboarding, the settings pages (business, VAT, working hours, security,
+  server endpoints are all here; apart from onboarding (now rebuilt, see
+  "First-run onboarding" below) the app does not call them yet: the settings pages (business, VAT, working hours, security,
   two-step sign-in, devices), delete account, privacy and terms links,
   forgot password and the code step at sign-in, locations, the price list,
   Arabic and right to left, and the recorded demo. Only
@@ -42,13 +42,13 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 290 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 176 offline (the day tests in two time zones), plus 8 against a live server |
+| Server tests | 291 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 201 offline (the day tests in two time zones), plus 8 against a live server |
 | Production Go | ~21,000 lines |
 | Test Go | ~11,900 lines |
 | Migrations | 17, each verified to roll back and reapply |
 | Tables | 40, every one under forced row-level security |
-| Client routes | 23, on Expo SDK 54 |
+| Client routes | 26, on Expo SDK 54 |
 
 ### What the merge leaves open
 
@@ -69,6 +69,61 @@ Each of these is scheduled; none is new, but the merge makes them matter.
 5. **`session.book` from the device carries no location.** The server
    accepts `location_id` on the REST route; the sync operation does not pass
    it yet.
+
+---
+
+## First-run onboarding (2026-12-21)
+
+A new trainer no longer lands on an empty Today in UTC with invoice links
+that carry no bank details.
+
+- **Welcome.** Signed out, the app opens on three swipeable pages
+  (programmes in minutes, never train for free by accident, look
+  professional to clients) with page dots, Get Started and I Have an
+  Account (`app/app/welcome.tsx`). A demo build (`EXPO_PUBLIC_DEMO=1`)
+  opens there too and offers Explore with Sample Data instead, since it has
+  no server to sign up with; signing out of the demo returns to it.
+- **Sign-up is its own screen**, split from sign-in (`app/app/sign-up.tsx`):
+  name, email and password with a strength hint (the server's 12-character
+  minimum is the only hard rule), then the practice's name, with the terms
+  and privacy links the server serves. It sends the device's zone and the
+  country's currency, as before.
+- **Practice set-up wizard** (`app/app/onboarding.tsx`), eight full-screen
+  pages with Step N of 8, Back and Skip (all but the practice's name can be
+  skipped): practice name, country, currency (until money is recorded) and
+  time zone; VAT registration, TRN (checked per country), rate and whether
+  prices include it; working hours per weekday; the first location; the
+  first price-list offer; the bank details and note printed on invoices
+  (IBAN checked with its mod-97 digits); kg or lb; and the first client.
+  Finishing posts `/v1/settings/onboarded` and syncs. The root gate
+  (`gateRoute`, `needsSetup` in `app/src/features/onboarding.ts`) keeps an
+  owner on it while their practice is not set up — known at once on the
+  device that signed up, and from the mirrored `settings.onboarded_at`
+  elsewhere — and Settings → Practice Set-Up opens it again.
+- **Works offline after sign-up.** Each answer is queued on the device and
+  sent at once with signal, otherwise by the next sync (`flushSetup`, run
+  before every sync). Settings answers fold into one patch and reach the
+  mirrored settings row immediately; the server's refusals (a TRN it will
+  not take, a locked currency) are shown on the page they belong to. The
+  first client is an ordinary offline `client.create`. The queue and the
+  wizard's answers belong to the practice: `forgetPractice` clears them.
+- **Retry-safe set-up endpoints.** `POST /v1/payment-methods`,
+  `/v1/locations` and `/v1/package-offers` now take an `Idempotency-Key`
+  like the invoice routes, so a queued request retried after a lost answer
+  does not leave two IBANs or a refused duplicate place
+  (`TestSetUpRequestsAreSafeToRetry`).
+- **"Get Set Up" checklist on Today**: add a client, set a client's goal,
+  assign a program, book a session, sell a package, share an invoice, with
+  progress, each one tap from where it is done, hideable. It is computed from
+  the local mirror; a goal is the new-client form's "Goal:" note until client
+  goals are records of their own, and a shared invoice is remembered by the
+  device that shared it (the share token never reaches a device).
+- **Tests**: `app/src/__tests__/onboarding.test.ts` (the gate, the queue
+  online, offline, refused and retried, the checklist, IBAN, TRN and
+  password checks) and the demo's seeded, already set-up practice.
+
+Not in this slice: forgot password (with the account screens), contact
+import for the first client, and a language choice (with Arabic).
 
 ---
 
@@ -641,8 +696,8 @@ In order. The product decisions they follow are in
    cursor and rows committed out of order, `program.save` pruning blocks a
    device never saw.
 3. ~~**App data correctness**~~ done.
-4. **Onboarding**, in the iOS 27 idiom, on main's `/v1/settings` and
-   `/v1/settings/onboarded`, with a set-up checklist on Today.
+4. ~~**Onboarding**~~ done: welcome, sign-up, the set-up wizard and the
+   checklist on Today.
 5. **Client goals** (lose weight, build muscle, get stronger…) with progress
    from the log and measurements.
 6. **Intake** (PAR-Q, waiver, starting measurements), client edit and archive.

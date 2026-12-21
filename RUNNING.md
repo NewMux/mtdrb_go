@@ -145,9 +145,14 @@ Roughly ten minutes, and it exercises the ledger end to end.
 
 ### Journey A — a session becomes revenue
 
-1. **Create an account.** *Start a New Practice*, any email and password.
-   Signup seeds your chart of accounts, 66 exercises and three session types
-   (1-on-1, Duo, Assessment), so nothing is empty.
+1. **Create an account.** On the welcome pages, *Get Started*: your name,
+   any email and a password of at least 12 characters, then the practice's
+   name. Signup seeds your chart of accounts, 66 exercises and three session
+   types (1-on-1, Duo, Assessment), so nothing is empty. The set-up wizard
+   follows (country and currency, VAT, hours, a place, a price-list offer,
+   bank details, units, a first client); skip any page but the first. With
+   the API stopped it still finishes: the answers wait on the device and go
+   with the next sync. Today then shows the *Get Set Up* checklist.
 2. **Add a client.** Clients → *Add client*. They exist the instant you save,
    with or without signal.
 3. **Sell them a package.** Open the client → *Sell a package*. Ten sessions at
@@ -236,7 +241,9 @@ cd app
 EXPO_PUBLIC_DEMO=1 npx expo start
 ```
 
-Every launch seeds the device with a practice that has some history in it:
+It opens on the welcome pages; *Explore with Sample Data* goes in (and
+signing out comes back). Every launch seeds the device with a practice that
+has some history in it:
 eight clients, a busy week on the calendar, six weeks of lifts trending up,
 programmes from the nine templates, packs and invoices, someone out of
 sessions and someone gone quiet. It never calls the network. Useful for

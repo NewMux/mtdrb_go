@@ -51,6 +51,11 @@ const COUNTRY_CURRENCY: Record<string, string> = {
   EE: 'EUR', LV: 'EUR', LT: 'EUR', HR: 'EUR',
 };
 
+/** The currency a country keeps its books in, or undefined for one we do not list. */
+export function currencyForCountry(country: string | null | undefined): string | undefined {
+  return country ? COUNTRY_CURRENCY[country.toUpperCase()] : undefined;
+}
+
 /** The region of a BCP 47 tag: "en-BH" and "ar-Arab-KW" give BH and KW. */
 function regionOf(locale: string | undefined): string | undefined {
   if (!locale) return undefined;

@@ -23,6 +23,7 @@ import { deviceTimeZone } from '@/lib/locale';
 import { secureTokens } from '@/auth/tokens';
 import { synchronise, type SyncReport } from '@/sync/engine';
 import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
+import { flushSetup, markSetupNeeded } from '@/features/onboarding';
 import * as outbox from '@/sync/outbox';
 
 /** How often a foregrounded app tries to drain the outbox. */
@@ -40,6 +41,11 @@ export const DEMO = process.env.EXPO_PUBLIC_DEMO === '1';
 
 const ACCOUNT_KEY = 'auth.account';
 const PREFS_KEY = 'ui.prefs';
+/**
+ * Set once someone has chosen "Explore with Sample Data" in a demo build. Not
+ * under auth.* or sync.*: the demo practice is not a real one to forget.
+ */
+const DEMO_ENTERED_KEY = 'demo.entered';
 
 /**
  * Device-local preferences.
@@ -95,6 +101,16 @@ interface AppContextValue {
   signIn: (email: string, password: string, options?: { discardUnsent?: boolean }) => Promise<void>;
   signUp: (input: SignUpInput, options?: { discardUnsent?: boolean }) => Promise<void>;
   signOut: () => Promise<void>;
+  /**
+   * Opens the sample practice. Only a demo build has one; the welcome pages
+   * offer it there and nowhere else.
+   */
+  enterDemo: () => Promise<void>;
+  /**
+   * Changes the stored account after the server changed what it describes —
+   * the practice's currency, set during set-up before any money exists.
+   */
+  updateAccount: (patch: Partial<Pick<Account, 'currency' | 'display_name'>>) => Promise<void>;
   syncNow: () => Promise<SyncReport | null>;
   prefs: Prefs;
   setPrefs: (patch: Partial<Prefs>) => void;
@@ -189,9 +205,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       if (DEMO) {
         await seedDemo(database);
+        const entered = await getMeta(database, DEMO_ENTERED_KEY);
         if (cancelled) return;
         setDb(database);
-        setAccount(DEMO_ACCOUNT);
+        // The welcome pages first, the way a real first launch looks; once
+        // the visitor has gone in, a reload goes straight back in.
+        if (entered) setAccount(DEMO_ACCOUNT);
         await refreshCounts(database);
         setReady(true);
         return;
@@ -232,7 +251,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     setSync((s) => ({ ...s, running: true, error: null }));
+    // The practice set-up answered offline goes first: the settings it
+    // carries (the zone, the currency) are what the pull that follows should
+    // already reflect.
+    const setup = await flushSetup(db, api).catch(() => null);
     const report = await synchronise(db, api);
+    if (!report.error && setup?.refused.length) {
+      report.error = setup.refused[0]!.error.message;
+    }
     const at = new Date().toISOString();
     if (!report.offline) await setMeta(db, LAST_SYNC_KEY, at);
 
@@ -287,7 +313,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * whose outbox belongs to someone else — and the question goes to the
    * screen.
    */
-  const enter = useCallback(async (next: Account, discardUnsent: boolean) => {
+  const enter = useCallback(async (next: Account, discardUnsent: boolean, newPractice = false) => {
     // The sign-in screen is shown only once the database is open.
     if (!db) throw new Error('local storage is not open yet');
     let outcome: 'kept' | 'wiped';
@@ -302,6 +328,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await refreshCounts(db);
       touch();
     }
+    // Before the account is published, so the root gate's first look at it
+    // already sends the owner of a brand-new practice to set it up.
+    if (newPractice) await markSetupNeeded(db);
     await persistAccount(next);
   }, [db, api, persistAccount, refreshCounts, touch]);
 
@@ -319,7 +348,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!db) throw new Error('local storage is not open yet');
     await checkNewPractice(db, options);
     const session = await api.signup({ ...input, ...(timezone ? { timezone } : {}) });
-    await enter(session.account, options.discardUnsent === true);
+    await enter(session.account, options.discardUnsent === true, true);
   }, [api, db, enter]);
 
   /**
@@ -335,10 +364,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * again. With no signal that cannot happen, and signing out still does.
    */
   const signOut = useCallback(async () => {
-    if (!DEMO) await api.logout().catch(() => undefined);
+    if (DEMO) {
+      if (db) await db.execute('DELETE FROM meta WHERE key = ?', [DEMO_ENTERED_KEY]);
+      setAccount(null);
+      return;
+    }
+    await api.logout().catch(() => undefined);
     await secureTokens.clear();
     await persistAccount(null);
-  }, [api, persistAccount]);
+  }, [api, db, persistAccount]);
+
+  const enterDemo = useCallback(async () => {
+    if (!DEMO || !db) return;
+    await setMeta(db, DEMO_ENTERED_KEY, new Date().toISOString());
+    setAccount(DEMO_ACCOUNT);
+  }, [db]);
+
+  const updateAccount = useCallback(async (patch: Partial<Pick<Account, 'currency' | 'display_name'>>) => {
+    if (!account) return;
+    const next = { ...account, ...patch };
+    if (DEMO) { setAccount(next); return; }
+    await persistAccount(next);
+  }, [account, persistAccount]);
 
   signedOut.current = () => { void persistAccount(null); };
 
@@ -351,8 +398,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [db]);
 
   const value = useMemo<AppContextValue>(
-    () => ({ db, api, account, ready, fatal, sync, revision, touch, signIn, signUp, signOut, syncNow, prefs, setPrefs }),
-    [db, api, account, ready, fatal, sync, revision, touch, signIn, signUp, signOut, syncNow, prefs, setPrefs],
+    () => ({
+      db, api, account, ready, fatal, sync, revision, touch, signIn, signUp, signOut, enterDemo, updateAccount,
+      syncNow, prefs, setPrefs,
+    }),
+    [db, api, account, ready, fatal, sync, revision, touch, signIn, signUp, signOut, enterDemo, updateAccount,
+      syncNow, prefs, setPrefs],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

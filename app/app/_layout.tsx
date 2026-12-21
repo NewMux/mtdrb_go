@@ -15,29 +15,39 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
+import { gateRoute, needsSetup } from '@/features/onboarding';
 import { I18nProvider, i18nFor } from '@/i18n';
-import { AppProvider, useApp } from '@/state/app';
+import { AppProvider, useApp, useQuery } from '@/state/app';
 import { EmptyState, IconButton } from '@/ui/components';
 import { ThemeProvider, useTheme } from '@/ui/theme';
 
 /**
- * Sends the trainer to the right place.
+ * Sends the trainer to the right place (src/features/onboarding gateRoute):
+ * the welcome pages when signed out, the set-up wizard while a new practice
+ * is still to be set up, and the app otherwise.
  *
  * Deliberately waits for `ready`: redirecting before the stored account is
  * restored would flash a login screen at someone who is signed in, every
- * single launch.
+ * single launch. And it waits for the set-up answer about *this* account, so
+ * a trainer who has just signed up is not shown Today for a frame on the way
+ * to the wizard.
  */
 function AuthGate() {
   const { ready, account } = useApp();
   const segments = useSegments();
   const router = useRouter();
+  const setup = useQuery(
+    async (database) => ({ user: account?.user_id ?? null, needed: await needsSetup(database, account) }),
+    [account],
+  );
 
   useEffect(() => {
     if (!ready) return;
-    const onSignIn = segments[0] === 'sign-in';
-    if (!account && !onSignIn) router.replace('/sign-in');
-    else if (account && onSignIn) router.replace('/');
-  }, [ready, account, segments, router]);
+    const known = setup.data !== null && setup.data.user === (account?.user_id ?? null);
+    if (account && !known) return;
+    const target = gateRoute({ account, needsSetup: known && setup.data!.needed, segment: segments[0] });
+    if (target) router.replace(target);
+  }, [ready, account, setup.data, segments, router]);
 
   return null;
 }
@@ -113,7 +123,10 @@ function Shell() {
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="welcome" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+        <Stack.Screen name="sign-up" options={{ headerShown: false }} />
+        <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="client/[id]" options={{ title: '' }} />
         <Stack.Screen name="client/new" options={{ title: 'New Client', ...sheet }} />
         <Stack.Screen name="client/pick" options={{ title: 'Choose Client', ...sheet }} />

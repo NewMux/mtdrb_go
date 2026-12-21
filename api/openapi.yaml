@@ -495,6 +495,8 @@ paths:
     post:
       tags: [Catalogue]
       summary: Add a place
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       description: The first place a practice adds is its primary. There is
         no limit on how many a practice has.
       requestBody:
@@ -584,6 +586,8 @@ paths:
     post:
       tags: [Catalogue]
       summary: Add an offer
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       description: Priced in the practice's currency. A session pack needs a
         number of sessions.
       requestBody:
@@ -1488,6 +1492,8 @@ paths:
     post:
       tags: [Invoices]
       summary: Add a settlement method
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:

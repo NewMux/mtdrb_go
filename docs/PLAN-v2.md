@@ -252,6 +252,7 @@ Each could be a later tier. Teams in particular is the natural "$40 Studio plan"
 | 7 | Intake, goals, notes, injuries, tags | Not started |
 | 8 | Share links | Not started |
 | 9 | Worker | **Partly** — main's worker merged: leader lock, idempotent claims, pack expiry at each practice's midnight, housekeeping, account purge. Recurring invoices and insights not yet |
+| 11 | First-run onboarding | **Done** — welcome pages, sign-up split from sign-in, an 8-page practice set-up wizard that works offline after sign-up, a "Get Set Up" checklist on Today |
 | 10 | Insights, templates, settings, ICS | **Server partly** — main's settings, security (two-step sign-in, devices, password reset) and account deletion endpoints merged; the iOS 27 screens for them, insights and the ICS feed not started |
 
 Money and sync defects found in the audit are **fixed**: replayed operations
