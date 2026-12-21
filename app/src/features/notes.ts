@@ -18,7 +18,8 @@ import type { Database } from '@/db/types';
 import type { Hue } from '@/ui/theme';
 import { localDay } from '@/lib/day';
 import { newId } from '@/lib/id';
-import { act, parseTagIds } from './actions';
+import { act, parseTagIds, setClientTags } from './actions';
+import type { ProgramTemplate } from './library';
 import { getProgram } from './programs';
 
 /* ───────────────────────────── notes ───────────────────────────── */
@@ -181,6 +182,11 @@ export const SUGGESTED_AVOID: Record<BodyArea, MovementPattern[]> = {
   ankle_foot: ['lunge', 'conditioning', 'olympic'],
   other: [],
 };
+
+/** Whether these are still the patterns the area suggests, in any order. */
+export function isSuggestedAvoid(area: BodyArea, patterns: readonly MovementPattern[]): boolean {
+  return [...patterns].sort().join() === [...SUGGESTED_AVOID[area]].sort().join();
+}
 
 export interface Injury {
   id: string;
@@ -409,6 +415,22 @@ export async function programWarnings(db: Database, clientId: string, programId:
   return names;
 }
 
+/**
+ * The same warning for a starter template that has not been copied yet, by
+ * the names it would be matched to the library under.
+ */
+export async function templateWarnings(db: Database, clientId: string, template: ProgramTemplate): Promise<string[]> {
+  const library = await db.select<{ id: string; name: string }>(`SELECT id, name FROM exercises WHERE archived_at IS NULL`);
+  const byName = new Map(library.map((e) => [e.name.toLowerCase(), e]));
+  const used = new Map<string, string>();
+  for (const e of template.days.flatMap((d) => d.exercises)) {
+    const match = byName.get(e.name.toLowerCase());
+    if (match) used.set(match.id, match.name);
+  }
+  const warnings = await exerciseWarnings(db, clientId, [...used.keys()]);
+  return [...used].filter(([id]) => warnings.has(id)).map(([, name]) => name);
+}
+
 /* ───────────────────────────── tags ───────────────────────────── */
 
 export interface TagRow {
@@ -430,6 +452,17 @@ export async function clientTags(db: Database, clientId: string): Promise<TagRow
   const ids = new Set(parseTagIds(row?.tag_ids));
   if (ids.size === 0) return [];
   return (await listTags(db)).filter((t) => ids.has(t.id));
+}
+
+/**
+ * Puts a tag on a client or takes it off. The set travels whole, so it is
+ * read from the device at the moment of the tap: two quick taps on a stale
+ * screen would otherwise drop the first tag.
+ */
+export async function toggleClientTag(db: Database, clientId: string, tagId: string): Promise<void> {
+  const row = await db.selectOne<{ tag_ids: string | null }>(`SELECT tag_ids FROM clients WHERE id = ?`, [clientId]);
+  const current = parseTagIds(row?.tag_ids);
+  await setClientTags(db, clientId, current.includes(tagId) ? current.filter((x) => x !== tagId) : [...current, tagId]);
 }
 
 /** How many clients on the roster (not archived) carry each tag. */

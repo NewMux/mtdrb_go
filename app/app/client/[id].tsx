@@ -537,6 +537,9 @@ function NotesTab({ clientId, firstName, background, onChanged }: {
     tap(status === 'resolved' ? 'success' : 'light');
     injuries.reload(); onChanged();
   };
+  // Starts from what is on file now, so text synced from another device while
+  // the tab was open is edited, not overwritten.
+  const startBackground = () => { setText(background); setEditing(true); };
   const saveBackground = async () => {
     if (!db) return;
     await updateClient(db, clientId, { notes: text });
@@ -572,13 +575,13 @@ function NotesTab({ clientId, firstName, background, onChanged }: {
       ) : null}
 
       <Section title={t('notes.background')} action={editing ? t('common.save') : t('common.edit')}
-        onAction={() => { if (editing) void saveBackground(); else setEditing(true); }} plain
+        onAction={() => { if (editing) void saveBackground(); else startBackground(); }} plain
         footer={t('notes.backgroundFooter', { name: firstName })}>
         {editing ? (
           <Field value={text} onChangeText={setText} multiline autoFocus placeholder={t('notes.backgroundPlaceholder')} />
         ) : (
-          <Card onPress={() => setEditing(true)}>
-            <T variant="body" tone={text ? 'label' : 'label3'}>{text || t('notes.backgroundEmpty')}</T>
+          <Card onPress={startBackground}>
+            <T variant="body" tone={background ? 'label' : 'label3'}>{background || t('notes.backgroundEmpty')}</T>
           </Card>
         )}
       </Section>

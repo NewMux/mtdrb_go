@@ -113,11 +113,12 @@ export default function ClientsScreen() {
           <Card>
             <EmptyState
               icon={search ? 'search' : 'clients'}
-              title={search ? 'Nobody matches' : filter === 'all' ? 'No clients yet' : 'Nobody here'}
+              title={search ? 'Nobody matches' : activeTag !== 'any' ? t('tags.nobodyTitle') : filter === 'all' ? 'No clients yet' : 'Nobody here'}
               message={search ? 'Try a different name, email or phone.'
+                : activeTag !== 'any' ? t('tags.nobodyBody', { name: tagById.get(activeTag)?.name ?? '' })
                 : filter === 'all' ? 'Add the first person you train. It works with or without signal.'
                 : 'Good news — nobody fits this filter right now.'}
-              action={filter === 'all' && !search ? 'Add Client' : undefined}
+              action={filter === 'all' && activeTag === 'any' && !search ? 'Add Client' : undefined}
               onAction={() => router.push('/client/new')}
             />
           </Card>

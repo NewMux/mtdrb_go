@@ -3,7 +3,7 @@
  *
  * Opened from a profile, tapping a tag puts it on the client or takes it off,
  * saved as the whole set at once so a replay cannot stack them. Opened from
- * the roster, it is the practice's list: create, recolour, delete. Either way
+ * the roster, it is the practice's list: create, rename, recolour, delete. Either way
  * a new tag can be made in place, with no signal.
  */
 
@@ -11,8 +11,8 @@ import React, { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
-import { deleteTag, parseTagIds, saveTag, setClientTags } from '@/features/actions';
-import { listTags, tagCounts, tagHue, tagNameTaken, TAG_COLOURS, type TagColour, type TagRow } from '@/features/notes';
+import { deleteTag, parseTagIds, saveTag } from '@/features/actions';
+import { listTags, tagCounts, tagHue, tagNameTaken, toggleClientTag, TAG_COLOURS, type TagColour, type TagRow } from '@/features/notes';
 import { useT, type TKey } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import { Banner, Body, Button, Field, IconButton, IconTile, ListRow, Section, tap } from '@/ui/components';
@@ -37,6 +37,7 @@ export default function TagsScreen() {
   const [name, setName] = useState('');
   const [colour, setColour] = useState<TagColour>('tint');
   const [taken, setTaken] = useState(false);
+  const [editing, setEditing] = useState<TagRow | null>(null);
   const [menu, setMenu] = useState<TagRow | null>(null);
   const [deleting, setDeleting] = useState<TagRow | null>(null);
 
@@ -44,43 +45,70 @@ export default function TagsScreen() {
 
   const toggle = async (tag: TagRow) => {
     if (!db || !params.client) return;
-    const current = mine.data ?? [];
-    const next = current.includes(tag.id) ? current.filter((x) => x !== tag.id) : [...current, tag.id];
     tap('select');
-    await setClientTags(db, params.client, next);
+    await toggleClientTag(db, params.client, tag.id);
     after();
   };
 
-  const create = async () => {
+  const edit = (tag: TagRow | null) => {
+    setEditing(tag);
+    setName(tag?.name ?? '');
+    setColour(tag ? tagHue(tag.colour) : 'tint');
+    setTaken(false);
+  };
+
+  /** Creates a tag, or renames and recolours the one being edited. */
+  const save = async () => {
     if (!db || !name.trim()) return;
-    if (tagNameTaken(tags.data ?? [], name)) { setTaken(true); return; }
-    const id = await saveTag(db, { name, colour });
+    if (tagNameTaken(tags.data ?? [], name, editing?.id)) { setTaken(true); return; }
+    const id = await saveTag(db, { id: editing?.id, name, colour });
     // Made from a profile, a new tag goes straight onto the client.
-    if (params.client) await setClientTags(db, params.client, [...(mine.data ?? []), id]);
+    if (!editing && params.client) await toggleClientTag(db, params.client, id);
     tap('success');
-    setName('');
-    after();
-  };
-
-  const recolour = async (tag: TagRow, next: TagColour) => {
-    if (!db) return;
-    await saveTag(db, { id: tag.id, name: tag.name, colour: next });
+    edit(null);
     after();
   };
 
   const remove = async (tag: TagRow) => {
     if (!db) return;
     await deleteTag(db, tag.id);
+    if (editing?.id === tag.id) edit(null);
     after();
   };
 
   const list = tags.data ?? [];
   const selected = new Set(mine.data ?? []);
 
+  // Above the list while a tag is edited, so it opens in view; below it to
+  // add another.
+  const form = (
+    <Section title={editing ? t('tags.editTag') : t('tags.newTag')} plain>
+      <Field value={name} onChangeText={(v) => { setName(v); setTaken(false); }} placeholder={t('tags.newTag')} autoCapitalize="words" />
+      <View style={{ height: space.md }} />
+      <MultiChips<TagColour>
+        hue={colour}
+        value={[colour]}
+        onChange={(next) => { const pick = next.find((x) => x !== colour); if (pick) setColour(pick); }}
+        options={TAG_COLOURS.map((h) => ({ value: h, label: t(`tags.colours.${h}` as TKey) }))}
+      />
+      {taken ? <Banner style={{ marginTop: space.md }} tone="red" message={t('tags.exists')} /> : null}
+      <View style={{ height: space.md }} />
+      <Button label={editing ? t('tags.save') : t('tags.create')} icon={editing ? 'check' : 'plus'} variant="tinted" full
+        disabled={!name.trim()} onPress={() => { void save(); }} />
+      {editing ? (
+        <>
+          <View style={{ height: space.sm }} />
+          <Button label={t('common.cancel')} variant="gray" full onPress={() => edit(null)} />
+        </>
+      ) : null}
+    </Section>
+  );
+
   return (
     <>
       <Stack.Screen options={{ title: params.client ? t('tags.edit') : t('tags.manageTitle') }} />
       <Body keyboard>
+        {editing ? form : null}
         <Section footer={t('tags.manageFooter')}>
           {list.length === 0 ? <ListRow first title={t('tags.none')} titleTone="label2" accessory="none" /> : null}
           {list.map((tag, i) => (
@@ -91,28 +119,16 @@ export default function TagsScreen() {
               title={tag.name}
               subtitle={t('tags.clients', { count: counts.data?.get(tag.id) ?? 0 })}
               accessory={params.client ? (selected.has(tag.id) ? 'check' : 'none') : 'none'}
-              accessibilityLabel={tag.name}
+              accessibilityLabel={params.client ? t(selected.has(tag.id) ? 'tags.onClient' : 'tags.offClient', { name: tag.name }) : tag.name}
               onPress={params.client ? () => { void toggle(tag); } : () => setMenu(tag)}
               trailing={(
-                <IconButton icon="more" label={`${t('tags.edit')}: ${tag.name}`} variant="gray" size={34} onPress={() => setMenu(tag)} />
+                <IconButton icon="more" label={`${t('tags.editTag')}: ${tag.name}`} variant="gray" size={34} onPress={() => setMenu(tag)} />
               )}
             />
           ))}
         </Section>
 
-        <Section title={t('tags.newTag')} plain>
-          <Field value={name} onChangeText={(v) => { setName(v); setTaken(false); }} placeholder={t('tags.newTag')} autoCapitalize="words" />
-          <View style={{ height: space.md }} />
-          <MultiChips<TagColour>
-            hue={colour}
-            value={[colour]}
-            onChange={(next) => { const pick = next.find((x) => x !== colour); if (pick) setColour(pick); }}
-            options={TAG_COLOURS.map((h) => ({ value: h, label: t(`tags.colours.${h}` as TKey) }))}
-          />
-          {taken ? <Banner style={{ marginTop: space.md }} tone="red" message={t('tags.exists')} /> : null}
-          <View style={{ height: space.md }} />
-          <Button label={t('tags.create')} icon="plus" variant="tinted" full disabled={!name.trim()} onPress={() => { void create(); }} />
-        </Section>
+        {editing ? null : form}
       </Body>
 
       <ActionSheet
@@ -120,10 +136,7 @@ export default function TagsScreen() {
         title={menu?.name}
         onClose={() => setMenu(null)}
         actions={menu ? [
-          ...TAG_COLOURS.filter((h) => h !== tagHue(menu.colour)).slice(0, 5).map((h) => ({
-            label: `${t('tags.colour')}: ${t(`tags.colours.${h}` as TKey)}`, icon: 'tag' as const, hue: h,
-            onPress: () => { void recolour(menu, h); },
-          })),
+          { label: t('tags.editTag'), icon: 'edit' as const, onPress: () => edit(menu) },
           { label: t('tags.deleteTag'), icon: 'trash' as const, destructive: true, onPress: () => setTimeout(() => setDeleting(menu), 250) },
         ] : []}
       />

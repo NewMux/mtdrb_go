@@ -602,6 +602,9 @@ export function Segmented<V extends string>({
   style?: StyleProp<ViewStyle>;
 }) {
   const s = useSegStyles();
+  // Five labels do not fit a phone in equal shares: they share by length, a
+  // size smaller, rather than being cut to "Overv…".
+  const crowded = options.length > 4;
   return (
     <View style={[s.track, style]} accessibilityRole="tablist">
       {options.map((o) => {
@@ -612,9 +615,9 @@ export function Segmented<V extends string>({
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             onPress={() => { if (!on) { tap('select'); onChange(o.value); } }}
-            style={[s.seg, on && s.on]}
+            style={[s.seg, crowded && s.crowded, on && s.on]}
           >
-            <T variant="subhead" weight={on ? '600' : '500'} lines={1}>{o.label}</T>
+            <T variant={crowded ? 'footnote' : 'subhead'} weight={on ? '600' : '500'} lines={1}>{o.label}</T>
           </Pressable>
         );
       })}
@@ -625,6 +628,7 @@ export function Segmented<V extends string>({
 const useSegStyles = makeStyles((c) => ({
   track: { flexDirection: 'row', backgroundColor: c.fill2, borderRadius: radius.pill, padding: 3 },
   seg: { flex: 1, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, paddingHorizontal: 6 },
+  crowded: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', paddingHorizontal: 4 },
   on: {
     backgroundColor: c.scheme === 'dark' ? '#636366' : '#FFFFFF',
     shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,

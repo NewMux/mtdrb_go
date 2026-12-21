@@ -5924,8 +5924,8 @@ export interface components {
          *
          *     note.save carries a whole note (`NoteInput`) with its device-minted
          *     `id` and `client_id`, as PUT /v1/clients/{clientID}/notes/{noteID};
-         *     without `noted_at` it is dated at the operation's `queued_at`, and a
-         *     moment ahead of the server's clock is now. The author is the trainer
+         *     without `noted_at` a new note is dated at the operation's `queued_at`
+         *     and an edited one keeps its date, and a moment ahead of the server's clock is now. The author is the trainer
          *     who pushed it. note.delete takes `note_id` and is idempotent.
          *
          *     injury.save carries a whole injury (`InjuryInput`) with its
@@ -6138,7 +6138,7 @@ export interface components {
             workout_id?: string | null;
             /**
              * Format: date-time
-             * @description When the trainer wrote it; defaults to now, and a moment in the future is now.
+             * @description When the trainer wrote it. Defaults to now for a new note and to the moment it already has for an edit; a moment in the future is now.
              */
             noted_at?: string | null;
         };
@@ -6191,7 +6191,7 @@ export interface components {
             avoid_exercise_ids?: string[];
             /**
              * Format: date
-             * @description Not after today.
+             * @description The trainer's own calendar day; not after today in any time zone.
              */
             onset_on?: string | null;
             /**

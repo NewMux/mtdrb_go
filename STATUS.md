@@ -42,8 +42,8 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 316 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 261 offline (the day tests in two time zones), plus 11 against a live server |
+| Server tests | 317 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 262 offline (the day tests in two time zones), plus 11 against a live server |
 | Production Go | ~23,700 lines |
 | Test Go | ~14,100 lines |
 | Migrations | 20, each verified to roll back and reapply |
@@ -102,7 +102,7 @@ shows what to know before the next client walks in.
   assignment (`programming.Contraindications`), so both sides agree.
 - **Tags** (`app/app/client/tags.tsx`). Chips under the client's name open
   the tag sheet: tick tags on and off (saved as the whole set), create one in
-  place with a colour from the system palette, recolour or delete. The roster
+  place with a colour from the system palette, rename, recolour or delete. The roster
   has a tag manager button, the client's tags on each row and a second row of
   chips that filters by tag on top of the existing filters.
 - **Session prep** on Today: for the next session, the client, the
@@ -124,8 +124,8 @@ shows what to know before the next client walks in.
 - **Health data on devices** ([ADR 0007](docs/adr/0007-injury-log-syncs-in-plaintext.md)).
   The injury fields sync in plaintext because session prep and the logger
   run without signal; the coaching note is held to 1000 characters and the
-  form says diagnoses and history belong in the encrypted medical notes,
-  which still never leave the server.
+  form asks for diagnoses and history to be left out; the encrypted medical
+  notes still never leave the server.
 - **Tests.** `internal/sync/notes_injuries_integration_test.go`: notes
   written offline reach another device with the device's moment, edits and
   a final removal; refusals (empty, another client's workout, unknown kind,

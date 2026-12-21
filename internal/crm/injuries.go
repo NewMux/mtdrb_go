@@ -189,7 +189,7 @@ func (s *Service) SaveInjury(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in
 	if status == InjuryResolved {
 		day := dayOf(s.clock.Now())
 		if in.ResolvedOn != nil {
-			day = dayOf(*in.ResolvedOn)
+			day = s.notAfterToday(*in.ResolvedOn)
 		}
 		if in.OnsetOn != nil && day.Before(*in.OnsetOn) {
 			day = *in.OnsetOn
@@ -260,13 +260,9 @@ func (s *Service) SetInjuryStatus(ctx context.Context, tx pgx.Tx, injuryID ids.I
 		return Injury{}, errs.Invalid(errs.CodeValidation, "unknown injury status %q", status).
 			WithField("status", "must be active, recovering or resolved")
 	}
-	today := dayOf(s.clock.Now())
-	day := today
+	day := dayOf(s.clock.Now())
 	if on != nil && !on.IsZero() {
-		day = dayOf(*on)
-		if day.After(today) {
-			day = today
-		}
+		day = s.notAfterToday(*on)
 	}
 	out, err := scanInjury(tx.QueryRow(ctx, `
 		UPDATE client_injuries SET
@@ -349,6 +345,24 @@ func (s *Service) getInjury(ctx context.Context, tx pgx.Tx, injuryID ids.ID, inc
 	return out, nil
 }
 
+// latestToday is the latest calendar day it is anywhere on earth (UTC+14).
+//
+// Devices send the trainer's own date. The server's clock is UTC, so for the
+// first hours of a day in the Gulf "today" there is already tomorrow here,
+// and holding it to the UTC day would refuse an injury logged at 1 am.
+func (s *Service) latestToday() time.Time {
+	return dayOf(s.clock.Now().UTC().Add(14 * time.Hour))
+}
+
+// notAfterToday is the day t names, or the server's today when that day has
+// not begun anywhere yet.
+func (s *Service) notAfterToday(t time.Time) time.Time {
+	if day := dayOf(t); !day.After(s.latestToday()) {
+		return day
+	}
+	return dayOf(s.clock.Now())
+}
+
 // normaliseInjury checks an injury and puts it in its stored form.
 func (s *Service) normaliseInjury(in *InjuryInput) error {
 	in.BodyArea = strings.ToLower(strings.TrimSpace(in.BodyArea))
@@ -415,7 +429,7 @@ func (s *Service) normaliseInjury(in *InjuryInput) error {
 
 	if in.OnsetOn != nil {
 		d := dayOf(*in.OnsetOn)
-		if today := dayOf(s.clock.Now()); d.After(today) {
+		if d.After(s.latestToday()) {
 			return errs.Invalid(errs.CodeValidation, "an injury cannot start in the future").
 				WithField("onset_on", "must not be after today")
 		}

@@ -17,7 +17,7 @@ import { View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { listGoals, suggestedTemplates } from '@/features/goals';
-import { programWarnings } from '@/features/notes';
+import { programWarnings, templateWarnings } from '@/features/notes';
 import { assignProgram, copyTemplate, listPrograms } from '@/features/programs';
 import { useT } from '@/i18n';
 import { rosterOverview } from '@/features/queries';
@@ -51,7 +51,9 @@ export default function AssignScreen() {
   const template = suggestions.find((x) => x.key === templateKey);
 
   // Warned, never blocked: what in this plan the client's injuries rule out.
-  const flagged = useQuery((d) => (clientId && programId ? programWarnings(d, clientId, programId) : Promise.resolve([])), [clientId, programId]);
+  const flagged = useQuery((d) => (!clientId ? Promise.resolve([])
+    : template ? templateWarnings(d, clientId, template)
+      : programId ? programWarnings(d, clientId, programId) : Promise.resolve([])), [clientId, programId, template?.key]);
   const program = (programs.data ?? []).find((p) => p.id === programId);
   const client = (clients.data ?? []).find((c) => c.id === clientId);
 

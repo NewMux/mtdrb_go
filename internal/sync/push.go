@@ -656,11 +656,9 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 		}
 		// Written when the trainer wrote it, not when the device found
 		// signal: the moment it sent, else when it queued the operation.
-		if in.NotedAt == nil && !op.QueuedAt.IsZero() {
-			queued := op.QueuedAt
-			in.NotedAt = &queued
-		}
-		out, err := deps.CRM.SaveNote(ctx, tx, tenantID, in.Input(actor))
+		note := in.Input(actor)
+		note.QueuedAt = op.QueuedAt
+		out, err := deps.CRM.SaveNote(ctx, tx, tenantID, note)
 		return encode(out, err)
 
 	case OpDeleteNote:

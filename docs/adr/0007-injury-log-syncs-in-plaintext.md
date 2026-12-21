@@ -35,8 +35,8 @@ exercise itself is on an active or recovering injury's avoid list. The server
 returns the same warnings when a programme is assigned.
 
 Diagnoses, medication and medical history stay in the encrypted emergency
-medical notes, which still never leave the server (ADR 0003). The app says so
-where the injury is entered, and the server holds the coaching note to 1000
+medical notes, which still never leave the server (ADR 0003). The app asks for
+them to be left out where the injury is entered, and the server holds the coaching note to 1000
 characters so the log does not become a second, unencrypted medical record.
 
 The log is trainer-private: its row-level security policy admits no portal

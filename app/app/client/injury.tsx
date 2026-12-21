@@ -17,7 +17,7 @@ import { Pressable, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
 import {
-  BODY_AREAS, MOVEMENT_PATTERNS, SIDES, SUGGESTED_AVOID, injuryById, injuryError, saveInjury,
+  BODY_AREAS, MOVEMENT_PATTERNS, SIDES, SUGGESTED_AVOID, injuryById, injuryError, isSuggestedAvoid, saveInjury,
   type BodyArea, type InjuryDraft, type InjuryError, type InjuryStatus, type MovementPattern, type Severity, type Side,
 } from '@/features/notes';
 import { searchExercises } from '@/features/queries';
@@ -51,8 +51,12 @@ export default function InjuryScreen() {
   const [picking, setPicking] = useState(false);
 
   useEffect(() => {
-    if (existing.data && !draft) setDraft({ ...existing.data });
-  }, [existing.data, draft]);
+    if (existing.data && !draft) {
+      setDraft({ ...existing.data });
+      // A name that is only the place ("Left knee") keeps following it.
+      setTitleTouched(existing.data.title !== injuryText(t).place(existing.data));
+    }
+  }, [existing.data, draft, t]);
 
   const results = useQuery((d) => (picking ? searchExercises(d, search, 20) : Promise.resolve([])), [picking, search]);
   const chosen = useQuery(async (d) => {
@@ -85,13 +89,14 @@ export default function InjuryScreen() {
   }
 
   const set = (patch: Partial<InjuryDraft>) => { setDraft({ ...draft, ...patch }); setError(null); };
-  const autoTitle = (area: BodyArea, side: Side) => text.place({ bodyArea: area, side });
+  // "Other" says nothing as a name, so that one is the trainer's to give.
+  const autoTitle = (area: BodyArea, side: Side) => (area === 'other' ? '' : text.place({ bodyArea: area, side }));
   const title = titleTouched ? draft.title : autoTitle(draft.bodyArea, draft.side);
 
   const pickArea = (area: BodyArea) => {
     // A new area brings its usual patterns, unless the trainer has already
     // chosen their own for this injury.
-    const untouched = draft.avoidCategories.join() === SUGGESTED_AVOID[draft.bodyArea].join();
+    const untouched = isSuggestedAvoid(draft.bodyArea, draft.avoidCategories);
     set({ bodyArea: area, avoidCategories: untouched ? [...SUGGESTED_AVOID[area]] : draft.avoidCategories });
   };
 
@@ -114,13 +119,13 @@ export default function InjuryScreen() {
       <Stack.Screen options={{ title: params.injury ? t('injuries.editInjury') : t('injuries.newInjury') }} />
       <Body keyboard>
         <Section title={t('injuries.area')} plain>
-          <View style={{ marginHorizontal: -space.lg }}>
-            <ChipBar<BodyArea>
-              value={draft.bodyArea}
-              onChange={pickArea}
-              options={BODY_AREAS.map((a) => ({ value: a, label: text.area(a) }))}
-            />
-          </View>
+          {/* Wrapped, not scrolled: the chosen area must be in view. */}
+          <MultiChips<BodyArea>
+            hue="tint"
+            value={[draft.bodyArea]}
+            onChange={(next) => { const area = next.find((a) => a !== draft.bodyArea); if (area) pickArea(area); }}
+            options={BODY_AREAS.map((a) => ({ value: a, label: text.area(a) }))}
+          />
         </Section>
 
         <Section title={t('injuries.side')} plain>

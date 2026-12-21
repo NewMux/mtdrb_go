@@ -81,7 +81,9 @@ func TestNotesWrittenOfflineReachEveryDevice(t *testing.T) {
 		t.Error("the projection sends tenant_id")
 	}
 
-	// An edit is the whole note again, last write wins.
+	// An edit is the whole note again, last write wins. Made the next day and
+	// sent without a date, it keeps the one it has.
+	f.clock.Advance(24 * time.Hour)
 	applied(t, f.push(t, op(t, sync.OpSaveNote, may1.Add(3*time.Hour), map[string]any{
 		"id": first, "client_id": clientID, "kind": "check_in", "body": "Slept badly — kept it light", "pinned": true,
 	})))
@@ -89,6 +91,9 @@ func TestNotesWrittenOfflineReachEveryDevice(t *testing.T) {
 	if len(rows["client_notes"]) != 1 || rows["client_notes"][0]["body"] != "Slept badly — kept it light" ||
 		rows["client_notes"][0]["pinned"] != true {
 		t.Fatalf("the edit did not arrive: %v", rows["client_notes"])
+	}
+	if got, _ := time.Parse(time.RFC3339, rows["client_notes"][0]["noted_at"].(string)); !got.Equal(may1) {
+		t.Errorf("the edit moved the note to %v, want it to stay at %v", rows["client_notes"][0]["noted_at"], may1)
 	}
 
 	// Removed, then edited from a device that had not heard: it stays removed.
@@ -236,6 +241,40 @@ func TestAnInjuryLoggedOfflineReachesEveryDevice(t *testing.T) {
 	}
 	if len(listed) != 0 {
 		t.Errorf("a removed injury came back: %+v", listed)
+	}
+}
+
+// Trainers east of the server are already on tomorrow's date for the first
+// hours of their day: an injury that started "today" there is not in the
+// future, and resolving it keeps their date, not the server's.
+func TestAnInjuryKeepsTheTrainersOwnDate(t *testing.T) {
+	f := setup(t)
+	f.clock.T = time.Date(2026, time.May, 1, 22, 0, 0, 0, time.UTC) // 1 am on 2 May in Bahrain
+	clientID, injuryID, healed := ids.New(), ids.New(), ids.New()
+	applied(t, f.push(t,
+		op(t, sync.OpCreateClient, f.clock.T, map[string]any{"id": clientID, "full_name": "Huda"}),
+		op(t, sync.OpSaveInjury, f.clock.T, injuryDoc(injuryID, clientID, map[string]any{"onset_on": "2026-05-02"})),
+		op(t, sync.OpSetInjuryStatus, f.clock.T, map[string]any{
+			"injury_id": injuryID, "status": "resolved", "resolved_on": "2026-05-02",
+		}),
+		// A wildly wrong clock is still held to today.
+		op(t, sync.OpSaveInjury, f.clock.T, injuryDoc(healed, clientID, map[string]any{
+			"status": "resolved", "resolved_on": "2027-01-01",
+		})),
+	))
+	if err := f.tx(t, func(tx pgx.Tx) error {
+		for id, want := range map[ids.ID]string{injuryID: "2026-05-02", healed: "2026-05-01"} {
+			got, err := f.deps.CRM.GetInjury(context.Background(), tx, id)
+			if err != nil {
+				return err
+			}
+			if got.ResolvedOn == nil || got.ResolvedOn.String() != want {
+				t.Errorf("resolved on %v, want %s", got.ResolvedOn, want)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

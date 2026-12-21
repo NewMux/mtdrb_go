@@ -96,8 +96,12 @@ func TestDeletingAPracticeSignsEveryoneOutThenPurgesIt(t *testing.T) {
 	var storage removedPrefixes
 	purge := jobs.AccountPurge(30*24*time.Hour, &storage)
 
+	// The purge is due from 04:00 in the practice's zone, so the sweeps run at
+	// noon UTC whatever time of day the test does.
+	noon := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
+
 	// Within the grace period nothing is removed.
-	early := jobs.NewRunner(pool, clock.Fixed{T: time.Now().Add(10 * 24 * time.Hour)}, log, time.Minute, purge)
+	early := jobs.NewRunner(pool, clock.Fixed{T: noon.Add(10 * 24 * time.Hour)}, log, time.Minute, purge)
 	if report, err := early.Tick(context.Background()); err != nil || report.Affected != 0 || report.Failed != 0 {
 		t.Fatalf("purge during the grace period: %+v %v", report, err)
 	}
@@ -106,7 +110,7 @@ func TestDeletingAPracticeSignsEveryoneOutThenPurgesIt(t *testing.T) {
 	}
 
 	// After it, the practice goes: every row, and its files.
-	late := jobs.NewRunner(pool, clock.Fixed{T: time.Now().Add(31 * 24 * time.Hour)}, log, time.Minute, purge)
+	late := jobs.NewRunner(pool, clock.Fixed{T: noon.Add(31 * 24 * time.Hour)}, log, time.Minute, purge)
 	report, err := late.Tick(context.Background())
 	if err != nil || report.Failed != 0 || report.Affected != 1 {
 		t.Fatalf("purge = %+v %v", report, err)

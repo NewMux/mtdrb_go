@@ -1256,7 +1256,7 @@ export const ar: Widen<EnglishMessages> = {
     namePlaceholder: 'مثال: ألم في وتر الرضفة',
     note: 'ملاحظة تدريبية',
     notePlaceholder: 'ما الذي يزيدها سوءًا، وما المسموح، ومن يعالجها.',
-    noteFooter: 'احتفظ بالتشخيص والتاريخ الطبي في الملاحظات الطبية للعميل، فهي مشفرة ولا تغادر الخادم.',
+    noteFooter: 'ما يساعدك على التدريب مع مراعاتها. لا تكتب التشخيص أو التاريخ الطبي، فهذه الملاحظة تُحفظ على أجهزتك لتعمل دون اتصال.',
     onset: 'بدأت',
     onsetUnknown: 'غير متأكد',
     onsetOptions: { today: 'اليوم', week: 'قبل أسبوع', twoWeeks: 'قبل أسبوعين', month: 'قبل شهر', threeMonths: 'قبل ٣ أشهر', year: 'قبل أكثر من سنة' },
@@ -1282,6 +1282,7 @@ export const ar: Widen<EnglishMessages> = {
       carry: 'الحمل', core: 'الجذع', olympic: 'الرفعات الأولمبية', conditioning: 'اللياقة', mobility: 'المرونة',
     },
     defaultTitle: '{area} {side}',
+    bothSides: '{area}، الجهتان',
     since: 'منذ {date}',
     resolvedOn: 'تعافى في {date}',
     actions: {
@@ -1326,6 +1327,10 @@ export const ar: Widen<EnglishMessages> = {
       tint: 'أزرق', green: 'أخضر', orange: 'برتقالي', red: 'أحمر', purple: 'بنفسجي', pink: 'وردي',
       teal: 'فيروزي', indigo: 'نيلي', yellow: 'أصفر', gray: 'رمادي',
     },
+    editTag: 'تعديل الوسم',
+    save: 'حفظ الوسم',
+    nobodyTitle: 'لا أحد هنا',
+    nobodyBody: 'لا أحد في هذه القائمة يحمل وسم {name}. تُضاف الوسوم من ملف العميل.',
     deleteTag: 'حذف الوسم',
     deleteTitle: 'حذف «{name}»؟',
     deleteBody: 'سيُزال عن كل عميل يحمله، ولن يتغير العملاء أنفسهم.',
@@ -1334,6 +1339,8 @@ export const ar: Widen<EnglishMessages> = {
       zero: 'لا عملاء', one: 'عميل واحد', two: 'عميلان', few: '{count} عملاء', many: '{count} عميلًا', other: '{count} عميل',
     },
     filter: 'وسم',
+    onClient: '{name}، على هذا العميل',
+    offClient: '{name}، ليس على هذا العميل',
   },
 
   prep: {

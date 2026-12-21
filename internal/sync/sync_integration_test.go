@@ -32,6 +32,7 @@ type fixture struct {
 	ledger   *ledger.Service
 	pool     *db.Pool
 	tenantID ids.ID
+	clock    *clock.Fixed
 }
 
 func setup(t *testing.T) fixture {
@@ -65,6 +66,7 @@ func setup(t *testing.T) fixture {
 		},
 		pool:     pool,
 		tenantID: tenantID,
+		clock:    c,
 	}
 	if err := f.tx(t, func(tx pgx.Tx) error {
 		if err := ledgerSvc.SeedChartOfAccounts(ctx, tx, tenantID, "EUR"); err != nil {

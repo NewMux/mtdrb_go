@@ -73,8 +73,12 @@ type NoteInput struct {
 	WorkoutID *ids.ID
 	// NotedAt is when the trainer wrote it. Zero means now, and a moment
 	// ahead of the server's clock (a fast phone) is now too, so a note cannot
-	// sit above everything written after it.
+	// sit above everything written after it. An edit that leaves it zero keeps
+	// the moment the note already has.
 	NotedAt time.Time
+	// QueuedAt is when the device queued the save. It dates a new note that
+	// came without NotedAt, and never moves one already dated.
+	QueuedAt time.Time
 	// AuthorID is the trainer saving it; it is kept from the first save.
 	AuthorID *ids.ID
 }
@@ -107,11 +111,8 @@ func (s *Service) SaveNote(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in N
 		return Note{}, errs.Invalid(errs.CodeValidation, "a note needs some text, up to %d characters", maxNoteLength).
 			WithField("body", "is required, up to 10000 characters")
 	}
-	now := s.clock.Now()
-	if in.NotedAt.IsZero() || in.NotedAt.After(now) {
-		in.NotedAt = now
-	}
 
+	sessionKnown, workoutKnown := false, false
 	if in.ID != nil {
 		existing, err := s.getNote(ctx, tx, *in.ID, true)
 		switch {
@@ -123,9 +124,23 @@ func (s *Service) SaveNote(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in N
 			if existing.DeletedAt != nil {
 				return existing, nil
 			}
+			if in.NotedAt.IsZero() {
+				in.NotedAt = existing.NotedAt
+			}
+			// A link already on the note was checked when it was made. The
+			// client may have been taken off the session since, and that must
+			// not make the note impossible to edit.
+			sessionKnown = sameID(in.SessionID, existing.SessionID)
+			workoutKnown = sameID(in.WorkoutID, existing.WorkoutID)
 		case errs.KindOf(err) != errs.KindNotFound:
 			return Note{}, err
 		}
+	}
+	if in.NotedAt.IsZero() {
+		in.NotedAt = in.QueuedAt
+	}
+	if now := s.clock.Now(); in.NotedAt.IsZero() || in.NotedAt.After(now) {
+		in.NotedAt = now
 	}
 
 	if err := requireVisible(ctx, tx,
@@ -134,7 +149,7 @@ func (s *Service) SaveNote(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in N
 	}
 	// The session and workout a note is about must be this client's own: a
 	// note cannot hang off another client's workout, or another practice's.
-	if in.SessionID != nil {
+	if in.SessionID != nil && !sessionKnown {
 		if err := requireRow(ctx, tx, "session", `
 			SELECT 1 FROM session_attendees WHERE session_id = $1 AND client_id = $2`,
 			*in.SessionID, in.ClientID); err != nil {
@@ -142,7 +157,7 @@ func (s *Service) SaveNote(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in N
 				WithField("session_id", "must be one of this client's sessions")
 		}
 	}
-	if in.WorkoutID != nil {
+	if in.WorkoutID != nil && !workoutKnown {
 		if err := requireRow(ctx, tx, "workout", `
 			SELECT 1 FROM workout_sessions WHERE id = $1 AND client_id = $2`,
 			*in.WorkoutID, in.ClientID); err != nil {
@@ -243,6 +258,9 @@ func (s *Service) getNote(ctx context.Context, tx pgx.Tx, noteID ids.ID, include
 	}
 	return n, nil
 }
+
+// sameID reports whether both name the same record.
+func sameID(a, b *ids.ID) bool { return a != nil && b != nil && *a == *b }
 
 // requireRow is requireVisible for a check that needs more than one
 // argument: the row must exist and be visible under row-level security.

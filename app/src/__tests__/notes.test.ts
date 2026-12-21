@@ -11,10 +11,12 @@ import { seedDemo } from '@/demo/seed';
 import { createClient, parseTagIds, saveTag, setClientTags, startWorkout } from '@/features/actions';
 import {
   SUGGESTED_AVOID, clientTags, contraindications, currentInjuries, deleteInjury, deleteNote, exerciseWarnings,
-  hasPrep, injuryById, injuryError, latestNote, listInjuries, listNotes, noteError, programWarnings, saveInjury,
-  saveNote, sessionPrep, setInjuryStatus, setNotePinned, tagCounts, tagHue, tagNameTaken,
+  hasPrep, injuryById, injuryError, isSuggestedAvoid, latestNote, listInjuries, listNotes, noteError, programWarnings, saveInjury,
+  saveNote, sessionPrep, setInjuryStatus, setNotePinned, tagCounts, tagHue, tagNameTaken, templateWarnings,
+  toggleClientTag,
   type Injury, type InjuryDraft,
 } from '@/features/notes';
+import type { ProgramTemplate } from '@/features/library';
 import { rosterOverview } from '@/features/queries';
 import { pull } from '@/sync/engine';
 import * as outbox from '@/sync/outbox';
@@ -142,6 +144,9 @@ describe('the injury log', () => {
     expect(SUGGESTED_AVOID.knee).toEqual(['squat', 'lunge']);
     expect(SUGGESTED_AVOID.lower_back).toContain('hinge');
     expect(SUGGESTED_AVOID.other).toEqual([]);
+    // Stored lists come back sorted; that is not the trainer changing them.
+    expect(isSuggestedAvoid('knee', ['lunge', 'squat'])).toBe(true);
+    expect(isSuggestedAvoid('knee', ['squat'])).toBe(false);
   });
 
   it('arrives from the server as rows the device reads', async () => {
@@ -216,6 +221,15 @@ describe('contraindications', () => {
     await db.execute(`INSERT INTO programs (id, name, description, is_template, structure) VALUES (?, 'Legs', '', 0, ?)`,
       [programId, JSON.stringify(structure)]);
     expect(await programWarnings(db, clientId, programId)).toEqual(['Back Squat', 'Walking Lunge']);
+
+    // A starter template is warned about before it is copied in.
+    const template = {
+      key: 'x', name: 'X', summary: '', level: 'Beginner', goal: 'Strength', daysPerWeek: 1, weeks: 1, hue: 'green', icon: 'sparkles',
+      days: [{ name: 'A', exercises: [
+        { name: 'back squat', sets: 3, reps: [5, 5] }, { name: 'Bench Press', sets: 3, reps: [5, 5] }, { name: 'Not In Library', sets: 1, reps: [1, 1] },
+      ] }],
+    } as ProgramTemplate;
+    expect(await templateWarnings(db, clientId, template)).toEqual(['Back Squat']);
   });
 });
 
@@ -238,6 +252,20 @@ describe('tags', () => {
     expect(tagHue('nonsense')).toBe('gray');
     expect(tagNameTaken(await (async () => [{ id: vip, name: 'VIP', colour: null }])(), ' vip ')).toBe(true);
     expect(tagNameTaken([{ id: vip, name: 'VIP', colour: null }], 'VIP', vip)).toBe(false);
+  });
+});
+
+describe('changing tags', () => {
+  it('keeps both of two quick taps, takes one off, and renames in place', async () => {
+    const dana = await createClient(db, 'Dana');
+    const vip = await saveTag(db, { name: 'VIP', colour: 'yellow' });
+    const rehab = await saveTag(db, { name: 'Rehab', colour: 'red' });
+    await toggleClientTag(db, dana, vip);
+    await toggleClientTag(db, dana, rehab);
+    expect((await lastOp())).toMatchObject({ type: 'client.set_tags', data: { client_id: dana, tag_ids: [vip, rehab].sort() } });
+    await toggleClientTag(db, dana, vip);
+    await saveTag(db, { id: rehab, name: 'Physio', colour: 'teal' });
+    expect(await clientTags(db, dana)).toEqual([{ id: rehab, name: 'Physio', colour: 'teal' }]);
   });
 });
 

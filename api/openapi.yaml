@@ -3098,8 +3098,8 @@ components:
 
         note.save carries a whole note (`NoteInput`) with its device-minted
         `id` and `client_id`, as PUT /v1/clients/{clientID}/notes/{noteID};
-        without `noted_at` it is dated at the operation's `queued_at`, and a
-        moment ahead of the server's clock is now. The author is the trainer
+        without `noted_at` a new note is dated at the operation's `queued_at`
+        and an edited one keeps its date, and a moment ahead of the server's clock is now. The author is the trainer
         who pushed it. note.delete takes `note_id` and is idempotent.
 
         injury.save carries a whole injury (`InjuryInput`) with its
@@ -3313,7 +3313,7 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: When the trainer wrote it; defaults to now, and a moment in the future is now.
+          description: When the trainer wrote it. Defaults to now for a new note and to the moment it already has for an edit; a moment in the future is now.
 
     Note:
       type: object
@@ -3362,7 +3362,7 @@ components:
           items: { type: string, format: uuid }
           maxItems: 100
           description: Named exercises to avoid, from the practice's library.
-        onset_on: { type: string, format: date, nullable: true, description: Not after today. }
+        onset_on: { type: string, format: date, nullable: true, description: "The trainer's own calendar day; not after today in any time zone." }
         resolved_on: { type: string, format: date, nullable: true, description: For a new injury entered as resolved. }
         deleted: { type: boolean, description: Removes the injury (a soft delete). }
 

@@ -31,11 +31,19 @@ export function injuryText(t: I18n['t']) {
   const side = (s: Side) => t(`injuries.sides.${s}` as TKey);
   const severity = (s: Severity) => t(`injuries.severity.${SEVERITY_KEY[s]}` as TKey);
   const pattern = (p: MovementPattern | string) => t(`injuries.patterns.${p}` as TKey);
-  /** "Left knee", or just "Knee" when it is not sided. */
-  const place = (i: Pick<Injury, 'bodyArea' | 'side'>) => (i.side === 'none'
+  /** "Left knee", "Hip, both sides", or just "Knee" when it is not sided. */
+  const place = (i: Pick<Injury, 'bodyArea' | 'side'>) => (i.side === 'none' || i.bodyArea === 'other'
     ? area(i.bodyArea)
+    : i.side === 'both' ? t('injuries.bothSides', { area: area(i.bodyArea) })
     : t('injuries.defaultTitle', { side: side(i.side), area: area(i.bodyArea).toLowerCase() }));
-  return { area, side, severity, pattern, place };
+  /** The place, or the injury's own name when the area is only "Other". */
+  const flag = (i: Pick<Injury, 'bodyArea' | 'side' | 'title'>) => (i.bodyArea === 'other' ? i.title : place(i));
+  /** Place and name, said once when the name is only the place. */
+  const full = (i: Pick<Injury, 'bodyArea' | 'side' | 'title'>) => {
+    const short = flag(i);
+    return short === i.title ? short : `${short} — ${i.title}`;
+  };
+  return { area, side, severity, pattern, place, flag, full };
 }
 
 /** "Left knee · Moderate · since 20 Apr". */
@@ -58,7 +66,7 @@ export function InjuryFlags({ injuries }: { injuries: Injury[] }) {
   return (
     <>
       {injuries.map((i) => (
-        <Tag key={i.id} label={text.place(i)} hue={severityHue(i.severity)} icon="bandage" />
+        <Tag key={i.id} label={text.flag(i)} hue={severityHue(i.severity)} icon="bandage" />
       ))}
     </>
   );
@@ -93,7 +101,7 @@ export function InjuryWarning({ exercise, hits, style }: {
       style={style}
       tone={first.injury.severity >= 2 ? 'red' : 'orange'}
       icon="bandage"
-      title={t('injuries.warningTitle', { injury: `${text.place(first.injury)} — ${first.injury.title}` })}
+      title={t('injuries.warningTitle', { injury: text.full(first.injury) })}
       message={[why, more > 0 ? t('injuries.warningMore', { count: more }) : null, t('injuries.swapHint')].filter(Boolean).join(' ')}
     />
   );
@@ -169,7 +177,7 @@ export function PrepDetails({ prep }: { prep: SessionPrep }) {
   for (const i of prep.injuries) {
     rows.push({
       key: `injury-${i.id}`, icon: 'bandage', hue: severityHue(i.severity), label: t('prep.injuries'),
-      value: `${text.place(i)} — ${i.title}${i.avoidCategories.length ? ` (${i.avoidCategories.map((p) => text.pattern(p).toLowerCase()).join(', ')})` : ''}`,
+      value: `${text.full(i)}${i.avoidCategories.length ? ` (${i.avoidCategories.map((p) => text.pattern(p).toLowerCase()).join(', ')})` : ''}`,
     });
   }
   if (prep.latestNote) {
