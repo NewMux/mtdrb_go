@@ -21,8 +21,10 @@ import (
 
 	"github.com/NewMux/mtdrb_go/internal/db"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
+	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/patch"
 )
 
 // Status is where a client sits in their lifecycle.
@@ -192,6 +194,54 @@ type UpdateInput struct {
 	Notes            *string
 }
 
+// ClientPatch is an edit to a client as it arrives, over REST or the sync
+// outbox: only the fields the trainer changed, and null for a field they
+// cleared. The two paths share it so an edit made offline means exactly what
+// the same edit made online means.
+//
+// Medical notes are not here. They are encrypted and never travel through
+// sync (ADR 0003), so only the REST request carries them.
+type ClientPatch struct {
+	FullName              patch.Field[string]     `json:"full_name"`
+	Email                 patch.Field[string]     `json:"email"`
+	Phone                 patch.Field[string]     `json:"phone"`
+	DateOfBirth           patch.Field[dates.Date] `json:"date_of_birth"`
+	Status                patch.Field[Status]     `json:"status"`
+	EmergencyContactName  patch.Field[string]     `json:"emergency_contact_name"`
+	EmergencyContactPhone patch.Field[string]     `json:"emergency_contact_phone"`
+	AllowOverdraft        patch.Field[bool]       `json:"allow_overdraft"`
+	DefaultRateMinor      patch.Field[int64]      `json:"default_rate_minor"`
+	Notes                 patch.Field[string]     `json:"notes"`
+}
+
+// Input converts the patch to the service's update.
+//
+// The name, the status and the notes cannot be null, and a null for them
+// leaves them alone, as it always did: apps already in the field send
+// {"full_name": null, "notes": "..."} to change only the notes, and must not
+// have the name refused or the notes wiped. Notes are emptied with "".
+func (p ClientPatch) Input() UpdateInput {
+	in := UpdateInput{
+		FullName:              p.FullName.Present(),
+		Email:                 p.Email.Ptr(),
+		Phone:                 p.Phone.Ptr(),
+		Status:                p.Status.Present(),
+		EmergencyContactName:  p.EmergencyContactName.Ptr(),
+		EmergencyContactPhone: p.EmergencyContactPhone.Ptr(),
+		AllowOverdraft:        p.AllowOverdraft.Ptr(),
+		DefaultRateMinor:      p.DefaultRateMinor.Ptr(),
+		Notes:                 p.Notes.Present(),
+	}
+	if p.DateOfBirth.Set {
+		var day *time.Time
+		if p.DateOfBirth.Value != nil {
+			day = p.DateOfBirth.Value.TimePtr()
+		}
+		in.DateOfBirth = &day
+	}
+	return in
+}
+
 // Update applies a partial change to a client.
 func (s *Service) Update(ctx context.Context, tx pgx.Tx, clientID ids.ID, in UpdateInput) (Client, error) {
 	if in.FullName != nil {
@@ -233,11 +283,11 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, clientID ids.ID, in Upd
 		clientID,
 		trimOptional(in.FullName),
 		in.Email != nil, derefEmail(in.Email),
-		in.Phone != nil, deref(in.Phone),
+		in.Phone != nil, trimPtr(deref(in.Phone)),
 		in.DateOfBirth != nil, deref(in.DateOfBirth),
 		statusOrNil(in.Status),
-		in.EmergencyContactName != nil, deref(in.EmergencyContactName),
-		in.EmergencyContactPhone != nil, deref(in.EmergencyContactPhone),
+		in.EmergencyContactName != nil, trimPtr(deref(in.EmergencyContactName)),
+		in.EmergencyContactPhone != nil, trimPtr(deref(in.EmergencyContactPhone)),
 		in.MedicalNotes != nil, deref(in.MedicalNotes), s.columnKey,
 		in.AllowOverdraft != nil, deref(in.AllowOverdraft),
 		in.DefaultRateMinor != nil, deref(in.DefaultRateMinor),

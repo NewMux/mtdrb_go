@@ -71,6 +71,16 @@ async function upsertRow(
     );
   }
 
+  // One signature per client and waiver, on the server as here. Signed on
+  // two devices with no signal, the second is answered with the first, and
+  // the device's own copy has to go when the first arrives.
+  if (table === 'waiver_signatures' && row.client_id && row.waiver_id) {
+    await db.execute(
+      `DELETE FROM waiver_signatures WHERE client_id = ? AND waiver_id = ? AND id <> ?`,
+      [row.client_id, row.waiver_id, row.id],
+    );
+  }
+
   const placeholders = columns.map(() => '?').join(', ');
   const updates = columns
     .filter((c) => c !== 'id')

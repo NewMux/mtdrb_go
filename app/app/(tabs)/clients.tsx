@@ -4,7 +4,9 @@
  * Searchable because a trainer with sixty clients looks people up by whatever
  * they remember — a first name, a phone number, the email they booked with.
  * Filterable because the questions a trainer asks of the whole roster are few
- * and fixed: who is running low, who has gone quiet, who has no plan.
+ * and fixed: who is running low, who has gone quiet, who has no plan. People
+ * who have left are archived, not deleted: hidden from every view but their
+ * own, where they can be found and brought back.
  */
 
 import React, { useCallback, useMemo, useState } from 'react';
@@ -12,6 +14,7 @@ import { View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { rosterOverview, type RosterClient } from '@/features/queries';
+import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import {
   Avatar, Card, ChipBar, EmptyState, IconButton, ListRow, Page, SearchField, Section, Spacer, T, Tag,
@@ -20,7 +23,7 @@ import { SyncBadge } from '@/ui/sync-badge';
 import { shortDate } from '@/ui/format';
 import { space } from '@/ui/theme';
 
-type Filter = 'all' | 'low' | 'quiet' | 'noplan';
+type Filter = 'all' | 'low' | 'quiet' | 'noplan' | 'archived';
 
 const QUIET_DAYS = 14;
 
@@ -28,20 +31,23 @@ export default function ClientsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ filter?: Filter }>();
   const { sync } = useApp();
+  const { t } = useT();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>(params.filter ?? 'all');
 
-  const clients = useQuery((db) => rosterOverview(db, search), [search]);
+  const clients = useQuery((db) => rosterOverview(db, search, { includeArchived: true }), [search]);
   useFocusEffect(useCallback(() => { clients.reload(); }, [clients.reload]));
 
-  const all = clients.data ?? [];
+  const everyone = clients.data ?? [];
+  const all = useMemo(() => everyone.filter((c) => c.status !== 'archived'), [everyone]);
+  const archived = useMemo(() => everyone.filter((c) => c.status === 'archived'), [everyone]);
   const counts = useMemo(() => ({
     low: all.filter(isLow).length,
     quiet: all.filter(isQuiet).length,
     noplan: all.filter((c) => !c.programName).length,
   }), [all]);
 
-  const rows = all.filter((c) =>
+  const rows = filter === 'archived' ? archived : all.filter((c) =>
     filter === 'low' ? isLow(c) : filter === 'quiet' ? isQuiet(c) : filter === 'noplan' ? !c.programName : true);
 
   return (
@@ -68,7 +74,10 @@ export default function ClientsScreen() {
           { value: 'low', label: 'Running low', count: counts.low },
           { value: 'quiet', label: 'Gone quiet', count: counts.quiet },
           { value: 'noplan', label: 'No program', count: counts.noplan },
-        ] as const}
+          ...(archived.length > 0 || filter === 'archived'
+            ? [{ value: 'archived' as const, label: t('editClient.statuses.archived'), count: archived.length }]
+            : []),
+        ]}
       />
 
       {rows.length === 0 ? (
@@ -93,8 +102,8 @@ export default function ClientsScreen() {
               first={i === 0}
               leading={<Avatar name={client.fullName} size={40} />}
               title={client.fullName}
-              subtitle={describe(client)}
-              trailing={<CreditTag credits={client.creditsRemaining} />}
+              subtitle={client.status === 'paused' ? `${t('editClient.statuses.paused')} · ${describe(client)}` : describe(client)}
+              trailing={client.status === 'archived' ? undefined : <CreditTag credits={client.creditsRemaining} />}
               onPress={() => router.push({ pathname: '/client/[id]', params: { id: client.id } })}
             />
           ))}

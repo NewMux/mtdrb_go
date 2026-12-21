@@ -58,7 +58,7 @@ export default function BookSessionScreen() {
 
   const types = useQuery((d) => sessionTypes(d), []);
   const clients = useQuery((d) => listClients(d, search), [search]);
-  const everyone = useQuery((d) => listClients(d, ''), []);
+  const everyone = useQuery((d) => listClients(d, '', { includeArchived: true }), []);
   const dayBookings = useQuery((d) => sessionsBetween(d, day, addDays(day, 1)), [day.getTime()]);
 
   const type = (types.data ?? []).find((t) => t.id === typeId) ?? (types.data ?? [])[0] ?? null;

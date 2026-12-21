@@ -52,6 +52,21 @@ const (
 	OpUpdateClient     OperationType = "client.update"
 	OpRecordBiometrics OperationType = "biometrics.record"
 
+	// Intake, done on a gym floor: the PAR-Q, a doctor's clearance, the
+	// practice's waiver and the client's signature on it. Each is a strict
+	// intent under the id the device minted (ADR 0004), and a signature
+	// snapshots the text it was given on the server, as online.
+	OpSubmitParQ    OperationType = "parq.submit"
+	OpClearParQ     OperationType = "parq.clear"
+	OpPublishWaiver OperationType = "waiver.publish"
+	OpSignWaiver    OperationType = "waiver.sign"
+
+	// Tags. A tag is saved whole and last-write-wins; a client's tags are
+	// replaced as a set, so a replay cannot stack them.
+	OpSaveTag       OperationType = "tag.save"
+	OpDeleteTag     OperationType = "tag.delete"
+	OpSetClientTags OperationType = "client.set_tags"
+
 	// Goals. A goal is saved whole and last-write-wins, like a programme;
 	// its status moves separately, so an edit from a device that has not
 	// heard the goal was achieved cannot quietly reopen it.
@@ -377,36 +392,192 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 
 	case OpCreateClient:
 		var in struct {
-			ID          *ids.ID     `json:"id"`
-			FullName    string      `json:"full_name"`
-			Email       *string     `json:"email"`
-			Phone       *string     `json:"phone"`
-			DateOfBirth *dates.Date `json:"date_of_birth"`
-			Notes       string      `json:"notes"`
+			ID                    *ids.ID     `json:"id"`
+			FullName              string      `json:"full_name"`
+			Email                 *string     `json:"email"`
+			Phone                 *string     `json:"phone"`
+			DateOfBirth           *dates.Date `json:"date_of_birth"`
+			Status                crm.Status  `json:"status"`
+			EmergencyContactName  *string     `json:"emergency_contact_name"`
+			EmergencyContactPhone *string     `json:"emergency_contact_phone"`
+			AllowOverdraft        *bool       `json:"allow_overdraft"`
+			DefaultRateMinor      *int64      `json:"default_rate_minor"`
+			Notes                 string      `json:"notes"`
+			TagIDs                []ids.ID    `json:"tag_ids"`
 		}
 		if err := decode(op, &in); err != nil {
 			return nil, err
 		}
 		out, err := deps.CRM.Create(ctx, tx, tenantID, crm.CreateInput{
 			ID: in.ID, FullName: in.FullName, Email: in.Email, Phone: in.Phone,
-			DateOfBirth: in.DateOfBirth.TimePtr(), Notes: in.Notes,
+			DateOfBirth: in.DateOfBirth.TimePtr(), Status: in.Status,
+			EmergencyContactName: in.EmergencyContactName, EmergencyContactPhone: in.EmergencyContactPhone,
+			AllowOverdraft: in.AllowOverdraft, DefaultRateMinor: in.DefaultRateMinor,
+			Notes: in.Notes, TagIDs: in.TagIDs,
 		})
 		return encode(out, err)
 
 	case OpUpdateClient:
 		var in struct {
-			ClientID ids.ID  `json:"client_id"`
-			FullName *string `json:"full_name"`
-			Notes    *string `json:"notes"`
+			ClientID ids.ID `json:"client_id"`
+			crm.ClientPatch
 		}
 		if err := decode(op, &in); err != nil {
 			return nil, err
 		}
 		// Profile edits are the one place ADR 0004's last-write-wins applies:
 		// losing a redundant note is acceptable, blocking the trainer is not.
-		out, err := deps.CRM.Update(ctx, tx, in.ClientID, crm.UpdateInput{
-			FullName: in.FullName, Notes: in.Notes,
+		// Only the fields the device sent change, so two devices editing
+		// different fields both keep their edit; null clears a field. Archiving
+		// and pausing are edits of the status.
+		out, err := deps.CRM.Update(ctx, tx, in.ClientID, in.Input())
+		return encode(out, err)
+
+	case OpSubmitParQ:
+		var in struct {
+			ID       ids.ID `json:"id"`
+			ClientID ids.ID `json:"client_id"`
+			// Answers carry yes or no only. A PAR-Q's follow-up detail is
+			// medical free text, which never travels through sync (ADR 0003):
+			// it belongs in the encrypted medical notes, set online.
+			Answers []struct {
+				Question crm.ParQQuestion `json:"question"`
+				Yes      bool             `json:"yes"`
+			} `json:"answers"`
+			CompletedAt *time.Time `json:"completed_at"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == ids.Nil {
+			return nil, errs.Invalid(errs.CodeValidation, "a PAR-Q needs the id the device minted").
+				WithField("id", "is required")
+		}
+		answers := make([]crm.ParQAnswer, 0, len(in.Answers))
+		for _, a := range in.Answers {
+			answers = append(answers, crm.ParQAnswer{Question: a.Question, Yes: a.Yes})
+		}
+		completedAt := in.CompletedAt
+		if completedAt == nil && !op.QueuedAt.IsZero() {
+			queued := op.QueuedAt
+			completedAt = &queued
+		}
+		id := in.ID
+		out, err := deps.CRM.RecordParQ(ctx, tx, tenantID, crm.ParQInput{
+			ID: &id, ClientID: in.ClientID, Answers: answers, CompletedAt: completedAt,
 		})
+		return encode(out, err)
+
+	case OpClearParQ:
+		var in struct {
+			ResponseID ids.ID     `json:"response_id"`
+			ClientID   ids.ID     `json:"client_id"`
+			ClearedAt  *time.Time `json:"cleared_at"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		at := in.ClearedAt
+		if at == nil && !op.QueuedAt.IsZero() {
+			queued := op.QueuedAt
+			at = &queued
+		}
+		out, err := deps.CRM.RecordMedicalClearance(ctx, tx, in.ClientID, in.ResponseID, at)
+		return encode(out, err)
+
+	case OpPublishWaiver:
+		var in struct {
+			ID    ids.ID `json:"id"`
+			Title string `json:"title"`
+			Body  string `json:"body"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == ids.Nil {
+			return nil, errs.Invalid(errs.CodeValidation, "a waiver needs the id the device minted").
+				WithField("id", "is required")
+		}
+		out, err := deps.CRM.PublishWaiver(ctx, tx, tenantID, &in.ID, in.Title, in.Body)
+		return encode(out, err)
+
+	case OpSignWaiver:
+		var in struct {
+			ID           ids.ID     `json:"id"`
+			WaiverID     ids.ID     `json:"waiver_id"`
+			ClientID     ids.ID     `json:"client_id"`
+			SignedName   string     `json:"signed_name"`
+			SignatureSVG *string    `json:"signature_svg"`
+			SignedAt     *time.Time `json:"signed_at"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == ids.Nil {
+			return nil, errs.Invalid(errs.CodeValidation, "a signature needs the id the device minted").
+				WithField("id", "is required")
+		}
+		at := in.SignedAt
+		if at == nil && !op.QueuedAt.IsZero() {
+			queued := op.QueuedAt
+			at = &queued
+		}
+		id := in.ID
+		// No address is recorded: the push comes from wherever the device
+		// found signal, not from where the client signed.
+		out, err := deps.CRM.Sign(ctx, tx, tenantID, crm.SignInput{
+			ID: &id, WaiverID: in.WaiverID, ClientID: in.ClientID,
+			SignedName: in.SignedName, SVG: in.SignatureSVG, SignedAt: at,
+		})
+		if errs.CodeOf(err) == "already_signed" {
+			// Signed on another device first. The trainer's intent — this
+			// client has signed this waiver — holds, so the first signature
+			// is the answer, and the device drops its own copy on the next
+			// pull (one signature per client and waiver).
+			return encode(deps.CRM.SignatureOf(ctx, tx, in.ClientID, in.WaiverID))
+		}
+		return encode(out, err)
+
+	case OpSaveTag:
+		var in struct {
+			ID     ids.ID  `json:"id"`
+			Name   string  `json:"name"`
+			Colour *string `json:"colour"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == ids.Nil {
+			return nil, errs.Invalid(errs.CodeValidation, "a tag needs the id the device minted").
+				WithField("id", "is required")
+		}
+		out, err := deps.CRM.SaveTag(ctx, tx, tenantID, &in.ID, in.Name, in.Colour)
+		return encode(out, err)
+
+	case OpDeleteTag:
+		var in struct {
+			TagID ids.ID `json:"tag_id"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if err := deps.CRM.RemoveTag(ctx, tx, in.TagID); err != nil {
+			return nil, err
+		}
+		return encode(map[string]any{"id": in.TagID, "deleted": true}, nil)
+
+	case OpSetClientTags:
+		var in struct {
+			ClientID ids.ID   `json:"client_id"`
+			TagIDs   []ids.ID `json:"tag_ids"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if err := deps.CRM.SetTags(ctx, tx, tenantID, in.ClientID, in.TagIDs); err != nil {
+			return nil, err
+		}
+		out, err := deps.CRM.Get(ctx, tx, in.ClientID)
 		return encode(out, err)
 
 	case OpRecordBiometrics:

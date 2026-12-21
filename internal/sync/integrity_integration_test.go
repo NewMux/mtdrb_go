@@ -247,7 +247,7 @@ func TestAMedicalClearanceReachesDevices(t *testing.T) {
 	before, _ := f.pullFrom(t, "")
 
 	if err := f.tx(t, func(tx pgx.Tx) error {
-		_, err := f.deps.CRM.RecordMedicalClearance(ctx, tx, clientID, responseID)
+		_, err := f.deps.CRM.RecordMedicalClearance(ctx, tx, clientID, responseID, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)

@@ -13,7 +13,13 @@
 
 import { ApiClient } from '@/api/client';
 import type { Invoice } from '@/api/types';
-import { markAttendance, logSet, recordPayment, startWorkout, completeWorkout } from '@/features/actions';
+import {
+  completeWorkout, createClient, logSet, markAttendance, recordPayment, setClientArchived, startWorkout, updateClient,
+} from '@/features/actions';
+import {
+  activeWaiver, clearParq, hasSigned, latestParq, PARQ_QUESTIONS, publishWaiver, signWaiver, submitParq,
+  type ParqAnswers,
+} from '@/features/intake';
 import { sellPackage } from '@/features/billing';
 import { goalById, goalProgress, saveGoal, setGoalStatus } from '@/features/goals';
 import { TEMPLATES } from '@/features/library';
@@ -299,6 +305,40 @@ describeLive('against a live server', () => {
       const mine = await goalProgress(db, (await goalById(db, goalId))!);
       expect((await goalProgress(other, theirs!)).current).toBe(mine.current);
       expect((await goalById(other, weightGoal))?.status).toBe('achieved');
+    } finally {
+      other.close();
+    }
+  });
+
+  it('takes a client through intake offline, and another device sees it all', async () => {
+    const newcomer = await createClient(db, 'Rana Haddad', {
+      phone: '+973 3600 0000', dateOfBirth: '1992-11-03', emergencyContactName: 'Omar Haddad',
+    });
+    const answers = Object.fromEntries(PARQ_QUESTIONS.map((q) => [q, q === 'bone_or_joint_problem'])) as ParqAnswers;
+    const parqId = await submitParq(db, newcomer, answers);
+    await clearParq(db, { id: parqId, clientId: newcomer });
+    const waiverId = await publishWaiver(db, `Agreement ${newcomer.slice(-6)}`, 'I take part at my own risk.');
+    await signWaiver(db, { clientId: newcomer, waiverId, signedName: 'Rana Haddad', strokes: [[{ x: 1, y: 1 }, { x: 30, y: 12 }]] });
+    await updateClient(db, newcomer, { phone: '+973 3600 1234', dateOfBirth: null });
+    await setClientArchived(db, newcomer, true);
+
+    const queued = await outbox.pending(db);
+    const result = await api.push(queued.map((e) => ({ id: e.id, type: e.type, queued_at: e.queued_at, data: e.data })));
+    const refused = result.results.filter((r) => r.status !== 'applied');
+    if (refused.length > 0) {
+      throw new Error(refused.map((r) => `  ${r.type}: [${r.code}] ${r.message}`).join('\n'));
+    }
+    await outbox.markSent(db, queued.map((e) => e.id));
+
+    const other = new MemoryDatabase();
+    try {
+      await pull(other, api);
+      expect(await latestParq(other, newcomer)).toMatchObject({ id: parqId, requiresClearance: true });
+      expect((await latestParq(other, newcomer))?.clearedAt).not.toBeNull();
+      expect(await hasSigned(other, newcomer, waiverId)).toBe(true);
+      expect((await activeWaiver(other))?.body).toBeDefined();
+      const theirs = await clientDetail(other, newcomer);
+      expect(theirs).toMatchObject({ phone: '+973 3600 1234', dateOfBirth: null, emergencyContactName: 'Omar Haddad', status: 'archived' });
     } finally {
       other.close();
     }

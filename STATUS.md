@@ -42,13 +42,13 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 296 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 227 offline (the day tests in two time zones), plus 9 against a live server |
-| Production Go | ~21,000 lines |
-| Test Go | ~11,900 lines |
-| Migrations | 18, each verified to roll back and reapply |
+| Server tests | 310 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 246 offline (the day tests in two time zones), plus 10 against a live server |
+| Production Go | ~22,600 lines |
+| Test Go | ~13,700 lines |
+| Migrations | 19, each verified to roll back and reapply |
 | Tables | 41, every one under forced row-level security |
-| Client routes | 27, on Expo SDK 54 |
+| Client routes | 30, on Expo SDK 54 |
 
 ### What the merge leaves open
 
@@ -69,6 +69,97 @@ Each of these is scheduled; none is new, but the merge makes them matter.
 5. **`session.book` from the device carries no location.** The server
    accepts `location_id` on the REST route; the sync operation does not pass
    it yet.
+
+---
+
+## Intake, client edit and archive (2026-12-21)
+
+Every client used to be flagged "No PAR-Q" and "Waiver unsigned" with no
+screen that could clear either, and nothing but a name and the notes could
+change once a client existed. Taking someone on is now a step flow that works
+on a gym floor with no signal, and a client's details can be corrected.
+
+- **Intake** (`app/app/client/new.tsx`). Six steps, each saved when Continue
+  is tapped (locally and to the outbox in one transaction): contact (name,
+  phone, email, date of birth typed day first in either script, emergency
+  contact); a goal from the G6 picker; the PAR-Q, the server's seven
+  questions, any yes flagging the client for a doctor's clearance, which can
+  be recorded there and then; the waiver, read, agreed to, the name typed and
+  a signature drawn with a finger; starting weight, body fat and five
+  circumferences; then a first package, a programme (goal-suggested) or a
+  booking. Only the name is required; every later step can be skipped. The
+  profile's **Intake** card lists what is missing (Record Clearance, Record
+  PAR-Q, Sign Waiver) and **Complete Intake** reopens the flow at the next
+  missing step, skipping what is on file (`intakeProgress`,
+  `app/src/features/intake.ts`). The PAR-Q and the waiver also have screens of
+  their own from the profile (`app/app/client/parq.tsx`, `waiver.tsx`).
+- **Waivers.** The practice's waiver documents are a sync collection now, so
+  the device shows the exact text being signed. A practice with none starts
+  from a template the trainer edits, published as it is first signed; a
+  revision under the same title is the next version and retires the old one
+  everywhere. The drawn signature travels as SVG path data (commands and
+  numbers only, at most 32 KB, checked by the server and the column), so it
+  needs no image upload and works offline; the server keeps the strokes, the
+  text as signed and the address as evidence, and devices get only `drawn`.
+  One signature per client and waiver: signed on two devices with no signal,
+  the second is answered with the first and the device drops its copy.
+- **Edit and archive** (`app/app/client/edit.tsx`). Name, phone, email,
+  date of birth, emergency contact, status (active, paused, lead, archived),
+  session rate and whether they may train on credit. Save sends only the
+  fields that changed, and an emptied field clears it, so two devices editing
+  different fields both keep their edit. Archived clients leave the roster
+  (an *Archived* filter shows them), the nudges and the booking pickers, keep
+  their history, and come back with Unarchive; paused clients stay on the
+  roster without goal nudges.
+- **Server and sync** (`internal/crm`, `internal/sync`,
+  `internal/db/migrations/20261012090000_intake_sync.sql`). Push operations
+  `parq.submit`, `parq.clear`, `waiver.publish`, `waiver.sign`, `tag.save`,
+  `tag.delete` and `client.set_tags`, each a strict intent under the id the
+  device minted, with the moment it happened (answered, cleared, signed)
+  taken from the device, else the queued time, never later than the server's
+  clock. `client.create` takes every field but the medical notes, and
+  `client.update` (and `PATCH /v1/clients/{id}`) takes only what changed with
+  null clearing a field: a new `patch.Field` type tells a null from an absent
+  key, which the double pointers it replaces could not, so clearing a phone
+  number used to do nothing (failing-first test,
+  `internal/api/intake_integration_test.go`). Null for the name, status or
+  notes still leaves them alone, because apps in the field send that. New
+  pull collections `waivers` and `tags`; clients carry `tag_ids`, and tags
+  are sequenced and soft deleted (a removed tag's name is free again).
+  Waiver signatures gained the sequence-bump trigger every synced table has,
+  so a pull can no longer skip one committed out of order. PAR-Q, signature
+  and tag writes check the client and tag under row-level security, since
+  a foreign key alone accepts another practice's id.
+- **Medical text stays off devices** (ADR 0003). The PAR-Q pull sends the
+  answers without their follow-up detail, and the offline operation carries
+  yes or no only; details belong in the encrypted medical notes, set online.
+- **Tests.** `internal/sync/intake_integration_test.go`: a whole intake
+  offline in one batch reaching another device, resends converging, refusals
+  leaving nothing, a second signature converging, a revised waiver retiring
+  the old one, partial client edits from two devices, tags created, renamed,
+  removed and refused, PAR-Q detail never leaving the server, and isolation
+  from another practice. `app/src/__tests__/intake.test.ts`: the PAR-Q and
+  its clearance, the signature path, waiver versions and signing, a pulled
+  first signature replacing the device's, partial edits, archiving out of
+  the roster, pickers and nudges, tags, intake progress, birth dates, and
+  the demo. A live-server case takes a client through intake offline and a
+  second device sees all of it.
+
+Decisions taken without asking, as the owner asked:
+- The typed name is the signature and the drawing adds weight, so a client
+  who cannot draw (or a screen reader user) can still sign.
+- A drawn signature is vector path data in the database, not an image in
+  storage: it is a few kilobytes, it works without signal, and it is never
+  sent back to devices.
+- PAR-Q follow-up detail is not collected in the app at all; it is medical
+  free text, and the only place for that is the encrypted notes.
+- A PAR-Q waiting on clearance counts as done for intake (the client
+  answered) and is flagged on its own.
+- Archiving is a status, not removal: the books reference archived clients.
+  Erasing a client for a privacy request stays online-only and waits for the
+  account and data work in Settings (G9).
+- The app's tag screens come with notes and injuries (G8); the server, the
+  sync collections and the device's mirror are ready for them.
 
 ---
 
@@ -782,7 +873,8 @@ In order. The product decisions they follow are in
    checklist on Today.
 5. ~~**Client goals**~~ done: goal records with progress from the log,
    measurements and attendance, nudges and goal-aware programme suggestions.
-6. **Intake** (PAR-Q, waiver, starting measurements), client edit and archive.
+6. ~~**Intake**~~ done: PAR-Q with clearance, waiver with a drawn
+   signature, starting measurements, client edit and archive.
 7. **Coach notes, injuries and tags**, and session prep that shows them.
 8. **Settings and account**: practice, payment details, session types,
    working hours, password, devices, delete account, legal links, forgot

@@ -128,7 +128,10 @@ function describeOperation(entry: OutboxEntry): string {
         : 'Recording a payment';
     case 'payment.reverse': return 'Reversing a payment';
     case 'client.create': return 'Adding a client';
-    case 'client.update': return 'Updating a client';
+    case 'client.update':
+      return entry.data.status === 'archived' ? 'Archiving a client'
+        : entry.data.status === 'active' && Object.keys(entry.data).length === 2 ? 'Bringing a client back'
+        : 'Updating a client';
     case 'biometrics.record': return 'Recording a measurement';
     case 'goal.save':
       return entry.data.deleted
@@ -137,6 +140,19 @@ function describeOperation(entry: OutboxEntry): string {
     case 'goal.status':
       return entry.data.status === 'achieved' ? 'Marking a goal achieved'
         : entry.data.status === 'abandoned' ? 'Abandoning a goal' : 'Reopening a goal';
+    case 'parq.submit': return 'Recording a PAR-Q';
+    case 'parq.clear': return 'Recording medical clearance';
+    case 'waiver.publish': return `Publishing the waiver "${String(entry.data.title ?? '')}"`;
+    case 'waiver.sign':
+      return entry.error_code === 'already_signed'
+        ? 'Signing a waiver — they had already signed it'
+        : `Signing the waiver as ${String(entry.data.signed_name ?? '')}`;
+    case 'tag.save':
+      return entry.error_code === 'tag_exists'
+        ? `Saving the tag "${String(entry.data.name ?? '')}" — that name is taken`
+        : `Saving the tag "${String(entry.data.name ?? '')}"`;
+    case 'tag.delete': return 'Deleting a tag';
+    case 'client.set_tags': return 'Changing a client\'s tags';
     case 'session.book': return 'Booking a session — the slot may clash with another';
     case 'session.reschedule': return 'Moving a session';
     case 'session.cancel': return 'Cancelling a session';

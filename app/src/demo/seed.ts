@@ -15,7 +15,8 @@
  * the calendar, six weeks of lifts that trend upward, body weight coming down,
  * six months of payments, someone running out of sessions, someone gone quiet,
  * and goals in every state: on track, behind with a deadline close, reached
- * and waiting to be celebrated, achieved last month.
+ * and waiting to be celebrated, achieved last month. Intake is mostly done,
+ * with gaps for the profile to flag, and one client archived.
  */
 
 import type { Database } from '@/db/types';
@@ -23,6 +24,7 @@ import { newId } from '@/lib/id';
 import { localDay } from '@/lib/day';
 import type { Account } from '@/api/types';
 import { EXERCISE_LIBRARY, TEMPLATES } from '@/features/library';
+import { PARQ_QUESTIONS } from '@/features/intake';
 
 export const DEMO_ACCOUNT: Account = {
   user_id: 'demo-user',
@@ -97,8 +99,9 @@ export async function seedDemo(db: Database): Promise<void> {
 
   const existing = await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM clients');
   if ((existing?.n ?? 0) > 0) {
-    // A browser seeded before goals existed gains them too.
+    // A browser seeded before goals or intake existed gains them too.
     await seedGoals(db);
+    await seedIntake(db);
     return;
   }
 
@@ -332,6 +335,74 @@ export async function seedDemo(db: Database): Promise<void> {
   });
 
   await seedGoals(db);
+  await seedIntake(db);
+}
+
+/** The practice's liability waiver, as a trainer in Ireland might word it. */
+const DEMO_WAIVER = {
+  title: 'Training Agreement and Waiver',
+  body: [
+    'I am taking part in personal training with Rivera Strength of my own free will.',
+    'I understand that exercise carries a risk of injury, and I accept that risk. I have answered the health questionnaire truthfully and will tell my trainer about any change in my health, an injury, or a medication before my next session.',
+    'I will stop and tell my trainer straight away if I feel pain, dizziness or shortness of breath.',
+    'I release Rivera Strength and its trainers from liability for injury, except where caused by their negligence.',
+    'Sessions cancelled with less than 24 hours’ notice are charged in full.',
+  ].join('\n\n'),
+};
+
+/**
+ * Intake records for the demo practice: the waiver everyone signed, PAR-Qs
+ * with all seven answers (Morgan's knee asked for clearance, not yet
+ * recorded), Aisha with no PAR-Q or waiver and Tom with no waiver — so the
+ * profile has something to flag and fix — and Chris, who stopped training
+ * last winter and is archived.
+ *
+ * Idempotent: repairs rows an older demo seeded without a waiver or answers,
+ * and does nothing once the waiver exists.
+ */
+export async function seedIntake(db: Database): Promise<void> {
+  const any = await db.selectOne('SELECT 1 FROM waivers LIMIT 1');
+  if (any) return;
+  const now = new Date();
+  const stamp = (offset: number) => new Date(now.getTime() + offset * 86_400_000).toISOString();
+  const answers = (yes: string[]) => JSON.stringify(PARQ_QUESTIONS.map((question) => ({ question, yes: yes.includes(question) })));
+
+  await db.transaction(async () => {
+    const waiverId = newId();
+    await db.execute(
+      `INSERT INTO waivers (id, title, body, version, is_active, created_at, updated_at) VALUES (?, ?, ?, 1, 1, ?, ?)`,
+      [waiverId, DEMO_WAIVER.title, DEMO_WAIVER.body, stamp(-200), stamp(-200)],
+    );
+    await db.execute(`UPDATE waiver_signatures SET waiver_id = ?, drawn = 1 WHERE waiver_id IS NULL`, [waiverId]);
+    await db.execute(
+      `UPDATE parq_responses SET answers = CASE WHEN requires_clearance = 1 THEN ? ELSE ? END
+        WHERE answers IS NULL OR answers NOT LIKE '[%'`,
+      [answers(['bone_or_joint_problem']), answers([])],
+    );
+
+    const chris = newId();
+    await db.execute(
+      `INSERT INTO clients (id, full_name, email, phone, status, notes, tag_ids, created_at, updated_at)
+       VALUES (?, 'Chris Doyle', 'chris@example.com', '+353871234509', 'archived',
+               'Moved to Galway in January. Happy to come back for a block in the summer.', '[]', ?, ?)`,
+      [chris, stamp(-320), stamp(-60)],
+    );
+    await db.execute(
+      `INSERT INTO parq_responses (id, client_id, answers, requires_clearance, cleared_at, completed_at, updated_at)
+       VALUES (?, ?, ?, 0, NULL, ?, ?)`,
+      [newId(), chris, answers([]), stamp(-320), stamp(-320)],
+    );
+    await db.execute(
+      `INSERT INTO waiver_signatures (id, waiver_id, client_id, signed_name, signed_at, drawn) VALUES (?, ?, ?, 'Chris Doyle', ?, 1)`,
+      [newId(), waiverId, chris, stamp(-320)],
+    );
+    await db.execute(
+      `INSERT INTO packages (id, client_id, invoice_id, name, credits_total, credits_remaining, unit_price_minor,
+         currency, purchased_on, expires_at, status)
+       VALUES (?, ?, NULL, '10 Sessions', 10, 0, 5000, ?, ?, NULL, 'exhausted')`,
+      [newId(), chris, DEMO_ACCOUNT.currency, localDay(new Date(now.getTime() - 300 * 86_400_000))],
+    );
+  });
 }
 
 /**

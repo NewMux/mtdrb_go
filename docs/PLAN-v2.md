@@ -82,7 +82,7 @@ progress reports. These are read-only pages, not a client app.
 - **Intake flow** ♻️: new client → contact → goals 🆕 → PAR-Q ✅ → waiver
   signature ✅ → starting measurements → first package. Each step can be skipped.
 - Goals 🆕: e.g. "Squat 100 kg by March", "−6 kg". Shown as progress bars.
-- Tags ✅ (server has them; the app doesn't).
+- Tags ✅ (server has them and they sync; the app's screens for them come with notes and injuries).
 
 ### D. Programming (the biggest new surface) ✅ + 🆕
 - **Programme builder** ✅ server / 🆕 UI: Programme → Blocks (weeks) → Days →
@@ -249,7 +249,7 @@ Each could be a later tier. Teams in particular is the natural "$40 Studio plan"
 | 4 | Programme builder + templates | **Done** — builder, 9 templates, assign, pull carries structure, server ops + tests |
 | 5 | Logger v2 | **Mostly** — programmed day, progression suggestions, rest timer, plates, warm-ups, PRs, summary. Swap-exercise not yet |
 | 6 | Business | **Server partly** — main's price list (package offers) and locations are on the server and in sync pulls; reports, expenses, CSV and the screens not started. The Business tab shows device-side figures and the server's earned revenue |
-| 7 | Intake, goals, notes, injuries, tags | **Goals done** — goal records with targets and deadlines, progress from the log, weigh-ins and attendance, nudges, goal-aware template suggestions, server ops + tests. Intake, notes, injuries and tags not started |
+| 7 | Intake, goals, notes, injuries, tags | **Goals and intake done** — goal records with progress from the log, weigh-ins and attendance; a six-step intake (contact, goal, PAR-Q with clearance, waiver with a drawn signature, measurements, first package or programme) that works offline and resumes from the profile; edit, pause and archive a client; PAR-Q, waivers and tags over sync, server ops + tests. Notes, injuries and the tag screens not started |
 | 8 | Share links | Not started |
 | 9 | Worker | **Partly** — main's worker merged: leader lock, idempotent claims, pack expiry at each practice's midnight, housekeeping, account purge. Recurring invoices and insights not yet |
 | 11 | First-run onboarding | **Done** — welcome pages, sign-up split from sign-in, an 8-page practice set-up wizard that works offline after sign-up, a "Get Set Up" checklist on Today |

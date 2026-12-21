@@ -40,7 +40,7 @@ export default function SessionScreen() {
   const [overdraft, setOverdraft] = useState<{ name: string; go: () => void } | null>(null);
 
   const session = useQuery((d) => sessionById(d, id), [id]);
-  const credits = useQuery((d) => listClients(d, ''), []);
+  const credits = useQuery((d) => listClients(d, '', { includeArchived: true }), []);
   useFocusEffect(useCallback(() => { session.reload(); credits.reload(); }, [session.reload, credits.reload]));
 
   const x = session.data;

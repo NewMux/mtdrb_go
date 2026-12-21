@@ -13,6 +13,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/patch"
 	"github.com/NewMux/mtdrb_go/internal/tenancy"
 )
 
@@ -154,21 +155,13 @@ func (h *Handler) createClient(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// updateRequest uses double pointers so that an absent field and an explicit
-// null are distinguishable: omitting "phone" leaves it alone, sending
-// "phone": null clears it.
+// updateRequest is a client patch plus the one field only REST may carry:
+// the encrypted medical notes. A field left out is left alone; a field sent
+// as null is cleared (see patch.Field: a double pointer could not tell them
+// apart, so null used to change nothing).
 type updateRequest struct {
-	FullName              *string      `json:"full_name"`
-	Email                 **string     `json:"email"`
-	Phone                 **string     `json:"phone"`
-	DateOfBirth           **dates.Date `json:"date_of_birth"`
-	Status                *Status      `json:"status"`
-	EmergencyContactName  **string     `json:"emergency_contact_name"`
-	EmergencyContactPhone **string     `json:"emergency_contact_phone"`
-	MedicalNotes          **string     `json:"medical_notes"`
-	AllowOverdraft        **bool       `json:"allow_overdraft"`
-	DefaultRateMinor      **int64      `json:"default_rate_minor"`
-	Notes                 *string      `json:"notes"`
+	ClientPatch
+	MedicalNotes patch.Field[string] `json:"medical_notes"`
 }
 
 func (h *Handler) updateClient(w http.ResponseWriter, r *http.Request) {
@@ -182,23 +175,10 @@ func (h *Handler) updateClient(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, err)
 		return
 	}
+	in := req.Input()
+	in.MedicalNotes = req.MedicalNotes.Ptr()
 	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
-		// Mapped field by field rather than converted: date_of_birth crosses
-		// the boundary as a calendar date and arrives as a timestamp, so the
-		// two structs are deliberately no longer identical.
-		client, err := h.svc.Update(r.Context(), tx, clientID, UpdateInput{
-			FullName:              req.FullName,
-			Email:                 req.Email,
-			Phone:                 req.Phone,
-			DateOfBirth:           dates.PatchPtr(req.DateOfBirth),
-			Status:                req.Status,
-			EmergencyContactName:  req.EmergencyContactName,
-			EmergencyContactPhone: req.EmergencyContactPhone,
-			MedicalNotes:          req.MedicalNotes,
-			AllowOverdraft:        req.AllowOverdraft,
-			DefaultRateMinor:      req.DefaultRateMinor,
-			Notes:                 req.Notes,
-		})
+		client, err := h.svc.Update(r.Context(), tx, clientID, in)
 		if err != nil {
 			return err
 		}
@@ -397,7 +377,7 @@ func (h *Handler) recordClearance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
-		response, err := h.svc.RecordMedicalClearance(r.Context(), tx, clientID, responseID)
+		response, err := h.svc.RecordMedicalClearance(r.Context(), tx, clientID, responseID, nil)
 		if err != nil {
 			return err
 		}
@@ -472,8 +452,9 @@ func (h *Handler) signWaiver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		SignedName string  `json:"signed_name"`
-		MediaID    *ids.ID `json:"signature_media_id"`
+		SignedName   string  `json:"signed_name"`
+		MediaID      *ids.ID `json:"signature_media_id"`
+		SignatureSVG *string `json:"signature_svg"`
 	}
 	if err := httpx.Decode(w, r, &req); err != nil {
 		httpx.Error(w, r, err)
@@ -485,6 +466,7 @@ func (h *Handler) signWaiver(w http.ResponseWriter, r *http.Request) {
 			ClientID:   clientID,
 			SignedName: req.SignedName,
 			MediaID:    req.MediaID,
+			SVG:        req.SignatureSVG,
 			IP:         httpx.ClientAddress(r),
 		})
 		if err != nil {

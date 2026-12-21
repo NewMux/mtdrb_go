@@ -55,8 +55,15 @@ export interface ClientSummary {
   phone: string | null;
 }
 
-/** The client roster, searchable. */
-export async function listClients(db: Database, search = ''): Promise<ClientSummary[]> {
+/**
+ * The client roster, searchable — the people a session can be booked for.
+ *
+ * Archived clients are left out unless asked for: they keep their history,
+ * but nobody books a session for someone who has left.
+ */
+export async function listClients(
+  db: Database, search = '', opts: { includeArchived?: boolean } = {},
+): Promise<ClientSummary[]> {
   const term = search.trim();
   return db.select<ClientSummary>(
     `SELECT c.id, c.full_name AS fullName, c.status,
@@ -65,11 +72,12 @@ export async function listClients(db: Database, search = ''): Promise<ClientSumm
             c.email, c.phone
        FROM clients c
       WHERE c.deleted_at IS NULL
+        AND (? = 1 OR coalesce(c.status, 'active') <> 'archived')
         AND (? = '' OR c.full_name LIKE '%' || ? || '%'
              OR coalesce(c.email,'') LIKE '%' || ? || '%'
              OR coalesce(c.phone,'') LIKE '%' || ? || '%')
       ORDER BY c.full_name`,
-    [term, term, term, term],
+    [opts.includeArchived ? 1 : 0, term, term, term, term],
   );
 }
 
@@ -231,6 +239,7 @@ export interface ClientDetail extends ClientSummary {
   dateOfBirth: string | null;
   notes: string;
   allowOverdraft: number | null;
+  defaultRateMinor: number | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
   /** The soonest pack expiry with credits left on it, or null. */
@@ -242,7 +251,7 @@ export async function clientDetail(db: Database, id: string): Promise<ClientDeta
   return db.selectOne<ClientDetail>(
     `SELECT c.id, c.full_name AS fullName, c.status, c.email, c.phone,
             c.date_of_birth AS dateOfBirth, coalesce(c.notes, '') AS notes,
-            c.allow_overdraft AS allowOverdraft,
+            c.allow_overdraft AS allowOverdraft, c.default_rate_minor AS defaultRateMinor,
             c.emergency_contact_name AS emergencyContactName,
             c.emergency_contact_phone AS emergencyContactPhone,
             coalesce((SELECT sum(p.credits_remaining) FROM packages p
@@ -343,7 +352,9 @@ export interface RosterClient extends ClientSummary {
  * The roster with what a trainer scans for: who is on what programme, when
  * they last trained, when they are next in.
  */
-export async function rosterOverview(db: Database, search = ''): Promise<RosterClient[]> {
+export async function rosterOverview(
+  db: Database, search = '', opts: { includeArchived?: boolean } = {},
+): Promise<RosterClient[]> {
   const term = search.trim();
   const now = new Date().toISOString();
   return db.select<RosterClient>(
@@ -358,11 +369,12 @@ export async function rosterOverview(db: Database, search = ''): Promise<RosterC
               WHERE sa.client_id = c.id AND s.starts_at >= ? AND coalesce(s.status,'') != 'cancelled') AS nextSession
        FROM clients c
       WHERE c.deleted_at IS NULL
+        AND (? = 1 OR coalesce(c.status, 'active') <> 'archived')
         AND (? = '' OR c.full_name LIKE '%' || ? || '%'
              OR coalesce(c.email,'') LIKE '%' || ? || '%'
              OR coalesce(c.phone,'') LIKE '%' || ? || '%')
       ORDER BY c.full_name`,
-    [now, term, term, term, term],
+    [now, opts.includeArchived ? 1 : 0, term, term, term, term],
   );
 }
 

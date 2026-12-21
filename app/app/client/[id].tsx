@@ -13,7 +13,8 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
-import { recordBiometrics, reversePayment, updateClient } from '@/features/actions';
+import { recordBiometrics, reversePayment, setClientArchived, updateClient } from '@/features/actions';
+import { clearParq, intakeProgress, latestParq } from '@/features/intake';
 import {
   deleteGoal, goalsWithProgress, isManual, listGoals, setGoalStatus, type GoalWithProgress,
 } from '@/features/goals';
@@ -26,11 +27,11 @@ import {
 } from '@/features/queries';
 import { upcomingFor } from '@/features/scheduling';
 import { openOrStartWorkout } from '@/features/workflow';
-import { useT } from '@/i18n';
+import { useT, type TKey } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import { LineChart, Ring, Sparkline } from '@/ui/charts';
 import {
-  Avatar, Banner, Body, Button, Card, EmptyState, Field, HStack, IconTile, ListRow, NumberField,
+  Avatar, Banner, Body, Button, Card, EmptyState, Field, HStack, IconButton, IconTile, ListRow, NumberField,
   ProgressBar, Section, Segmented, Spacer, T, Tag, tap, VStack,
 } from '@/ui/components';
 import { GoalCard } from '@/ui/goals';
@@ -55,6 +56,7 @@ export default function ClientScreen() {
   const [goalMenu, setGoalMenu] = useState<GoalWithProgress | null>(null);
   const [celebrating, setCelebrating] = useState<GoalWithProgress | null>(null);
   const [deleting, setDeleting] = useState<GoalWithProgress | null>(null);
+  const [clearing, setClearing] = useState(false);
 
   const client = useQuery((d) => clientDetail(d, id), [id]);
   const plan = useQuery((d) => nextSession(d, id), [id]);
@@ -64,10 +66,13 @@ export default function ClientScreen() {
   const packs = useQuery((d) => clientPackages(d, id), [id]);
   const invoices = useQuery((d) => outstandingInvoices(d, id), [id]);
   const goals = useQuery((d) => goalsWithProgress(d, id), [id]);
+  const intake = useQuery((d) => intakeProgress(d, id), [id]);
+  const parq = useQuery((d) => latestParq(d, id), [id]);
 
   const reload = useCallback(() => {
     client.reload(); plan.reload(); upcoming.reload(); flags.reload(); stick.reload(); packs.reload(); invoices.reload(); goals.reload();
-  }, [client.reload, plan.reload, upcoming.reload, flags.reload, stick.reload, packs.reload, invoices.reload, goals.reload]);
+    intake.reload(); parq.reload();
+  }, [client.reload, plan.reload, upcoming.reload, flags.reload, stick.reload, packs.reload, invoices.reload, goals.reload, intake.reload, parq.reload]);
   useFocusEffect(useCallback(() => { reload(); }, [reload]));
 
   const profile = client.data;
@@ -120,9 +125,27 @@ export default function ClientScreen() {
     owed: owed > 0 ? money(owed, currency) : null,
   };
 
+  const recordClearance = async () => {
+    if (!db || !parq.data) return;
+    await clearParq(db, parq.data);
+    tap('success');
+    touch(); reload(); void syncNow();
+  };
+  const unarchive = async () => {
+    if (!db) return;
+    await setClientArchived(db, profile.id, false);
+    touch(); reload(); void syncNow();
+  };
+
   return (
     <>
-      <Stack.Screen options={{ title: '' }} />
+      <Stack.Screen options={{
+        title: '',
+        headerRight: () => (
+          <IconButton icon="edit" label={t('editClient.title')} size={34} variant="gray"
+            onPress={() => router.push({ pathname: '/client/edit', params: { id: profile.id } })} />
+        ),
+      }} />
       <Body>
         {/* Contact card */}
         <VStack align="center" gap={space.xs} style={{ paddingHorizontal: space.lg }}>
@@ -138,6 +161,17 @@ export default function ClientScreen() {
             </HStack>
           ) : null}
         </VStack>
+
+        {profile.status === 'archived' || profile.status === 'paused' ? (
+          <Banner
+            style={{ marginHorizontal: space.lg, marginTop: space.lg }}
+            tone="gray"
+            icon={profile.status === 'archived' ? 'archive' : 'pause'}
+            message={t(profile.status === 'archived' ? 'editClient.archivedBanner' : 'editClient.pausedBanner')}
+            action={profile.status === 'archived' ? t('editClient.unarchive') : undefined}
+            onAction={() => { void unarchive(); }}
+          />
+        ) : null}
 
         <View style={s.actions}>
           <QuickAction icon="message" label="Message" onPress={() => setMessaging('pick')} />
@@ -192,7 +226,7 @@ export default function ClientScreen() {
               </Card>
             </View>
 
-            {profile.creditsRemaining <= 2 ? (
+            {profile.creditsRemaining <= 2 && profile.status !== 'archived' ? (
               <Banner
                 style={{ marginHorizontal: space.lg, marginTop: space.md }}
                 tone={profile.creditsRemaining <= 0 ? 'red' : 'orange'}
@@ -202,6 +236,32 @@ export default function ClientScreen() {
                 action="Sell a Package"
                 onAction={() => router.push({ pathname: '/sell-package', params: { client: profile.id, name: profile.fullName } })}
               />
+            ) : null}
+
+            {profile.status !== 'archived' && intake.data && (intake.data.next !== null || intake.data.needsClearance) ? (
+              <Section title={t('intake.profile.title')} footer={t('intake.profile.progress', { done: intake.data.completed, total: intake.data.total })}>
+                {intake.data.needsClearance ? (
+                  <ListRow first icon="shield" hue="red" title={t('intake.profile.recordClearance')}
+                    subtitle={parq.data ? t('intake.parq.recordedOn', { date: shortDate(parq.data.completedAt) }) : undefined}
+                    onPress={() => setClearing(true)} />
+                ) : null}
+                {!intake.data.done.health ? (
+                  <ListRow first={!intake.data.needsClearance} icon="heartPulse" hue="orange" title={t('intake.profile.recordParq')}
+                    onPress={() => router.push({ pathname: '/client/parq', params: { client: profile.id } })} />
+                ) : null}
+                {!intake.data.done.waiver ? (
+                  <ListRow first={!intake.data.needsClearance && intake.data.done.health} icon="signature" hue="orange" title={t('intake.profile.signWaiver')}
+                    onPress={() => router.push({ pathname: '/client/waiver', params: { client: profile.id } })} />
+                ) : null}
+                {intake.data.next !== null ? (
+                  <ListRow
+                    first={!intake.data.needsClearance && intake.data.done.health && intake.data.done.waiver}
+                    icon="list" hue="tint" title={t('intake.profile.resume')}
+                    subtitle={t(`intake.steps.${intake.data.next}.title` as TKey)}
+                    onPress={() => router.push({ pathname: '/client/new', params: { client: profile.id, step: intake.data!.next! } })}
+                  />
+                ) : null}
+              </Section>
             ) : null}
 
             <Section title={t('goals.title')} action={t('goals.add')} onAction={() => openGoal()} plain>
@@ -334,6 +394,13 @@ export default function ClientScreen() {
         })}
       />
 
+      <ActionSheet
+        visible={clearing}
+        title={t('intake.profile.clearanceTitle')}
+        message={t('intake.profile.clearanceBody', { name: firstName })}
+        onClose={() => setClearing(false)}
+        actions={[{ label: t('intake.profile.recordClearance'), icon: 'shield', hue: 'green', onPress: () => { void recordClearance(); } }]}
+      />
       <ActionSheet
         visible={goalMenu !== null}
         title={goalMenu?.title}

@@ -52,9 +52,15 @@ var collections = []collection{
 		cancel_at_period_end, vat_registered, trn, vat_rate_bp, prices_include_vat,
 		onboarded_at, updated_at`},
 
+	// Removed tags stay as tombstones (deleted_at) so devices hear of them.
+	{"tags", "tags", `id, name, colour, created_at, updated_at, deleted_at`},
+
+	// A client's tags ride on the client row: changing them touches it.
 	{"clients", "clients", `id, full_name, email, phone, date_of_birth, status::text AS status,
 		emergency_contact_name, emergency_contact_phone, allow_overdraft,
-		default_rate_minor, notes, created_at, updated_at, deleted_at`},
+		default_rate_minor, notes, created_at, updated_at, deleted_at,
+		(SELECT coalesce(jsonb_agg(ct.tag_id ORDER BY ct.tag_id), '[]'::jsonb)
+		   FROM client_tags ct WHERE ct.client_id = clients.id) AS tag_ids`},
 
 	{"biometric_entries", "biometric_entries", `id, client_id, measured_on, weight_grams,
 		body_fat_bp, circumferences, notes, created_at, updated_at, deleted_at`},
@@ -64,13 +70,23 @@ var collections = []collection{
 		current_value, current_on, starts_on, target_date, status, achieved_at, notes,
 		created_at, updated_at, deleted_at`},
 
-	{"parq_responses", "parq_responses", `id, client_id, answers, requires_clearance,
-		cleared_at, completed_at`},
+	// The answers without their follow-up detail: that is medical free text,
+	// which stays off devices like the encrypted medical notes (ADR 0003).
+	{"parq_responses", "parq_responses", `id, client_id,
+		(SELECT coalesce(jsonb_agg(a - 'detail' ORDER BY n), '[]'::jsonb)
+		   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(answers) = 'array' THEN answers ELSE '[]'::jsonb END)
+		        WITH ORDINALITY AS x(a, n)) AS answers,
+		requires_clearance, cleared_at, completed_at, updated_at`},
 
-	// signed_body and signed_ip are omitted: the body is large and the address
-	// is evidentiary detail no device needs to hold.
+	// The practice's waiver documents, every version: a device shows the
+	// active one to sign, and a signature names the version it was given.
+	{"waivers", "waivers", `id, title, body, version, is_active, created_at, updated_at`},
+
+	// signed_body, signed_ip and the drawn strokes are omitted: the body is
+	// large, and the address and the strokes are evidentiary detail no device
+	// needs to hold. Whether a signature was drawn is enough to show.
 	{"waiver_signatures", "waiver_signatures", `id, waiver_id, client_id, signed_name,
-		signed_at, signature_media_id`},
+		signed_at, signature_media_id, signature_svg IS NOT NULL AS drawn`},
 
 	{"packages", "packages", `id, client_id, invoice_id, name, credits_total,
 		credits_remaining, unit_price_minor, currency, purchased_on, expires_at,

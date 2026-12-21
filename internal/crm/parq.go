@@ -70,39 +70,96 @@ type ParQResponse struct {
 	CompletedAt       time.Time    `json:"completed_at"`
 }
 
-// SubmitParQ records a completed questionnaire.
+// SubmitParQ records a completed questionnaire, answered now.
 func (s *Service) SubmitParQ(ctx context.Context, tx pgx.Tx, tenantID, clientID ids.ID, answers []ParQAnswer) (ParQResponse, error) {
-	if err := validateParQ(answers); err != nil {
+	return s.RecordParQ(ctx, tx, tenantID, ParQInput{ClientID: clientID, Answers: answers})
+}
+
+// ParQInput is a questionnaire as a device recorded it.
+type ParQInput struct {
+	// ID is the id the device minted, so a replayed operation is the same
+	// questionnaire rather than a second one.
+	ID       *ids.ID
+	ClientID ids.ID
+	Answers  []ParQAnswer
+	// CompletedAt is when the client answered, which may be long before the
+	// device found signal. Nil, or a moment ahead of the server's clock, is now.
+	CompletedAt *time.Time
+}
+
+// RecordParQ records a completed questionnaire under the device's id.
+func (s *Service) RecordParQ(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in ParQInput) (ParQResponse, error) {
+	if err := validateParQ(in.Answers); err != nil {
+		return ParQResponse{}, err
+	}
+	// Under row-level security: the foreign key alone would accept another
+	// practice's client id, because referential checks do not see policies.
+	if err := requireVisible(ctx, tx,
+		`SELECT 1 FROM clients WHERE id = $1 AND deleted_at IS NULL`, in.ClientID, "client"); err != nil {
 		return ParQResponse{}, err
 	}
 
 	// Derived, never taken from the request: a client app must not be able to
 	// submit "no clearance needed" alongside a yes answer.
 	requiresClearance := false
-	for _, a := range answers {
+	for _, a := range in.Answers {
 		if a.Yes {
 			requiresClearance = true
 			break
 		}
 	}
 
-	payload, err := json.Marshal(answers)
+	payload, err := json.Marshal(in.Answers)
 	if err != nil {
 		return ParQResponse{}, errs.Internal(err, "encode PAR-Q answers")
 	}
 
-	r := ParQResponse{
-		ID: ids.New(), ClientID: clientID, Answers: answers,
-		RequiresClearance: requiresClearance, CompletedAt: s.clock.Now(),
+	completedAt := s.clock.Now()
+	if in.CompletedAt != nil && !in.CompletedAt.IsZero() && in.CompletedAt.Before(completedAt) {
+		completedAt = *in.CompletedAt
 	}
-	if _, err := tx.Exec(ctx, `
+	id := db.ResolveID(in.ID)
+	tag, err := tx.Exec(ctx, `
 		INSERT INTO parq_responses (id, tenant_id, client_id, answers, requires_clearance, completed_at)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
-		r.ID, tenantID, clientID, payload, requiresClearance, r.CompletedAt); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (id) DO NOTHING`,
+		id, tenantID, in.ClientID, payload, requiresClearance, completedAt)
+	if err != nil {
 		if db.IsForeignKeyViolation(err) {
 			return ParQResponse{}, errs.NotFound("client")
 		}
 		return ParQResponse{}, errs.Internal(err, "record PAR-Q response")
+	}
+	// A replay answers with the questionnaire already recorded; an id that
+	// exists but cannot be seen is another practice's.
+	existing, err := s.parQByID(ctx, tx, id)
+	if err != nil {
+		if tag.RowsAffected() == 0 && errs.KindOf(err) == errs.KindNotFound {
+			return ParQResponse{}, db.ErrIDTakenElsewhere("PAR-Q response")
+		}
+		return ParQResponse{}, err
+	}
+	if existing.ClientID != in.ClientID {
+		return ParQResponse{}, db.ErrIDTakenElsewhere("PAR-Q response")
+	}
+	return existing, nil
+}
+
+func (s *Service) parQByID(ctx context.Context, tx pgx.Tx, id ids.ID) (ParQResponse, error) {
+	var r ParQResponse
+	var payload []byte
+	err := tx.QueryRow(ctx, `
+		SELECT id, client_id, answers, requires_clearance, cleared_at, completed_at
+		  FROM parq_responses WHERE id = $1`, id,
+	).Scan(&r.ID, &r.ClientID, &payload, &r.RequiresClearance, &r.ClearedAt, &r.CompletedAt)
+	if err != nil {
+		if db.IsNoRows(err) {
+			return ParQResponse{}, errs.NotFound("PAR-Q response")
+		}
+		return ParQResponse{}, errs.Internal(err, "load PAR-Q response")
+	}
+	if err := json.Unmarshal(payload, &r.Answers); err != nil {
+		return ParQResponse{}, errs.Internal(err, "decode PAR-Q answers")
 	}
 	return r, nil
 }
@@ -158,28 +215,26 @@ func (s *Service) LatestParQ(ctx context.Context, tx pgx.Tx, clientID ids.ID) (P
 //
 // The update moves the row's server_seq, so every device pulls the cleared
 // response and stops flagging the client. Recording a clearance twice is
-// what the trainer wanted both times and answers with the first.
-func (s *Service) RecordMedicalClearance(ctx context.Context, tx pgx.Tx, clientID, responseID ids.ID) (ParQResponse, error) {
+// what the trainer wanted both times and answers with the first. clearedAt is
+// when the trainer recorded it (an offline device syncs later); nil, or a
+// moment ahead of the server's clock, is now.
+func (s *Service) RecordMedicalClearance(ctx context.Context, tx pgx.Tx, clientID, responseID ids.ID, clearedAt *time.Time) (ParQResponse, error) {
+	at := s.clock.Now()
+	if clearedAt != nil && !clearedAt.IsZero() && clearedAt.Before(at) {
+		at = *clearedAt
+	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE parq_responses SET cleared_at = $3
 		  WHERE id = $1 AND client_id = $2 AND cleared_at IS NULL`,
-		responseID, clientID, s.clock.Now()); err != nil {
+		responseID, clientID, at); err != nil {
 		return ParQResponse{}, errs.Internal(err, "record medical clearance")
 	}
-	var r ParQResponse
-	var payload []byte
-	err := tx.QueryRow(ctx, `
-		SELECT id, client_id, answers, requires_clearance, cleared_at, completed_at
-		  FROM parq_responses WHERE id = $1 AND client_id = $2`, responseID, clientID,
-	).Scan(&r.ID, &r.ClientID, &payload, &r.RequiresClearance, &r.ClearedAt, &r.CompletedAt)
+	r, err := s.parQByID(ctx, tx, responseID)
 	if err != nil {
-		if db.IsNoRows(err) {
-			return ParQResponse{}, errs.NotFound("PAR-Q response")
-		}
-		return ParQResponse{}, errs.Internal(err, "load PAR-Q response")
+		return ParQResponse{}, err
 	}
-	if err := json.Unmarshal(payload, &r.Answers); err != nil {
-		return ParQResponse{}, errs.Internal(err, "decode PAR-Q answers")
+	if r.ClientID != clientID {
+		return ParQResponse{}, errs.NotFound("PAR-Q response")
 	}
 	return r, nil
 }

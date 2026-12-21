@@ -1,0 +1,161 @@
+/**
+ * Editing a client: contact details, emergency contact, status, and how
+ * they are billed.
+ *
+ * A mistyped phone number used to be permanent, and with it every WhatsApp
+ * and SMS reminder. Save sends only the fields that changed (an emptied field
+ * clears it), so an edit here does not undo one made to another field on
+ * another device; profile edits are last-write-wins per field (ADR 0004).
+ *
+ * Archiving is a status, not a deletion: the client leaves the roster, the
+ * nudges and the booking pickers, and keeps their history, because their
+ * sessions and invoices are in the books.
+ */
+
+import React, { useEffect, useState } from 'react';
+import { View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+
+import { updateClient, type ClientPatch } from '@/features/actions';
+import { birthInput, parseBirthDate } from '@/features/intake';
+import { clientDetail, type ClientDetail } from '@/features/queries';
+import { useT } from '@/i18n';
+import { useApp } from '@/state/app';
+import { Banner, Body, Button, FieldRow, Section, Segmented, Spacer, T } from '@/ui/components';
+import { moneyInput, parseMoney } from '@/ui/format';
+import { ActionSheet } from '@/ui/sheet';
+import { space } from '@/ui/theme';
+
+type Status = NonNullable<ClientPatch['status']>;
+type Overdraft = 'default' | 'allow' | 'deny';
+
+interface Form {
+  fullName: string; phone: string; email: string; birth: string;
+  emergencyName: string; emergencyPhone: string;
+  status: Status; rate: string; overdraft: Overdraft;
+}
+
+function formOf(c: ClientDetail, currency: string): Form {
+  return {
+    fullName: c.fullName, phone: c.phone ?? '', email: c.email ?? '',
+    birth: birthInput(c.dateOfBirth),
+    emergencyName: c.emergencyContactName ?? '', emergencyPhone: c.emergencyContactPhone ?? '',
+    status: (['lead', 'active', 'paused', 'archived'].includes(c.status) ? c.status : 'active') as Status,
+    rate: c.defaultRateMinor === null ? '' : moneyInput(c.defaultRateMinor, currency),
+    overdraft: c.allowOverdraft === null ? 'default' : c.allowOverdraft ? 'allow' : 'deny',
+  };
+}
+
+export default function EditClientScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { db, account, touch, syncNow } = useApp();
+  const { t } = useT();
+  const router = useRouter();
+  const currency = account?.currency ?? 'EUR';
+
+  const [original, setOriginal] = useState<Form | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmArchive, setConfirmArchive] = useState(false);
+
+  useEffect(() => {
+    if (!db || !id) return;
+    void clientDetail(db, id).then((c) => {
+      if (!c) return;
+      const f = formOf(c, currency);
+      setOriginal(f);
+      setForm(f);
+    });
+  }, [db, id, currency]);
+
+  if (!form || !original) return <Body><Spacer /></Body>;
+
+  const set = (patch: Partial<Form>) => setForm({ ...form, ...patch });
+  const birth = parseBirthDate(form.birth);
+  const rate = form.rate.trim() === '' ? undefined : parseMoney(form.rate, currency);
+  const nameOk = form.fullName.trim() !== '';
+  const valid = nameOk && birth !== null && rate !== null && (rate === undefined || rate >= 0);
+
+  const patchOf = (f: Form): ClientPatch => {
+    const changed = (k: keyof Form) => f[k].trim() !== original[k].trim();
+    const p: ClientPatch = {};
+    if (changed('fullName')) p.fullName = f.fullName.trim();
+    if (changed('phone')) p.phone = f.phone.trim() || null;
+    if (changed('email')) p.email = f.email.trim() || null;
+    if (changed('birth')) p.dateOfBirth = birth ?? null;
+    if (changed('emergencyName')) p.emergencyContactName = f.emergencyName.trim() || null;
+    if (changed('emergencyPhone')) p.emergencyContactPhone = f.emergencyPhone.trim() || null;
+    if (changed('status')) p.status = f.status;
+    if (changed('rate')) p.defaultRateMinor = rate ?? null;
+    if (changed('overdraft')) p.allowOverdraft = f.overdraft === 'default' ? null : f.overdraft === 'allow';
+    return p;
+  };
+
+  const save = async (f: Form = form) => {
+    if (!db || !valid) return;
+    const patch = patchOf(f);
+    setBusy(true);
+    if (Object.keys(patch).length > 0) {
+      await updateClient(db, id, patch);
+      touch();
+      void syncNow();
+    }
+    setBusy(false);
+    router.back();
+  };
+
+  const statuses = (['active', 'paused', 'lead', 'archived'] as const).map((value) => ({ value, label: t(`editClient.statuses.${value}`) }));
+  const overdrafts = (['default', 'allow', 'deny'] as const).map((value) => ({ value, label: t(`editClient.overdraftOptions.${value}`) }));
+
+  return (
+    <Body keyboard>
+      <Section title={t('editClient.details')}>
+        <FieldRow first label={t('intake.contact.name')} value={form.fullName} onChangeText={(fullName) => set({ fullName })} autoCapitalize="words" placeholder={t('intake.contact.required')} />
+        <FieldRow label={t('intake.contact.phone')} value={form.phone} onChangeText={(phone) => set({ phone })} keyboardType="phone-pad" placeholder={t('intake.contact.phoneHint')} />
+        <FieldRow label={t('intake.contact.email')} value={form.email} onChangeText={(email) => set({ email })} keyboardType="email-address" autoCapitalize="none" placeholder={t('intake.contact.emailHint')} />
+        <FieldRow label={t('intake.contact.birth')} value={form.birth} onChangeText={(b) => set({ birth: b })} keyboardType="numbers-and-punctuation" autoCapitalize="none" placeholder={t('intake.contact.birthHint')} />
+      </Section>
+      {!nameOk ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>{t('editClient.nameRequired')}</T> : null}
+      {birth === null ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>{t('intake.contact.birthInvalid')}</T> : null}
+
+      <Section title={t('intake.contact.emergency')} footer={t('intake.contact.emergencyFooter')}>
+        <FieldRow first label={t('intake.contact.emergencyName')} value={form.emergencyName} onChangeText={(emergencyName) => set({ emergencyName })} autoCapitalize="words" />
+        <FieldRow label={t('intake.contact.emergencyPhone')} value={form.emergencyPhone} onChangeText={(emergencyPhone) => set({ emergencyPhone })} keyboardType="phone-pad" />
+      </Section>
+
+      <Section title={t('editClient.status')} plain footer={t('editClient.statusFooter')}>
+        <Segmented options={statuses} value={form.status} onChange={(status) => set({ status })} />
+      </Section>
+
+      <Section title={t('editClient.billing')}>
+        <FieldRow first label={t('editClient.rate')} value={form.rate} onChangeText={(r) => set({ rate: r })} keyboardType="decimal-pad" placeholder={t('editClient.rateHint')} suffix={currency} />
+      </Section>
+      {rate === null ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>{t('editClient.rateInvalid')}</T> : null}
+      <Section title={t('editClient.overdraft')} plain footer={t('editClient.overdraftFooter')}>
+        <Segmented options={overdrafts} value={form.overdraft} onChange={(overdraft) => set({ overdraft })} />
+      </Section>
+
+      {original.status === 'archived' ? (
+        <Banner style={{ marginHorizontal: space.lg, marginTop: space.xl }} tone="gray" icon="lock" message={t('editClient.archivedBanner')} />
+      ) : null}
+
+      <View style={{ paddingHorizontal: space.lg, marginTop: space.xl, gap: space.md }}>
+        <Button label={t('editClient.save')} variant="filled" full busy={busy} disabled={!valid} onPress={() => { void save(); }} />
+        {original.status !== 'archived' ? (
+          <Button label={t('editClient.archive')} variant="plain" hue="red" full onPress={() => setConfirmArchive(true)} />
+        ) : (
+          <Button label={t('editClient.unarchive')} variant="gray" full onPress={() => { void save({ ...form, status: 'active' }); }} />
+        )}
+      </View>
+      <Spacer />
+
+      <ActionSheet
+        visible={confirmArchive}
+        title={t('editClient.archiveTitle', { name: original.fullName })}
+        message={t('editClient.archiveBody')}
+        onClose={() => setConfirmArchive(false)}
+        actions={[{ label: t('editClient.archive'), icon: 'archive', destructive: true, onPress: () => { void save({ ...form, status: 'archived' }); } }]}
+      />
+    </Body>
+  );
+}

@@ -438,6 +438,7 @@ export async function activeGoals(db: Database, now: Date = new Date()): Promise
     `${GOAL_SELECT.replace('SELECT g.id,', 'SELECT c.full_name AS clientName, g.id,')}
        JOIN clients c ON c.id = g.client_id
       WHERE g.deleted_at IS NULL AND g.status = 'active' AND c.deleted_at IS NULL
+        AND coalesce(c.status, 'active') NOT IN ('archived', 'paused')
       ORDER BY g.target_date IS NULL, g.target_date`,
   );
   return Promise.all(goals.map(async (g) => ({ ...g, progress: await goalProgress(db, g, now) })));

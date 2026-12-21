@@ -293,12 +293,25 @@ export async function reversePayment(
   );
 }
 
+/** A new client's details: only the name is required. */
+export interface NewClient {
+  email?: string;
+  phone?: string;
+  notes?: string;
+  /** YYYY-MM-DD. */
+  dateOfBirth?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+}
+
 /** Adds a client. */
 export async function createClient(
   db: Database,
   fullName: string,
-  opts: { email?: string; phone?: string; notes?: string } = {},
+  opts: NewClient = {},
 ): Promise<string> {
+  const clean = (v?: string) => (v && v.trim() !== '' ? v.trim() : null);
+  const email = clean(opts.email)?.toLowerCase() ?? null;
   return act(
     db,
     'client.create',
@@ -307,15 +320,21 @@ export async function createClient(
       // next pull as a second person with the same name.
       id,
       full_name: fullName,
-      email: opts.email ?? null,
-      phone: opts.phone ?? null,
+      email,
+      phone: clean(opts.phone),
+      date_of_birth: clean(opts.dateOfBirth),
+      emergency_contact_name: clean(opts.emergencyContactName),
+      emergency_contact_phone: clean(opts.emergencyContactPhone),
       notes: opts.notes ?? '',
     }),
     async (id) => {
+      const now = new Date().toISOString();
       await db.execute(
-        `INSERT INTO clients (id, full_name, email, phone, status, notes)
-         VALUES (?, ?, ?, ?, 'active', ?)`,
-        [id, fullName, opts.email ?? null, opts.phone ?? null, opts.notes ?? ''],
+        `INSERT INTO clients (id, full_name, email, phone, date_of_birth, emergency_contact_name,
+           emergency_contact_phone, status, notes, tag_ids, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, '[]', ?, ?)`,
+        [id, fullName, email, clean(opts.phone), clean(opts.dateOfBirth), clean(opts.emergencyContactName),
+          clean(opts.emergencyContactPhone), opts.notes ?? '', now, now],
       );
     },
   );
@@ -397,30 +416,126 @@ export async function cloneLastSession(
   return previous.length;
 }
 
+/** A client's details, as the Edit Client sheet changes them. */
+export interface ClientPatch {
+  fullName?: string;
+  email?: string | null;
+  phone?: string | null;
+  /** YYYY-MM-DD, or null to clear. */
+  dateOfBirth?: string | null;
+  status?: 'lead' | 'active' | 'paused' | 'archived';
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  /** Null follows the practice's own setting. */
+  allowOverdraft?: boolean | null;
+  defaultRateMinor?: number | null;
+  notes?: string;
+}
+
+const PATCH_COLUMNS: [keyof ClientPatch, string][] = [
+  ['fullName', 'full_name'],
+  ['email', 'email'],
+  ['phone', 'phone'],
+  ['dateOfBirth', 'date_of_birth'],
+  ['status', 'status'],
+  ['emergencyContactName', 'emergency_contact_name'],
+  ['emergencyContactPhone', 'emergency_contact_phone'],
+  ['allowOverdraft', 'allow_overdraft'],
+  ['defaultRateMinor', 'default_rate_minor'],
+  ['notes', 'notes'],
+];
+
 /**
- * Updates a client's name or notes.
+ * Changes a client's details.
  *
- * Profile edits are last-write-wins on the server (ADR 0004): losing a
- * redundant note is acceptable, blocking the trainer is not.
+ * Only the fields in the patch travel, and null clears one (a phone number
+ * that should not be there), so two devices editing different fields both
+ * keep their edit. Profile edits are last-write-wins on the server (ADR
+ * 0004): losing a redundant note is acceptable, blocking the trainer is not.
+ * Archiving and pausing are edits of the status.
  */
 export async function updateClient(
   db: Database,
   clientId: string,
-  patch: { fullName?: string; notes?: string },
+  patch: ClientPatch,
 ): Promise<string> {
-  return act(
-    db,
-    'client.update',
-    { client_id: clientId, full_name: patch.fullName ?? null, notes: patch.notes ?? null },
-    async () => {
-      if (patch.fullName !== undefined) {
-        await db.execute(`UPDATE clients SET full_name = ?, updated_at = ? WHERE id = ?`,
-          [patch.fullName, new Date().toISOString(), clientId]);
-      }
-      if (patch.notes !== undefined) {
-        await db.execute(`UPDATE clients SET notes = ?, updated_at = ? WHERE id = ?`,
-          [patch.notes, new Date().toISOString(), clientId]);
-      }
-    },
-  );
+  const changed = PATCH_COLUMNS.filter(([key]) => patch[key] !== undefined);
+  const data: Record<string, unknown> = { client_id: clientId };
+  for (const [key, column] of changed) {
+    const value = patch[key];
+    data[column] = typeof value === 'string' && key !== 'notes' ? (value.trim() === '' && key !== 'fullName' ? null : value.trim()) : value;
+  }
+  if (typeof data.email === 'string') data.email = data.email.toLowerCase();
+  return act(db, 'client.update', data, async () => {
+    if (changed.length === 0) return;
+    const sets = changed.map(([, column]) => `${column} = ?`).join(', ');
+    const values = changed.map(([, column]) => {
+      const v = data[column];
+      return typeof v === 'boolean' ? (v ? 1 : 0) : (v ?? null);
+    });
+    await db.execute(`UPDATE clients SET ${sets}, updated_at = ? WHERE id = ?`,
+      [...values, new Date().toISOString(), clientId] as never[]);
+  });
+}
+
+/**
+ * Archives a client, or brings them back. Archived clients leave the roster,
+ * the nudges and the booking pickers but keep everything they did: their
+ * sessions and invoices are in the books.
+ */
+export async function setClientArchived(db: Database, clientId: string, archived: boolean): Promise<string> {
+  return updateClient(db, clientId, { status: archived ? 'archived' : 'active' });
+}
+
+/* ───────────────────────────── tags ───────────────────────────── */
+
+/** Creates a tag, or renames and recolours one. */
+export async function saveTag(db: Database, input: { id?: string; name: string; colour?: string | null }): Promise<string> {
+  const id = input.id ?? newId();
+  const name = input.name.trim();
+  await act(db, 'tag.save', { id, name, colour: input.colour ?? null }, async () => {
+    const now = new Date().toISOString();
+    await db.execute(
+      `INSERT INTO tags (id, name, colour, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET name = excluded.name, colour = excluded.colour, updated_at = excluded.updated_at
+       WHERE tags.deleted_at IS NULL`,
+      [id, name, input.colour ?? null, now, now],
+    );
+  });
+  return id;
+}
+
+/** Removes a tag from the practice and from every client carrying it. */
+export async function deleteTag(db: Database, tagId: string): Promise<string> {
+  return act(db, 'tag.delete', { tag_id: tagId }, async () => {
+    const now = new Date().toISOString();
+    await db.execute(`UPDATE tags SET deleted_at = coalesce(deleted_at, ?), updated_at = ? WHERE id = ?`, [now, now, tagId]);
+    const carrying = await db.select<{ id: string; tag_ids: string | null }>(
+      `SELECT id, tag_ids FROM clients WHERE tag_ids LIKE '%' || ? || '%'`, [tagId],
+    );
+    for (const c of carrying) {
+      const next = parseTagIds(c.tag_ids).filter((t) => t !== tagId);
+      await db.execute(`UPDATE clients SET tag_ids = ? WHERE id = ?`, [JSON.stringify(next), c.id]);
+    }
+  });
+}
+
+/** Replaces a client's tags with exactly this set. */
+export async function setClientTags(db: Database, clientId: string, tagIds: string[]): Promise<string> {
+  const unique = [...new Set(tagIds)].sort();
+  return act(db, 'client.set_tags', { client_id: clientId, tag_ids: unique }, async () => {
+    await db.execute(`UPDATE clients SET tag_ids = ?, updated_at = ? WHERE id = ?`,
+      [JSON.stringify(unique), new Date().toISOString(), clientId]);
+  });
+}
+
+/** A client row's tag ids, tolerating a row pulled before tags synced. */
+export function parseTagIds(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((t): t is string => typeof t === 'string') : [];
+  } catch {
+    return [];
+  }
 }

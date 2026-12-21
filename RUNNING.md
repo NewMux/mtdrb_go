@@ -153,8 +153,12 @@ Roughly ten minutes, and it exercises the ledger end to end.
    bank details, units, a first client); skip any page but the first. With
    the API stopped it still finishes: the answers wait on the device and go
    with the next sync. Today then shows the *Get Set Up* checklist.
-2. **Add a client.** Clients → *Add client*. They exist the instant you save,
-   with or without signal.
+2. **Add a client.** Clients → *Add client*. Six short steps: contact, a
+   goal, the PAR-Q, the waiver (they type their name and sign with a finger),
+   starting measurements, then a first package or programme. Only the name is
+   required; they exist the instant you tap Continue, with or without signal,
+   and the profile's *Intake* card picks up whatever you skipped. The pencil
+   on the profile edits their details, pauses or archives them.
 3. **Sell them a package.** Open the client → *Sell a package*. Ten sessions at
    50.00 issues an invoice and grants 10 credits. The credits appear on the
    profile.

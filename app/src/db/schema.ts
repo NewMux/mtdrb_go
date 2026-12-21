@@ -13,10 +13,12 @@
 
 /** Tables the pull loop writes into, keyed by the collection name the server sends. */
 export const SYNC_TABLES = [
+  'tags',
   'clients',
   'biometric_entries',
   'client_goals',
   'parq_responses',
+  'waivers',
   'waiver_signatures',
   'packages',
   'credit_transactions',
@@ -319,6 +321,33 @@ export const UPGRADES: SchemaUpgrade[] = [
       `CREATE INDEX IF NOT EXISTS client_goals_client_idx ON client_goals (client_id, status)`,
     ],
     resync: ['client_goals'],
+  },
+  {
+    // Intake on a gym floor. The practice's waiver documents (a device shows
+    // the text the client signs, so it needs it), whether a signature was
+    // drawn, when a PAR-Q last changed, and the practice's tags with each
+    // client's tag ids on its own row.
+    //
+    // Clients, signatures and PAR-Qs are already on the device without the
+    // new columns, and an older app dropped every waiver and tag it was sent.
+    version: 7,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS waivers (
+         id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+         version INTEGER NOT NULL DEFAULT 1, is_active INTEGER NOT NULL DEFAULT 1,
+         created_at TEXT, updated_at TEXT
+       )`,
+      `CREATE TABLE IF NOT EXISTS tags (
+         id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, colour TEXT,
+         created_at TEXT, updated_at TEXT, deleted_at TEXT
+       )`,
+      `ALTER TABLE clients ADD COLUMN tag_ids TEXT`,
+      `ALTER TABLE waiver_signatures ADD COLUMN drawn INTEGER`,
+      `ALTER TABLE parq_responses ADD COLUMN updated_at TEXT`,
+      `CREATE INDEX IF NOT EXISTS parq_client_idx ON parq_responses (client_id, completed_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS signatures_client_idx ON waiver_signatures (client_id)`,
+    ],
+    resync: ['clients', 'parq_responses', 'waivers', 'waiver_signatures', 'tags'],
   },
 ];
 

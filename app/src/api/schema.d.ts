@@ -1580,6 +1580,15 @@ export interface paths {
          *     tombstone: the row comes back with `deleted_at` set, and the client
          *     drops it locally.
          *
+         *     Collections: settings, tags, clients (with `tag_ids`), biometric_entries,
+         *     client_goals, parq_responses (answers without their follow-up detail),
+         *     waivers (every version, with its text), waiver_signatures (with
+         *     `drawn`, never the strokes, the signed text or the address), packages,
+         *     credit_transactions, session_types, locations, package_offers,
+         *     sessions, session_attendees, invoices, payments, exercises, programs,
+         *     program_assignments, workout_sessions, set_logs. Encrypted medical
+         *     notes and share-token hashes are never sent.
+         *
          *     The cursor is opaque and tracks progress **per collection**. A single
          *     global sequence cannot work — a page that fills its budget on one
          *     collection would advance the shared cursor past rows in another, and
@@ -1871,7 +1880,10 @@ export interface paths {
          * Update a client
          * @description Omitting a field leaves it unchanged; sending `null` clears it. The two
          *     are genuinely different, which is why nullable fields are distinguished
-         *     rather than coalesced.
+         *     rather than coalesced. `full_name`, `status` and `notes` cannot be
+         *     empty, and `null` for them leaves them unchanged (send `""` to empty
+         *     the notes). Archive or pause a client by setting `status`; archived
+         *     clients keep their history and can be made active again.
          */
         patch: {
             parameters: {
@@ -4001,7 +4013,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete a tag, removing it from every client */
+        /**
+         * Delete a tag, removing it from every client
+         * @description The tag is kept as a removed row (`deleted_at`) so devices hear it is gone, and its name is free for a new tag.
+         */
         delete: {
             parameters: {
                 query?: never;
@@ -4250,7 +4265,7 @@ export interface paths {
         put?: never;
         /**
          * Record a client's signature
-         * @description The exact text signed is copied onto the signature, so a later revision of the waiver cannot change what was agreed to.
+         * @description The exact text signed is copied onto the signature, so a later revision of the waiver cannot change what was agreed to. A client signs each waiver version once; a second signature is an `already_signed` conflict.
          */
         post: {
             parameters: {
@@ -4268,6 +4283,12 @@ export interface paths {
                         signed_name: string;
                         /** Format: uuid */
                         signature_media_id?: string | null;
+                        /**
+                         * @description A signature drawn on the device, as SVG path data (M, L, Q,
+                         *     C, Z and numbers only). Kept on the server as evidence and
+                         *     never sent to devices; signatures report only `drawn`.
+                         */
+                        signature_svg?: string | null;
                     };
                 };
             };
@@ -5583,9 +5604,42 @@ export interface components {
          *     operation's `queued_at`, when the trainer marked it. A goal.save with
          *     `deleted: true`, or any goal.save of a goal already removed, only
          *     removes it: a removed goal never comes back.
+         *
+         *     client.create takes the device-minted `id`, `full_name` and any of
+         *     `email`, `phone`, `date_of_birth`, `status`, `emergency_contact_name`,
+         *     `emergency_contact_phone`, `allow_overdraft`, `default_rate_minor`,
+         *     `notes` and `tag_ids`. Medical notes never travel through sync
+         *     (ADR 0003). client.update takes `client_id` and only the fields that
+         *     changed, as PATCH /v1/clients/{clientID} does: a field left out is left
+         *     alone and `null` clears it, except that `null` for `full_name`,
+         *     `status` or `notes` leaves them alone (older apps send it to mean "not
+         *     this one"). Archiving and pausing a client are edits of `status`.
+         *
+         *     parq.submit takes the device-minted `id`, `client_id`, `answers` (all
+         *     seven questions, `question` and `yes` only — follow-up detail is
+         *     medical free text and is not accepted offline) and an optional
+         *     `completed_at`, defaulting to `queued_at`. `requires_clearance` is
+         *     derived on the server. parq.clear takes `response_id`, `client_id`
+         *     and an optional `cleared_at` (default `queued_at`); clearing twice
+         *     keeps the first moment. A moment ahead of the server's clock is now.
+         *
+         *     waiver.publish takes the device-minted `id`, `title` and `body`, as
+         *     POST /v1/waivers: a title already in use becomes its next version and
+         *     retires the old one. waiver.sign takes the device-minted `id`,
+         *     `waiver_id`, `client_id`, `signed_name`, an optional `signature_svg`
+         *     (SVG path data — M, L, Q, C, Z and numbers — at most 32 KB) and an
+         *     optional `signed_at` (default `queued_at`). The waiver's text is
+         *     copied onto the signature on the server. A client who already signed
+         *     that waiver on another device is answered with the first signature.
+         *
+         *     tag.save takes the device-minted `id`, `name` and `colour`, and
+         *     creates or renames the tag (last write wins; a name already used is a
+         *     `tag_exists` conflict, and a save of a removed tag changes nothing).
+         *     tag.delete takes `tag_id` and is idempotent. client.set_tags takes
+         *     `client_id` and the whole set of `tag_ids`.
          * @enum {string}
          */
-        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "session.book" | "session.reschedule" | "session.cancel" | "program.save" | "program.assign";
+        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "program.save" | "program.assign";
         PushResult: {
             applied?: number;
             /**
@@ -6280,6 +6334,8 @@ export interface components {
             signed_at?: string;
             /** Format: uuid */
             signature_media_id?: string | null;
+            /** @description The client drew a signature as well as typing their name. */
+            drawn?: boolean;
         };
         /** @enum {string} */
         MediaKind: "progress_photo" | "receipt" | "signature" | "form_check_video" | "exercise_demo" | "other";
