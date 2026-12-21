@@ -187,6 +187,24 @@ func dayOf(t time.Time) time.Time {
 
 // SaveGoal creates a goal or replaces one the trainer edited.
 func (s *Service) SaveGoal(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in GoalInput) (Goal, error) {
+	// A removal, or any save of a goal already removed, settles nothing but
+	// the removal. Removal is final: a save queued on a device that had not
+	// heard of it must not bring the goal back (as an edit cannot reopen an
+	// achieved one), and removing a goal must not depend on the rest of the
+	// document still passing today's checks.
+	if in.ID != nil {
+		existing, err := s.getGoal(ctx, tx, *in.ID, true)
+		switch {
+		case err == nil && existing.ClientID == in.ClientID && (in.Deleted || existing.DeletedAt != nil):
+			if existing.DeletedAt != nil {
+				return existing, nil
+			}
+			return s.removeGoal(ctx, tx, existing.ID)
+		case err != nil && errs.KindOf(err) != errs.KindNotFound:
+			return Goal{}, err
+		}
+	}
+
 	if err := s.normaliseGoal(&in); err != nil {
 		return Goal{}, err
 	}
@@ -266,7 +284,7 @@ func (s *Service) updateGoal(ctx context.Context, tx pgx.Tx, id ids.ID, in GoalI
 			kind = $2, metric = $3, direction = $4, title = $5, exercise_id = $6, site = $7,
 			distance_metres = $8, custom_unit = $9, baseline_value = $10, target_value = $11,
 			current_value = $12, current_on = $13, starts_on = $14, target_date = $15, notes = $16,
-			deleted_at = CASE WHEN $17 THEN coalesce(deleted_at, $18) ELSE NULL END
+			deleted_at = CASE WHEN $17 THEN coalesce(deleted_at, $18) ELSE deleted_at END
 		 WHERE id = $1
 		RETURNING `+goalColumns,
 		id, in.Kind, in.Metric, in.Direction, in.Title, in.ExerciseID, in.Site,
@@ -289,14 +307,16 @@ func (s *Service) updateGoal(ctx context.Context, tx pgx.Tx, id ids.ID, in GoalI
 //
 // Achieving keeps the moment it was first achieved: marking it a second time
 // (a replay, or a second device) does not move the date of the celebration.
-func (s *Service) SetGoalStatus(ctx context.Context, tx pgx.Tx, goalID ids.ID, status GoalStatus, achievedOn *time.Time) (Goal, error) {
+// achievedAt is when the trainer marked it (an offline device syncs later);
+// nil means now, and a moment in the future (a fast device clock) is now.
+func (s *Service) SetGoalStatus(ctx context.Context, tx pgx.Tx, goalID ids.ID, status GoalStatus, achievedAt *time.Time) (Goal, error) {
 	if !status.Valid() {
 		return Goal{}, errs.Invalid(errs.CodeValidation, "unknown goal status %q", status).
 			WithField("status", "must be active, achieved or abandoned")
 	}
 	at := s.clock.Now()
-	if achievedOn != nil {
-		at = *achievedOn
+	if achievedAt != nil && !achievedAt.IsZero() && achievedAt.Before(at) {
+		at = *achievedAt
 	}
 	g, err := scanGoal(tx.QueryRow(ctx, `
 		UPDATE client_goals SET
@@ -315,15 +335,21 @@ func (s *Service) SetGoalStatus(ctx context.Context, tx pgx.Tx, goalID ids.ID, s
 
 // DeleteGoal removes a goal entered by mistake.
 func (s *Service) DeleteGoal(ctx context.Context, tx pgx.Tx, goalID ids.ID) error {
-	tag, err := tx.Exec(ctx,
-		`UPDATE client_goals SET deleted_at = $2 WHERE id = $1 AND deleted_at IS NULL`, goalID, s.clock.Now())
+	_, err := s.removeGoal(ctx, tx, goalID)
+	return err
+}
+
+func (s *Service) removeGoal(ctx context.Context, tx pgx.Tx, goalID ids.ID) (Goal, error) {
+	g, err := scanGoal(tx.QueryRow(ctx, `
+		UPDATE client_goals SET deleted_at = $2 WHERE id = $1 AND deleted_at IS NULL
+		RETURNING `+goalColumns, goalID, s.clock.Now()))
 	if err != nil {
-		return errs.Internal(err, "delete goal")
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Goal{}, errs.NotFound("goal")
+		}
+		return Goal{}, errs.Internal(err, "delete goal")
 	}
-	if tag.RowsAffected() == 0 {
-		return errs.NotFound("goal")
-	}
-	return nil
+	return g, nil
 }
 
 // GoalsFor lists a client's goals: the live ones first, nearest deadline

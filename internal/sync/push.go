@@ -446,12 +446,24 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 		var in struct {
 			GoalID     ids.ID         `json:"goal_id"`
 			Status     crm.GoalStatus `json:"status"`
+			AchievedAt *time.Time     `json:"achieved_at"`
 			AchievedOn *dates.Date    `json:"achieved_on"`
 		}
 		if err := decode(op, &in); err != nil {
 			return nil, err
 		}
-		out, err := deps.CRM.SetGoalStatus(ctx, tx, in.GoalID, in.Status, in.AchievedOn.TimePtr())
+		// When the trainer marked it, not when the device found signal: the
+		// moment the device sent, else the day it named, else when it queued
+		// the operation.
+		at := in.AchievedAt
+		if at == nil {
+			at = in.AchievedOn.TimePtr()
+		}
+		if at == nil && !op.QueuedAt.IsZero() {
+			queued := op.QueuedAt
+			at = &queued
+		}
+		out, err := deps.CRM.SetGoalStatus(ctx, tx, in.GoalID, in.Status, at)
 		return encode(out, err)
 
 	case OpBookSession:

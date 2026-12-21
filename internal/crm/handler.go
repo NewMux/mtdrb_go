@@ -695,6 +695,7 @@ func (h *Handler) clientGoal(r *http.Request, tx pgx.Tx) (Goal, error) {
 func (h *Handler) setGoalStatus(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Status     GoalStatus  `json:"status"`
+		AchievedAt *time.Time  `json:"achieved_at"`
 		AchievedOn *dates.Date `json:"achieved_on"`
 	}
 	if err := httpx.Decode(w, r, &req); err != nil {
@@ -706,7 +707,11 @@ func (h *Handler) setGoalStatus(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		updated, err := h.svc.SetGoalStatus(r.Context(), tx, goal.ID, req.Status, req.AchievedOn.TimePtr())
+		at := req.AchievedAt
+		if at == nil {
+			at = req.AchievedOn.TimePtr()
+		}
+		updated, err := h.svc.SetGoalStatus(r.Context(), tx, goal.ID, req.Status, at)
 		if err != nil {
 			return err
 		}

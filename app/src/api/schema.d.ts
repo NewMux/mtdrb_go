@@ -2130,7 +2130,15 @@ export interface paths {
                 content: {
                     "application/json": {
                         status: components["schemas"]["GoalStatus"];
-                        /** Format: date */
+                        /**
+                         * Format: date-time
+                         * @description When the goal was achieved; defaults to now, and a moment in the future is taken as now.
+                         */
+                        achieved_at?: string | null;
+                        /**
+                         * Format: date
+                         * @description A day instead of a moment (stored as midnight UTC); `achieved_at` wins when both are sent.
+                         */
                         achieved_on?: string | null;
                     };
                 };
@@ -5570,7 +5578,11 @@ export interface components {
          *     goal.save carries a whole goal (`GoalInput`) with its device-minted
          *     `id` and `client_id`; it is the same upsert as
          *     PUT /v1/clients/{clientID}/goals/{goalID}, last write wins.
-         *     goal.status takes `goal_id`, `status` and an optional `achieved_on`.
+         *     goal.status takes `goal_id`, `status` and an optional `achieved_at`
+         *     (or `achieved_on`, a day); with neither, the goal is achieved at the
+         *     operation's `queued_at`, when the trainer marked it. A goal.save with
+         *     `deleted: true`, or any goal.save of a goal already removed, only
+         *     removes it: a removed goal never comes back.
          * @enum {string}
          */
         OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "session.book" | "session.reschedule" | "session.cancel" | "program.save" | "program.assign";

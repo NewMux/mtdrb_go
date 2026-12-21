@@ -131,10 +131,10 @@ func TestAchievingTwiceKeepsTheFirstDate(t *testing.T) {
 		op(t, sync.OpCreateClient, may1, map[string]any{"id": clientID, "full_name": "Dana"}),
 		op(t, sync.OpSaveGoal, may1.Add(time.Second), goalDoc(goalID, clientID, nil)),
 		op(t, sync.OpSetGoalStatus, may1.Add(2*time.Second), map[string]any{
-			"goal_id": goalID, "status": "achieved", "achieved_on": "2026-06-10",
+			"goal_id": goalID, "status": "achieved", "achieved_on": "2026-04-10",
 		}),
 		op(t, sync.OpSetGoalStatus, may1.Add(3*time.Second), map[string]any{
-			"goal_id": goalID, "status": "achieved", "achieved_on": "2026-06-20",
+			"goal_id": goalID, "status": "achieved", "achieved_on": "2026-04-20",
 		}),
 	))
 	var g crm.Goal
@@ -145,8 +145,8 @@ func TestAchievingTwiceKeepsTheFirstDate(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if g.AchievedAt == nil || g.AchievedAt.Format("2006-01-02") != "2026-06-10" {
-		t.Errorf("achieved_at = %v, want the first date, 2026-06-10", g.AchievedAt)
+	if g.AchievedAt == nil || g.AchievedAt.Format("2006-01-02") != "2026-04-10" {
+		t.Errorf("achieved_at = %v, want the first date, 2026-04-10", g.AchievedAt)
 	}
 
 	// Reopened, it loses the date; abandoned, it has none.
@@ -264,5 +264,82 @@ func TestGoalsAreTenantIsolated(t *testing.T) {
 	}
 	if g.Status != crm.GoalActive || g.ClientID != clientID {
 		t.Errorf("the goal changed under another practice: %+v", g)
+	}
+}
+
+// A goal is achieved when the trainer marked it, not when the device next
+// found signal: the moment the device sends, or else the moment it queued the
+// operation. A moment ahead of the server's clock (a fast phone) is now.
+func TestAGoalIsAchievedWhenTheTrainerMarkedIt(t *testing.T) {
+	f := setup(t)
+	clientID := ids.New()
+	sent, queued, ahead := ids.New(), ids.New(), ids.New()
+	marked := may1.Add(-26 * time.Hour).Add(17 * time.Minute)
+	applied(t, f.push(t,
+		op(t, sync.OpCreateClient, may1.Add(-48*time.Hour), map[string]any{"id": clientID, "full_name": "Noor"}),
+		op(t, sync.OpSaveGoal, may1.Add(-47*time.Hour), goalDoc(sent, clientID, map[string]any{"starts_on": "2026-04-01"})),
+		op(t, sync.OpSaveGoal, may1.Add(-47*time.Hour), goalDoc(queued, clientID, map[string]any{"starts_on": "2026-04-01"})),
+		op(t, sync.OpSaveGoal, may1.Add(-47*time.Hour), goalDoc(ahead, clientID, map[string]any{"starts_on": "2026-04-01"})),
+		op(t, sync.OpSetGoalStatus, may1.Add(-2*time.Hour), map[string]any{
+			"goal_id": sent, "status": "achieved", "achieved_at": marked.Format(time.RFC3339),
+		}),
+		op(t, sync.OpSetGoalStatus, marked, map[string]any{"goal_id": queued, "status": "achieved"}),
+		op(t, sync.OpSetGoalStatus, may1.Add(-time.Hour), map[string]any{
+			"goal_id": ahead, "status": "achieved", "achieved_at": may1.Add(72 * time.Hour).Format(time.RFC3339),
+		}),
+	))
+	want := map[ids.ID]time.Time{sent: marked, queued: marked, ahead: may1}
+	for id, at := range want {
+		var g crm.Goal
+		if err := f.tx(t, func(tx pgx.Tx) error {
+			var err error
+			g, err = f.deps.CRM.GetGoal(context.Background(), tx, id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if g.AchievedAt == nil || !g.AchievedAt.Equal(at) {
+			t.Errorf("achieved_at = %v, want %v", g.AchievedAt, at)
+		}
+	}
+}
+
+// Removing a goal is final. A save queued on a device that had not heard of
+// the removal does not bring it back, and a removal goes through even when
+// the rest of the document would no longer pass the checks.
+func TestARemovedGoalStaysRemoved(t *testing.T) {
+	f := setup(t)
+	clientID, goalID := ids.New(), ids.New()
+	applied(t, f.push(t,
+		op(t, sync.OpCreateClient, may1, map[string]any{"id": clientID, "full_name": "Omar"}),
+		op(t, sync.OpSaveGoal, may1.Add(time.Second), goalDoc(goalID, clientID, nil)),
+		// Removed with a document that no longer passes (a stale title, a
+		// lift with no lift): the removal still applies.
+		op(t, sync.OpSaveGoal, may1.Add(2*time.Second), goalDoc(goalID, clientID, map[string]any{
+			"metric": "lift_1rm", "title": " ", "deleted": true,
+		})),
+		// Another device's edit, queued before it heard of the removal.
+		op(t, sync.OpSaveGoal, may1.Add(3*time.Second), goalDoc(goalID, clientID, map[string]any{
+			"title": "Lose 7 kg",
+		})),
+		// And a replay of the removal.
+		op(t, sync.OpSaveGoal, may1.Add(4*time.Second), goalDoc(goalID, clientID, map[string]any{"deleted": true})),
+	))
+	var deleted *time.Time
+	var title string
+	if err := f.tx(t, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(),
+			`SELECT deleted_at, title FROM client_goals WHERE id = $1`, goalID).Scan(&deleted, &title)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if deleted == nil || title != "Lose 6 kg" {
+		t.Errorf("after a stale edit the goal is deleted_at=%v title=%q, want still removed and unchanged", deleted, title)
+	}
+	if err := f.tx(t, func(tx pgx.Tx) error {
+		_, err := f.deps.CRM.GetGoal(context.Background(), tx, goalID)
+		return err
+	}); err == nil {
+		t.Error("a removed goal can still be read")
 	}
 }

@@ -97,7 +97,10 @@ coach notes, and their progress is drawn from the work itself.
   whole goal, last write wins, ADR 0004) and `goal.status` push operations.
   A save never changes the status, so an edit from a device that has not
   heard a goal was achieved cannot reopen it, and achieving twice keeps the
-  first date. `GET /v1/clients/{id}/goals`, `PUT` and `DELETE
+  first date. A goal is achieved at the moment the trainer marked it (sent by
+  the device, else the operation's queued time), not when the phone found
+  signal. Removal is final: a stale save never brings a removed goal back,
+  and a removal applies even if the rest of the document no longer passes. `GET /v1/clients/{id}/goals`, `PUT` and `DELETE
   /v1/clients/{id}/goals/{goalID}`, `POST …/status`, all in the spec.
   Integration tests: offline create, edit, achieve and remove reaching a
   second device; every unmeasurable goal refused alone in its batch; another
@@ -122,7 +125,9 @@ coach notes, and their progress is drawn from the work itself.
   weeks. A goal within 10 points of the straight line is on track.
 - **Where else goals show.** New Client offers the same cards and inputs
   instead of a free-text goal; the set-up wizard's first client picks a kind
-  (its target is set later on the profile); Today nudges when a goal is
+  (its target is set later on the profile; a strength or endurance pick starts
+  on sessions a week, sport performance on a custom measure, because one tap
+  names no lift or distance and the server refuses those goals without one); Today nudges when a goal is
   reached (mark it and celebrate) and when one is behind with 14 days or
   less to go, or past its date; Assign Program suggests the starter programmes
   that suit the client's goals and copies one only when it is assigned; the

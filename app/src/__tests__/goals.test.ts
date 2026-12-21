@@ -160,7 +160,16 @@ describe('the goal form', () => {
 
   it('turns a set-up wizard answer into a goal', () => {
     expect(quickGoal('', t)).toBeNull();
-    expect(quickGoal('get_stronger', t, NOW)).toMatchObject({ kind: 'get_stronger', metric: 'lift_1rm', title: 'Get stronger', startsOn: '2026-03-01' });
+    // One tap names no lift, site or distance, and the server refuses a goal
+    // on those measures without one: such kinds start on a measure that needs
+    // nothing more, and the trainer narrows it on the profile.
+    expect(quickGoal('get_stronger', t, NOW)).toMatchObject({ kind: 'get_stronger', metric: 'sessions_per_week', title: 'Get stronger', startsOn: '2026-03-01' });
+    expect(quickGoal('endurance', t, NOW)).toMatchObject({ kind: 'endurance', metric: 'sessions_per_week' });
+    expect(quickGoal('sport_performance', t, NOW)).toMatchObject({ kind: 'sport_performance', metric: 'custom' });
+    expect(quickGoal('lose_weight', t, NOW)).toMatchObject({ kind: 'lose_weight', metric: 'body_weight' });
+    for (const k of GOAL_KINDS) {
+      expect(['lift_1rm', 'circumference', 'distance_time']).not.toContain(quickGoal(k.kind, t, NOW)!.metric);
+    }
     // An older draft held the trainer's own words.
     expect(quickGoal('Run a half marathon', t)).toMatchObject({ kind: 'custom', metric: 'custom', title: 'Run a half marathon' });
   });
@@ -212,7 +221,7 @@ describe('goals on the device', () => {
 
     const ops = (await outbox.pending(db)).map((o) => o.type);
     expect(ops).toEqual(['goal.save', 'goal.status', 'goal.save']);
-    expect((await outbox.pending(db))[1]!.data).toEqual({ goal_id: id, status: 'achieved', achieved_on: '2026-03-01' });
+    expect((await outbox.pending(db))[1]!.data).toEqual({ goal_id: id, status: 'achieved', achieved_at: NOW.toISOString() });
 
     await deleteGoal(db, saved!);
     expect(await goalById(db, id)).toBeNull();

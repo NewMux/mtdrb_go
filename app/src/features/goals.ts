@@ -510,7 +510,8 @@ function document(id: string, d: GoalDraft, deleted = false): Record<string, unk
  * The whole goal goes to the server, last write wins (ADR 0004). Locally the
  * row is written at once, but an edit never touches the status: whether a goal
  * is achieved is its own operation, so editing on a device that has not yet
- * heard the goal was achieved cannot reopen it.
+ * heard the goal was achieved cannot reopen it. Nor does it bring back a goal
+ * already removed: removal is final here as on the server.
  */
 export async function saveGoal(db: Database, draft: GoalDraft): Promise<string> {
   const goalId = draft.id ?? newGoalId();
@@ -530,7 +531,7 @@ export async function saveGoal(db: Database, draft: GoalDraft): Promise<string> 
          baseline_value = excluded.baseline_value, target_value = excluded.target_value,
          current_value = excluded.current_value, current_on = excluded.current_on,
          starts_on = excluded.starts_on, target_date = excluded.target_date,
-         notes = excluded.notes, updated_at = excluded.updated_at, deleted_at = NULL`,
+         notes = excluded.notes, updated_at = excluded.updated_at`,
       [
         goalId, doc.client_id, doc.kind, doc.metric, doc.direction, doc.title, doc.exercise_id,
         doc.site, doc.distance_metres, doc.custom_unit, doc.baseline_value, doc.target_value,
@@ -548,8 +549,12 @@ export async function recordGoalValue(db: Database, goal: Goal, value: number, o
 
 /** Marks a goal achieved (celebrate), abandoned, or active again. */
 export async function setGoalStatus(db: Database, goalId: string, status: GoalStatus, on: Date = new Date()): Promise<void> {
-  const achievedOn = localDay(on);
-  await act(db, 'goal.status', { goal_id: goalId, status, achieved_on: status === 'achieved' ? achievedOn : null }, async () => {
+  // The moment, not the day: a bare date is midnight UTC on the server, which
+  // reads as the day before west of Greenwich and is not the day the trainer
+  // saw. The device's own clock is what the local row shows, so the server
+  // keeps the same instant.
+  const achievedAt = status === 'achieved' ? on.toISOString() : null;
+  await act(db, 'goal.status', { goal_id: goalId, status, achieved_at: achievedAt }, async () => {
     await db.execute(
       `UPDATE client_goals
           SET status = ?,
@@ -750,6 +755,9 @@ export async function liftOptions(db: Database, clientId: string | null, limit =
   return [...logged, ...library.filter((l) => !seen.has(l.id))].slice(0, limit);
 }
 
+/** Measures that cannot be saved without a detail: the lift, the site, the distance. */
+const NEEDS_DETAIL: GoalMetric[] = ['lift_1rm', 'circumference', 'distance_time'];
+
 /**
  * A goal from one tap: the kind, measured the usual way, with no numbers yet.
  *
@@ -763,7 +771,13 @@ export function quickGoal(kindOrWords: string, t: Translate, today: Date = new D
   if (text === '') return null;
   const known = GOAL_KINDS.find((k) => k.kind === text);
   const kind: GoalKind = known ? known.kind : 'custom';
-  const metric: GoalMetric = known ? known.metrics[0]! : 'custom';
+  // Measured the usual way, unless that way needs a detail one tap cannot
+  // give (a lift, a site, a distance): the server refuses such a goal, so a
+  // strength or endurance client starts on sessions a week until the trainer
+  // sets the lift or the run on their profile.
+  const metric: GoalMetric = known
+    ? known.metrics.find((m) => !NEEDS_DETAIL.includes(m)) ?? 'custom'
+    : 'custom';
   return {
     kind, metric,
     title: known ? t(`goals.kinds.${kind}.title` as TKey) : text.slice(0, 200),
