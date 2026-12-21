@@ -18,6 +18,7 @@ import type { AttendanceStatus, OperationType, PaymentInstrument } from '@/api/t
 import { enqueue } from '@/sync/outbox';
 import { PAID_MINOR, previousSets } from './queries';
 import { newId } from '@/lib/id';
+import { localDay } from '@/lib/day';
 
 /** Queues an operation and applies its local effect in one transaction. */
 export async function act(
@@ -76,7 +77,7 @@ export async function startWorkout(
     assignmentId?: string;
   } = {},
 ): Promise<string> {
-  const performedOn = (opts.performedOn ?? new Date()).toISOString().slice(0, 10);
+  const performedOn = localDay(opts.performedOn);
 
   return act(
     db,
@@ -244,7 +245,7 @@ export async function recordPayment(
     amount_minor: amountMinor,
     currency: opts.currency ?? '',
     instrument,
-    received_on: (opts.receivedOn ?? new Date()).toISOString().slice(0, 10),
+    received_on: localDay(opts.receivedOn),
     reference: opts.reference ?? '',
     notes: opts.notes ?? '',
   });
@@ -332,7 +333,7 @@ export async function recordBiometrics(
     notes?: string;
   },
 ): Promise<string> {
-  const measuredOn = (input.measuredOn ?? new Date()).toISOString().slice(0, 10);
+  const measuredOn = localDay(input.measuredOn);
 
   return act(
     db,

@@ -16,6 +16,7 @@
 
 import type { Database } from '@/db/types';
 import { newId } from '@/lib/id';
+import { localDay } from '@/lib/day';
 import { act } from './actions';
 import { TEMPLATES, type ProgramTemplate } from './library';
 
@@ -382,7 +383,7 @@ export function templateByKey(key: string): ProgramTemplate | undefined {
 export async function assignProgram(
   db: Database, programId: string, clientId: string, startsOn: Date = new Date(),
 ): Promise<string> {
-  const day = startsOn.toISOString().slice(0, 10);
+  const day = localDay(startsOn);
   return act(
     db,
     'program.assign',

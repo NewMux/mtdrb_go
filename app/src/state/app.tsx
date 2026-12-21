@@ -18,6 +18,8 @@ import { ApiClient } from '@/api/client';
 import type { Account } from '@/api/types';
 import { openDatabase } from '@/db';
 import { getMeta, setMeta, type Database } from '@/db/types';
+import { adoptDevice, claimDevice } from '@/db/owner';
+import { deviceTimeZone } from '@/lib/locale';
 import { secureTokens } from '@/auth/tokens';
 import { synchronise, type SyncReport } from '@/sync/engine';
 import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
@@ -85,15 +87,25 @@ interface AppContextValue {
   revision: number;
   /** Tells open screens their data changed. */
   touch: () => void;
-  signIn: (email: string, password: string) => Promise<void>;
-  signUp: (input: {
-    email: string; password: string; display_name: string;
-    business_name?: string; currency?: string;
-  }) => Promise<void>;
+  /**
+   * Signs in. Throws UnsentWorkError (src/db/owner) when the account is from
+   * another practice and the device holds the last one's unsent work; call
+   * again with `discardUnsent` once the trainer has agreed to drop it.
+   */
+  signIn: (email: string, password: string, options?: { discardUnsent?: boolean }) => Promise<void>;
+  signUp: (input: SignUpInput, options?: { discardUnsent?: boolean }) => Promise<void>;
   signOut: () => Promise<void>;
   syncNow: () => Promise<SyncReport | null>;
   prefs: Prefs;
   setPrefs: (patch: Partial<Prefs>) => void;
+}
+
+export interface SignUpInput {
+  email: string;
+  password: string;
+  display_name: string;
+  business_name?: string;
+  currency?: string;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -194,7 +206,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Both halves must be present. A stored account with no token would show
       // a roster the app cannot refresh; a token with no account has nobody to
       // show it to.
-      if (stored && token) setAccount(JSON.parse(stored) as Account);
+      if (stored && token) {
+        const restored = JSON.parse(stored) as Account;
+        // A device signed in before it learned whose data it holds: the
+        // signed-in account's, by definition.
+        await adoptDevice(database, restored);
+        if (cancelled) return;
+        setAccount(restored);
+      }
       setSync((s) => ({ ...s, lastSyncAt: lastSync }));
       await refreshCounts(database);
       setReady(true);
@@ -260,18 +279,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (db) await setMeta(db, ACCOUNT_KEY, next ? JSON.stringify(next) : '');
   }, [db]);
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    const session = await api.login(email, password);
-    await persistAccount(session.account);
-  }, [api, persistAccount]);
+  /**
+   * Makes this device the new account's before anything syncs (src/db/owner).
+   *
+   * If the trainer has not yet agreed to drop another practice's unsent
+   * work, the new session is ended again — its tokens must not sit on a device
+   * whose outbox belongs to someone else — and the question goes to the
+   * screen.
+   */
+  const enter = useCallback(async (next: Account, discardUnsent: boolean) => {
+    // The sign-in screen is shown only once the database is open.
+    if (!db) throw new Error('local storage is not open yet');
+    let outcome: 'kept' | 'wiped';
+    try {
+      outcome = await claimDevice(db, next, { discardUnsent });
+    } catch (cause) {
+      await api.logout().catch(() => undefined);
+      throw cause;
+    }
+    if (outcome === 'wiped') {
+      setSync((s) => ({ ...s, lastSyncAt: null, error: null }));
+      await refreshCounts(db);
+      touch();
+    }
+    await persistAccount(next);
+  }, [db, api, persistAccount, refreshCounts, touch]);
 
-  const signUp = useCallback(async (input: {
-    email: string; password: string; display_name: string;
-    business_name?: string; currency?: string;
-  }) => {
-    const session = await api.signup(input);
-    await persistAccount(session.account);
-  }, [api, persistAccount]);
+  const signIn = useCallback(async (email: string, password: string, options: { discardUnsent?: boolean } = {}) => {
+    const session = await api.login(email, password);
+    await enter(session.account, options.discardUnsent === true);
+  }, [api, enter]);
+
+  const signUp = useCallback(async (input: SignUpInput, options: { discardUnsent?: boolean } = {}) => {
+    // The device's zone, so the server's "today", "this month" and repeats
+    // run on the trainer's clock rather than UTC.
+    const timezone = deviceTimeZone();
+    const session = await api.signup({ ...input, ...(timezone ? { timezone } : {}) });
+    await enter(session.account, options.discardUnsent === true);
+  }, [api, enter]);
 
   /**
    * Signs out.
@@ -279,12 +324,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * The local mirror is deliberately *not* wiped. A trainer who signs out with
    * unsent attendance in the outbox has real work queued on this device, and
    * dropping it to be tidy would lose money that was actually earned. The
-   * tokens go; the evidence stays.
+   * tokens go; the evidence stays, still marked as this practice's, so the
+   * next sign-in from another practice starts clean (src/db/owner).
+   *
+   * The server session is ended too, so the refresh token cannot be used
+   * again. With no signal that cannot happen, and signing out still does.
    */
   const signOut = useCallback(async () => {
+    if (!DEMO) await api.logout().catch(() => undefined);
     await secureTokens.clear();
     await persistAccount(null);
-  }, [persistAccount]);
+  }, [api, persistAccount]);
 
   signedOut.current = () => { void persistAccount(null); };
 

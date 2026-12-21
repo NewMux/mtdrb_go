@@ -7,6 +7,8 @@
  * arithmetic inline.
  */
 
+import { parseDay } from '@/lib/day';
+
 /**
  * ISO-4217 currencies whose minor unit is not a hundredth.
  *
@@ -28,21 +30,43 @@ export function currencyExponent(currency: string): number {
 
 /**
  * Renders minor units as the device's own currency format: 50000 EUR is
- * "€500.00" in en-US and "500,00 €" in Dublin or Paris.
+ * "€500.00" in en-US and "500,00 €" in Dublin or Paris, and 12500 KWD is
+ * "KWD 12.500" — each currency in its own precision, as the server renders it
+ * on an invoice. Two places for a dinar would put the decimal point in the
+ * wrong place by a factor of ten.
  *
  * The currency code is typed by the trainer at sign-up, so one Intl refuses
- * ("EURO", "xx") falls back to the plain "500.00 EUR" rather than throwing
+ * ("EURO", "xx") falls back to the plain "500.00 EURO" rather than throwing
  * into a render.
  */
 export function money(minor: number, currency: string, locale?: string): string {
+  const code = currency.trim().toUpperCase();
+  const exponent = currencyExponent(code);
   try {
     return new Intl.NumberFormat(locale, {
-      style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2,
-    }).format(minor / 100);
+      style: 'currency', currency: code, minimumFractionDigits: exponent, maximumFractionDigits: exponent,
+    }).format(minor / 10 ** exponent);
   } catch {
-    const abs = Math.abs(minor);
-    return `${minor < 0 ? '-' : ''}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')} ${currency}`.trim();
+    return `${moneyInput(minor, code)} ${code}`.trim();
   }
+}
+
+/**
+ * Minor units as the plain decimal a trainer would type: 12500 KWD is
+ * "12.500", 2500 EUR is "25.00", 3000 JPY is "3000".
+ *
+ * For prefilling an amount field, so what the field shows parses back to the
+ * same integer through parseMoney(). Built from digits, not a float.
+ */
+export function moneyInput(minor: number, currency: string): string {
+  const exponent = currencyExponent(currency);
+  const negative = minor < 0;
+  const abs = Math.abs(Math.trunc(minor));
+  if (exponent === 0) return `${negative ? '-' : ''}${abs}`;
+  const scale = 10 ** exponent;
+  const whole = Math.floor(abs / scale);
+  const fraction = String(abs % scale).padStart(exponent, '0');
+  return `${negative ? '-' : ''}${whole}.${fraction}`;
 }
 
 /**
@@ -95,15 +119,14 @@ export function clockTime(iso: string): string {
 
 /** A date a person reads: "Fri 1 May". */
 export function shortDate(iso: string): string {
-  const d = new Date(iso);
+  const d = parseDay(iso);
   return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
 /** "3 days overdue", "due today", "due in 5 days". */
 export function dueLabel(dueDate: string | null | undefined, today = new Date()): string {
   if (!dueDate) return '';
-  const due = new Date(dueDate);
-  const days = Math.round((due.getTime() - startOfDay(today).getTime()) / 86_400_000);
+  const days = Math.round((startOfDay(parseDay(dueDate)).getTime() - startOfDay(today).getTime()) / 86_400_000);
   if (days < 0) return `${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} overdue`;
   if (days === 0) return 'due today';
   return `due in ${days} day${days === 1 ? '' : 's'}`;
@@ -140,11 +163,24 @@ export function parseReps(text: string): number | null {
   return value;
 }
 
-/** "120.50" becomes 12050 minor units. */
-export function parseMoney(text: string): number | null {
-  const value = parseNumber(text);
-  if (value === null) return null;
-  return Math.round(value * 100);
+/**
+ * "120.50" EUR becomes 12050 minor units; "12.5" KWD becomes 12500.
+ *
+ * Parsed as digits rather than through a float, so "0.29" is 29 and never
+ * 28.999… rounded, and in the currency's own precision. A fraction finer than
+ * the currency has ("12.505" dirhams) is refused rather than silently rounded
+ * away: it is a typo, and a typo should not reach the ledger.
+ */
+export function parseMoney(text: string, currency: string): number | null {
+  const trimmed = normaliseNumber(text);
+  if (!/^-?\d*\.?\d+$/.test(trimmed)) return null;
+  const negative = trimmed.startsWith('-');
+  const [whole = '', fraction = ''] = trimmed.replace('-', '').split('.');
+  const exponent = currencyExponent(currency);
+  if (fraction.length > exponent) return null;
+  const minor = Number((whole || '0') + fraction.padEnd(exponent, '0'));
+  if (!Number.isSafeInteger(minor)) return null;
+  return negative && minor !== 0 ? -minor : minor;
 }
 
 /** "82.4" kg becomes 82400 grams. */
@@ -161,14 +197,28 @@ export function parseBodyFat(text: string): number | null {
 }
 
 /**
- * A finite number, or null.
+ * What a trainer typed, in the one form the parsers read: ASCII digits and a
+ * full stop.
  *
- * Accepts a comma as the decimal separator, because a phone keyboard in most
- * of Europe offers one and a trainer typing "72,5" means seventy-two and a
- * half — not nothing.
+ * An Arabic keyboard types Arabic-Indic digits (٠١٢…, and the Persian/Urdu
+ * forms ۰۱۲…) and the Arabic decimal separator ٫, and a phone keyboard in
+ * most of Europe offers a comma: "٧٢٫٥", "۷۲٫۵", "72,5" and "72.5" all mean
+ * seventy-two and a half, not nothing. The Arabic thousands separator ٬ and
+ * spaces carry no value and are dropped.
  */
+export function normaliseNumber(text: string): string {
+  return text
+    .trim()
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[\u066C\s]/g, '')
+    .replace(/[\u066B,]/, '.')
+    .replace(/^\u2212/, '-');
+}
+
+/** A finite number, or null. */
 function parseNumber(text: string): number | null {
-  const trimmed = text.trim().replace(',', '.');
+  const trimmed = normaliseNumber(text);
   if (trimmed === '') return null;
   if (!/^-?\d*\.?\d+$/.test(trimmed)) return null;
   const value = Number(trimmed);

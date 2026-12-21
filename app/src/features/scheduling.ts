@@ -18,6 +18,7 @@
 
 import type { Database } from '@/db/types';
 import { newId } from '@/lib/id';
+import { localDay } from '@/lib/day';
 import { act } from './actions';
 
 export interface SessionType {
@@ -118,9 +119,9 @@ export async function busyDays(db: Database, from: Date, to: Date): Promise<Map<
   return map;
 }
 
-/** A local calendar day as YYYY-MM-DD. */
+/** A local calendar day as YYYY-MM-DD (the calendar's name for localDay). */
 export function dayKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return localDay(d);
 }
 
 export interface BookingInput {

@@ -10,6 +10,7 @@
  */
 
 import type { Database } from '@/db/types';
+import { addLocalDays, localDay } from '@/lib/day';
 import { money } from '@/ui/format';
 import { lowBalanceClients, PAID_MINOR, STANDING_PAYMENT, type LowBalanceClient } from './queries';
 
@@ -54,7 +55,7 @@ export async function nudges(db: Database, threshold = 2, now = new Date()): Pro
             max(i.currency) AS currency
        FROM invoices i
       WHERE i.deleted_at IS NULL AND i.status IN ('issued','partially_paid') AND i.due_date < ?`,
-    [now.toISOString().slice(0, 10)],
+    [localDay(now)],
   );
   if ((overdue?.n ?? 0) > 0) {
     out.push({
@@ -144,7 +145,7 @@ function startOfWeek(d: Date): Date {
 
 export async function weekGlance(db: Database, now = new Date()): Promise<WeekGlance> {
   const from = startOfWeek(now);
-  const to = new Date(from.getTime() + 7 * 86_400_000);
+  const to = addLocalDays(from, 7);
   const counts = await db.selectOne<{ booked: number; completed: number; remaining: number }>(
     `SELECT count(*) AS booked,
             coalesce(sum(CASE WHEN sa.status = 'completed' THEN 1 ELSE 0 END), 0) AS completed,
@@ -162,7 +163,7 @@ export async function weekGlance(db: Database, now = new Date()): Promise<WeekGl
   );
   const workouts = await db.selectOne<{ n: number }>(
     `SELECT count(*) AS n FROM workout_sessions WHERE performed_on >= ? AND deleted_at IS NULL`,
-    [from.toISOString().slice(0, 10)],
+    [localDay(from)],
   );
   const total = (rate?.done ?? 0) + (rate?.missed ?? 0);
   return {
@@ -320,7 +321,7 @@ export async function collectedByMonth(db: Database, months = 6, now = new Date(
        FROM payments
       WHERE received_on >= ? AND reversed_by IS NULL AND reverses_id IS NULL
       GROUP BY substr(received_on, 1, 7)`,
-    [start.toISOString().slice(0, 10)],
+    [localDay(start)],
   );
   const map = new Map(rows.map((r) => [r.month, r.minor]));
   const out: MonthTotal[] = [];

@@ -260,6 +260,13 @@ app, payment and PAR-Q corrections reach devices, the sync cursor cannot skip
 a row committed out of order, and `program.save` deletes only what the device
 removed (STATUS.md, "Money and sync defects").
 
+The app's own data is **correct** too (STATUS.md, "App data correctness"):
+versioned device migrations that re-pull what an upgrade adds, money in each
+currency's precision (three places for KWD, BHD and OMR), Arabic-keyboard
+digits in every number field, local calendar days, the device's time zone
+and currency at sign-up, a Try Again that really sends again, and local data
+that belongs to one practice at a time.
+
 Single plan (the pricing decision above) is **done** on the server: main's
 Starter tier, its client and location caps and its feature gating are gone,
 and a lapsed trial locks nothing unless the API runs with `PLAN_ENFORCEMENT`

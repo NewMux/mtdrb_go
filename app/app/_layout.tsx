@@ -15,6 +15,7 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
+import { I18nProvider, i18nFor } from '@/i18n';
 import { AppProvider, useApp } from '@/state/app';
 import { EmptyState, IconButton } from '@/ui/components';
 import { ThemeProvider, useTheme } from '@/ui/theme';
@@ -145,14 +146,26 @@ function Themed({ children }: { children: React.ReactNode }) {
   return <ThemeProvider preference={prefs.theme}>{children}</ThemeProvider>;
 }
 
+/**
+ * The language screens speak, through `useT()`.
+ *
+ * English with Latin digits for now: the screens are moving onto the
+ * dictionary one by one, and a screen half in Arabic would be worse than one
+ * wholly in English. The language setting and right-to-left layout come with
+ * the Arabic pass (STATUS.md, "Arabic and right to left").
+ */
+const ENGLISH = i18nFor('en', 'latn');
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <AppProvider>
-        <Themed>
-          <Shell />
-        </Themed>
-      </AppProvider>
+      <I18nProvider value={ENGLISH}>
+        <AppProvider>
+          <Themed>
+            <Shell />
+          </Themed>
+        </AppProvider>
+      </I18nProvider>
     </SafeAreaProvider>
   );
 }

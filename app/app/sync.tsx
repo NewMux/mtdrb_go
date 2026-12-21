@@ -35,9 +35,9 @@ export default function SyncScreen() {
 
   const retry = async (entry: OutboxEntry) => {
     if (!db) return;
-    // Re-queued rather than flipped back to pending, so it goes to the end of
-    // the line with a fresh queued_at and cannot jump ahead of work done since.
-    await outbox.enqueue(db, entry.id, entry.type, entry.data, new Date());
+    // Back to pending at the end of the line, so it cannot jump ahead of work
+    // done since.
+    await outbox.retry(db, entry.id);
     await load();
     touch();
     void syncNow();

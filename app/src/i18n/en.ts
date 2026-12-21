@@ -368,6 +368,14 @@ export const en = {
     code: 'Code',
     mfaHint: 'Lost your phone? One of your recovery codes works here too.',
     verify: 'Verify',
+    otherPracticeTitle: 'Changes from another practice',
+    otherPracticeBody: {
+      one: 'This device has {count} change from {email} that has not been sent. Signing in to another practice removes it, and that practice\'s data, from this device.',
+      other: 'This device has {count} changes from {email} that have not been sent. Signing in to another practice removes them, and that practice\'s data, from this device.',
+    },
+    previousAccount: 'the last account',
+    discardAndContinue: 'Discard and sign in',
+    keepChanges: 'Keep them — sign in as that account to send them',
   },
 
   resetPassword: {

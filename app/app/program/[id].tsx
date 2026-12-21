@@ -28,6 +28,7 @@ import { ActionSheet } from '@/ui/sheet';
 import { repRange, rest as formatRest } from '@/ui/format';
 import { makeStyles, space, type as typography, useTheme } from '@/ui/theme';
 import { newId } from '@/lib/id';
+import { parseDay } from '@/lib/day';
 
 export default function ProgramScreen() {
   const { id, template, fresh } = useLocalSearchParams<{ id: string; template?: string; fresh?: string }>();
@@ -185,7 +186,7 @@ function Builder({ id, fresh }: { id: string; fresh: boolean }) {
               onPress={() => { void flush().then(() => router.push({ pathname: '/program/assign', params: { program: id } })); }} />
           ) : (clients.data ?? []).map((cl, i) => (
             <ListRow key={cl.id} first={i === 0} leading={<Avatar name={cl.fullName} size={32} />} title={cl.fullName}
-              subtitle={`Since ${new Date(cl.startsOn).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`}
+              subtitle={`Since ${parseDay(cl.startsOn).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`}
               onPress={() => router.push({ pathname: '/client/[id]', params: { id: cl.id } })} />
           ))}
         </Section>

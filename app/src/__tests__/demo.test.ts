@@ -1,0 +1,31 @@
+import { MemoryDatabase } from './support';
+import { migrate } from '@/db/migrate';
+import { seedDemo } from '@/demo/seed';
+import { localDay } from '@/lib/day';
+
+/**
+ * The demo builds its device the way a phone does — the versioned migrations
+ * from a bare database — and seeds it with the same SQL the screens read.
+ */
+describe('the demo device', () => {
+  it('migrates from nothing and seeds a practice with history', async () => {
+    const db = new MemoryDatabase({ baseOnly: true });
+    await migrate(db);
+    await seedDemo(db);
+
+    const clients = await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM clients');
+    expect(clients?.n).toBeGreaterThan(0);
+
+    // Seeded days are local days, like the ones the app writes.
+    const workouts = await db.select<{ performed_on: string; created_at: string }>(
+      'SELECT performed_on, created_at FROM workout_sessions',
+    );
+    expect(workouts.length).toBeGreaterThan(0);
+    for (const w of workouts) expect(w.performed_on).toBe(localDay(new Date(w.created_at)));
+
+    // Seeding again is a no-op, as it is on every launch of the demo.
+    await seedDemo(db);
+    expect((await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM clients'))?.n).toBe(clients?.n);
+    db.close();
+  });
+});

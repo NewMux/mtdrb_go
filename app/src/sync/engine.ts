@@ -12,6 +12,7 @@
 import type { Database } from '@/db/types';
 import { getMeta, setMeta } from '@/db/types';
 import { SYNC_TABLES, type SyncTable } from '@/db/schema';
+import { clearResync, pendingResync } from '@/db/migrate';
 import { ApiClient, NetworkError } from '@/api/client';
 import type { PushOperation } from '@/api/types';
 import * as outbox from './outbox';
@@ -122,9 +123,13 @@ export async function pull(db: Database, api: ApiClient): Promise<number> {
   const columnCache = new Map<string, Set<string>>();
   let pulled = 0;
   let cursor = (await getMeta(db, CURSOR_KEY)) ?? '';
+  // Collections a schema upgrade needs again from the start. Sent on the
+  // first page only, so an upgrade that lands while offline is still honoured
+  // on the next connection.
+  let reset = await pendingResync(db);
 
   for (let page = 0; page < 100; page++) {
-    const result = await api.pull(cursor);
+    const result = await api.pull(cursor, 500, reset);
 
     for (const change of result.changes) {
       if (!syncTableSet.has(change.collection)) {
@@ -146,8 +151,16 @@ export async function pull(db: Database, api: ApiClient): Promise<number> {
 
     cursor = result.cursor;
     // Persisted per page, so an interrupted first sync resumes rather than
-    // starting over.
-    await setMeta(db, CURSOR_KEY, cursor);
+    // starting over. The resync request is spent in the same transaction as
+    // the cursor that answered it, and not before: cleared as soon as the
+    // response arrived, a page that then failed to apply (or an app killed
+    // mid-page) left the request gone while the stored cursor was still past
+    // the rows the upgrade needed, so they never came back.
+    await db.transaction(async () => {
+      await setMeta(db, CURSOR_KEY, cursor);
+      if (reset.length > 0) await clearResync(db);
+    });
+    reset = [];
 
     if (!result.has_more) break;
   }

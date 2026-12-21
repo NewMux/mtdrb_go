@@ -62,6 +62,12 @@ function toEntry(row: OutboxRow): OutboxEntry {
  * The id is supplied by the caller rather than generated here, so the local
  * optimistic write and the queued operation can share it — which is what lets
  * the UI reconcile the two when the server answers.
+ *
+ * Queueing an id already in the outbox replaces it, and makes it pending
+ * again: new data for an operation the server refused is a new attempt, and
+ * one left parked would never be sent. A refused operation leaves nothing
+ * behind on the server (internal/sync applyOnce), so the same id is safe to
+ * send again.
  */
 export async function enqueue(
   db: Database,
@@ -73,7 +79,8 @@ export async function enqueue(
   await db.execute(
     `INSERT INTO outbox (id, type, data, queued_at, status, attempts)
      VALUES (?, ?, ?, ?, 'pending', 0)
-     ON CONFLICT (id) DO UPDATE SET data = excluded.data, queued_at = excluded.queued_at`,
+     ON CONFLICT (id) DO UPDATE SET data = excluded.data, queued_at = excluded.queued_at,
+       status = 'pending', error_code = NULL, error_message = NULL`,
     [id, type, JSON.stringify(data), queuedAt.toISOString()],
   );
 }
@@ -149,6 +156,22 @@ export async function needsAttention(db: Database): Promise<OutboxEntry[]> {
       ORDER BY queued_at`,
   );
   return rows.map(toEntry);
+}
+
+/**
+ * Sends a refused operation again — the Sync screen's Try Again, for when
+ * what refused it has changed (the client renewed, the session was moved).
+ *
+ * It goes to the end of the line with a fresh queued_at rather than back to
+ * its old place, so it cannot jump ahead of work done since.
+ */
+export async function retry(db: Database, id: string, at: Date = new Date()): Promise<void> {
+  await db.execute(
+    `UPDATE outbox
+        SET status = 'pending', error_code = NULL, error_message = NULL, queued_at = ?
+      WHERE id = ? AND status IN ('conflict', 'rejected')`,
+    [at.toISOString(), id],
+  );
 }
 
 /** Discards a failed operation the trainer has decided to abandon. */

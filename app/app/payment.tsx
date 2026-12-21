@@ -18,7 +18,7 @@ import { invoiceById } from '@/features/queries';
 import type { PaymentInstrument } from '@/api/types';
 import { useApp, useQuery } from '@/state/app';
 import { Body, Button, Card, FieldRow, HStack, Section, Segmented, T, tap, VStack } from '@/ui/components';
-import { dueLabel, money, parseMoney } from '@/ui/format';
+import { dueLabel, money, moneyInput, parseMoney } from '@/ui/format';
 import { space } from '@/ui/theme';
 
 const INSTRUMENTS = [
@@ -43,18 +43,23 @@ export default function PaymentScreen() {
   const currency = inv?.currency || account?.currency || 'EUR';
   const balance = inv ? inv.totalMinor - inv.paidMinor : 0;
 
-  useEffect(() => { if (inv) setAmount((balance / 100).toFixed(2)); }, [inv?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // In the currency's own precision: "12.500" for a dinar balance, so the
+  // prefilled figure parses back to exactly what is owed.
+  useEffect(() => { if (inv) setAmount(moneyInput(balance, currency)); }, [inv?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const minor = parseMoney(amount);
+  const minor = parseMoney(amount, currency);
 
   const save = async () => {
     if (!db || !inv || minor === null || minor <= 0) return;
     setBusy(true);
-    await recordPayment(db, inv.id, minor, instrument, { currency, reference: reference.trim() });
+    try {
+      await recordPayment(db, inv.id, minor, instrument, { currency, reference: reference.trim() });
+    } finally {
+      setBusy(false);
+    }
     tap('success');
     touch();
     void syncNow();
-    setBusy(false);
     router.back();
   };
 

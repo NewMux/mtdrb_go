@@ -43,7 +43,7 @@ leaves:
 | | |
 |---|---|
 | Server tests | 290 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 136 offline, plus 8 against a live server |
+| Client tests | 176 offline (the day tests in two time zones), plus 8 against a live server |
 | Production Go | ~21,000 lines |
 | Test Go | ~11,900 lines |
 | Migrations | 17, each verified to roll back and reapply |
@@ -58,24 +58,77 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    caps or gating, and the read-only lock is behind `PLAN_ENFORCEMENT`, off
    by default until the plan can be bought in the app (see "Single plan"
    below).
-2. **The app still formats every currency with two decimals.** The server
-   (and its invoice page) renders KWD, BHD and OMR to three. The app now has
-   main's `currencyExponent`, but `money()`, `parseMoney()` and the payment
-   prefill do not use it yet, so a dinar amount is off by ten between the two.
-3. **Device schema changes are bare `ALTER`s.** A device that synced
-   programmes before v2 keeps a null `structure`. ~~Its first edit saved an
-   empty programme over the server's.~~ Fixed on the server: `program.save`
-   now removes only the ids the device says it removed (see "Money and sync
-   defects" below). The device still needs main's versioned migrations with
-   re-sync to load the structure it is missing.
-4. **The device ignores what it has no table for.** Pulls now carry
-   `settings`, `locations` and `package_offers`, and `sessions.location_id`;
-   the v2 device schema has none of them, so the engine drops them (by
-   design: an older app keeps working against a newer server). They arrive
-   with the schema work in 3.
+2. ~~**The app still formats every currency with two decimals.**~~ Fixed:
+   money is in each currency's precision on the device too (see "App data
+   correctness" below).
+3. ~~**Device schema changes are bare `ALTER`s.**~~ Fixed: versioned device
+   migrations, and the upgrade that adds `structure` re-pulls programmes.
+4. ~~**The device ignores what it has no table for.**~~ Fixed: `settings`,
+   `locations`, `package_offers` and `sessions.location_id` have tables and
+   columns, and are re-pulled from the start once.
 5. **`session.book` from the device carries no location.** The server
    accepts `location_id` on the REST route; the sync operation does not pass
    it yet.
+
+---
+
+## App data correctness (2026-12-21)
+
+Each fix has a Jest test that failed before it, against real SQLite.
+
+- **Versioned device migrations.** The device schema is main's frozen
+  `BASE_SCHEMA` plus append-only `UPGRADES` (`app/src/db/schema.ts`,
+  `migrate.ts`), stamped in `PRAGMA user_version` and run by the same code
+  on the phone, in the web demo and in the tests. An upgrade names the
+  collections its new columns need (`resync`), and the next pull sends
+  `reset=` for them, so rows the device already holds are fetched again
+  rather than waiting for each to change. Versions 2–4 are main's (settings;
+  locations, the price list and `sessions.location_id`; VAT and
+  `onboarded_at`), and now also re-pull the collections a v2 device had
+  been dropping as unknown. Version 5 is v2's `programs.structure`: a v2
+  device already has the column (its duplicate `ADD COLUMN` is passed over)
+  and finally re-pulls the programmes it held with a null structure. It is
+  numbered after main's so a device from either line upgrades. The resync
+  request is cleared in the same transaction as the cursor that answered
+  it; main cleared it on arrival, so a page that failed to apply lost it.
+- **Money in the currency's precision.** `money()`, the new `moneyInput()`
+  (the payment prefill) and `parseMoney(text, currency)` use the ISO
+  exponent, held to the server's vectors: 12.500 KWD is 12500 fils, not 1250.
+  Parsing is by digits, never a float, and a fraction finer than the currency
+  has is refused rather than rounded.
+- **Arabic keyboards.** Every number parser reads Arabic-Indic (٠–٩) and
+  Persian (۰–۹) digits, the Arabic decimal separator ٫ and drops the
+  thousands separator ٬ (`normaliseNumber`).
+- **Local calendar days.** Workouts, weigh-ins, payments, assignment starts,
+  the overdue cut-off, the week's workouts and the months of money collected
+  were cut from `toISOString()`, the UTC day: in New York an evening workout
+  landed on tomorrow, in Dubai a 02:00 weigh-in on yesterday. They use
+  `localDay()` (`app/src/lib/day.ts`), and a stored day is read back with
+  `parseDay()` rather than as UTC midnight. The tests run in America/New_York
+  and Asia/Dubai through a Jest environment that sets the worker's zone
+  (`app/src/__tests__/zones/`).
+- **Sign-up sends the device's time zone** (the server defaulted every
+  practice to UTC) and starts the currency from the device's country, the
+  Gulf clock winning over a phone left on en-US (`app/src/lib/locale.ts`).
+- **Try Again sends again.** The Sync screen re-queued a refused operation
+  with its status left `rejected`, so it was never picked up. `outbox.retry`
+  makes it pending at the end of the line, and re-queueing an id with new
+  data does the same. The server keeps no memory of a refused operation, so
+  the same id is safe.
+- **Local data belongs to one practice.** The device records the tenant its
+  mirror, outbox and cursor are for (`app/src/db/owner.ts`). Signing in to
+  the same practice keeps everything; another practice (or data from before
+  the device remembered an owner) gets a clean device and a pull from the
+  start, so it never sees the last practice's clients, never pushes its
+  queued work into the wrong books, and never resumes from a cursor that
+  skips its own older rows. Unsent work is never dropped silently: sign-in
+  says how many changes from which account would go, and ends the new
+  session unless the trainer agrees. Signing out now also ends the server
+  session (`POST /v1/session/logout`), and still keeps the device's data
+  for the same practice.
+- **Translations are wired.** The root layout provides main's i18n
+  (`useT()`), in English with Latin digits until the Arabic pass; the
+  sign-in screen's new question is the first to use it, in both languages.
 
 ---
 
@@ -586,9 +639,7 @@ In order. The product decisions they follow are in
    payments counted as paid, collections missing their sequence bump, the
    cursor and rows committed out of order, `program.save` pruning blocks a
    device never saw.
-3. **App data correctness**: versioned device migrations with re-sync,
-   currency-exponent money, Arabic digits in number fields, local calendar
-   dates, a device mirror scoped to the signed-in account (open items 2–4).
+3. ~~**App data correctness**~~ done.
 4. **Onboarding**, in the iOS 27 idiom, on main's `/v1/settings` and
    `/v1/settings/onboarded`, with a set-up checklist on Today.
 5. **Client goals** (lose weight, build muscle, get stronger…) with progress

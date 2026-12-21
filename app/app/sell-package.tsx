@@ -20,7 +20,7 @@ import { useApp } from '@/state/app';
 import {
   Avatar, Banner, Body, Button, Card, FieldRow, HStack, IconBubble, Section, Segmented, T, VStack,
 } from '@/ui/components';
-import { money, parseMoney, parseReps } from '@/ui/format';
+import { currencyExponent, money, moneyInput, parseMoney, parseReps } from '@/ui/format';
 import { space } from '@/ui/theme';
 
 export default function SellPackageScreen() {
@@ -32,13 +32,13 @@ export default function SellPackageScreen() {
 
   const [description, setDescription] = useState('10-session personal training package');
   const [credits, setCredits] = useState('10');
-  const [price, setPrice] = useState('50.00');
+  const [price, setPrice] = useState(() => moneyInput(50 * 10 ** currencyExponent(currency), currency));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [issued, setIssued] = useState<{ invoice: Invoice; share: ShareLink | null } | null>(null);
 
   const creditCount = parseReps(credits);
-  const unitPrice = parseMoney(price);
+  const unitPrice = parseMoney(price, currency);
   const total = creditCount !== null && unitPrice !== null ? creditCount * unitPrice : null;
 
   const issue = async () => {

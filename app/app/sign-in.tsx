@@ -11,8 +11,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ApiError, NetworkError } from '@/api/client';
 import { ErrorCode } from '@/api/types';
+import { UnsentWorkError } from '@/db/owner';
+import { useT } from '@/i18n';
+import { defaultCurrency } from '@/lib/locale';
 import { useApp } from '@/state/app';
 import { Banner, Button, Field, IconTile, Spacer, T, VStack } from '@/ui/components';
+import { ActionSheet } from '@/ui/sheet';
 import { space, useTheme } from '@/ui/theme';
 
 type Mode = 'sign-in' | 'sign-up';
@@ -21,33 +25,40 @@ export default function SignInScreen() {
   const { signIn, signUp } = useApp();
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
+  const { t } = useT();
 
   const [mode, setMode] = useState<Mode>('sign-in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [businessName, setBusinessName] = useState('');
-  const [currency, setCurrency] = useState('EUR');
+  // The device's country's currency (src/lib/locale): dinars on a phone in
+  // Manama, not euros.
+  const [currency, setCurrency] = useState(() => defaultCurrency());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set when this device holds another practice's unsent work: the trainer
+  // decides whether to drop it before anything is signed in.
+  const [unsent, setUnsent] = useState<UnsentWorkError | null>(null);
 
-  const submit = async () => {
+  const submit = async (discardUnsent = false) => {
     setBusy(true);
     setError(null);
     try {
       if (mode === 'sign-in') {
-        await signIn(email.trim(), password);
+        await signIn(email.trim(), password, { discardUnsent });
       } else {
         await signUp({
           email: email.trim(),
           password,
           display_name: displayName.trim(),
           business_name: businessName.trim() || displayName.trim(),
-          currency: currency.trim().toUpperCase() || 'EUR',
-        });
+          currency: currency.trim().toUpperCase() || defaultCurrency(),
+        }, { discardUnsent });
       }
     } catch (cause) {
-      setError(describe(cause));
+      if (cause instanceof UnsentWorkError) setUnsent(cause);
+      else setError(describe(cause));
     } finally {
       setBusy(false);
     }
@@ -119,7 +130,7 @@ export default function SignInScreen() {
                 value={currency}
                 onChangeText={setCurrency}
                 autoCapitalize="none"
-                hint="Three letters, e.g. EUR. Your books are kept in this currency."
+                hint="Three letters, e.g. BHD. Your books are kept in this currency, so choose it before you start."
               />
             </>
           ) : null}
@@ -130,7 +141,7 @@ export default function SignInScreen() {
           label={mode === 'sign-in' ? 'Sign In' : 'Create Account'}
           variant="filled"
           full
-          onPress={() => { void submit(); }}
+          onPress={() => { void submit(false); }}
           disabled={!canSubmit}
           busy={busy}
         />
@@ -146,6 +157,28 @@ export default function SignInScreen() {
           Signing in needs a connection. Everything after it works offline.
         </T>
       </ScrollView>
+
+      <ActionSheet
+        visible={unsent !== null}
+        title={t('signIn.otherPracticeTitle')}
+        message={unsent ? t('signIn.otherPracticeBody', {
+          count: unsent.count,
+          email: unsent.previousEmail ?? t('signIn.previousAccount'),
+        }) : undefined}
+        actions={[
+          {
+            label: t('signIn.discardAndContinue'),
+            icon: 'trash',
+            destructive: true,
+            onPress: () => { setUnsent(null); void submit(true); },
+          },
+          {
+            label: t('signIn.keepChanges'),
+            onPress: () => setUnsent(null),
+          },
+        ]}
+        onClose={() => setUnsent(null)}
+      />
     </KeyboardAvoidingView>
   );
 }

@@ -18,6 +18,7 @@
 
 import type { Database } from '@/db/types';
 import { newId } from '@/lib/id';
+import { localDay } from '@/lib/day';
 import type { Account } from '@/api/types';
 import { EXERCISE_LIBRARY, TEMPLATES } from '@/features/library';
 
@@ -68,7 +69,7 @@ const SESSION_TYPES = [
 ];
 
 const iso = (d: Date) => d.toISOString();
-const ymd = (d: Date) => d.toISOString().slice(0, 10);
+const ymd = (d: Date) => localDay(d);
 
 /**
  * Fills an empty database.

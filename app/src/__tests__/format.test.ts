@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
-  money, load, rpe, bodyFat, rest, repRange, dueLabel, currencyExponent,
-  parseLoad, parseMoney, parseRpe, parseReps, parseBodyFat,
+  money, moneyInput, load, rpe, bodyFat, rest, repRange, dueLabel, currencyExponent,
+  parseLoad, parseMoney, parseRpe, parseReps, parseBodyFat, normaliseNumber,
 } from '@/ui/format';
 
 /** The vectors the Go formatter is held to, so a receipt and the app agree. */
@@ -33,6 +33,24 @@ describe('formatting', () => {
     }
     expect(currencyExponent('KWD')).toBe(3);
     expect(currencyExponent(' aed ')).toBe(2);
+  });
+
+  it('renders each currency in its own precision', () => {
+    // Kuwait, Bahrain and Oman count in fils: two places would put the
+    // decimal point in the wrong place by a factor of ten.
+    expect(money(12_500, 'KWD', 'en-US')).toMatch(/12\.500/);
+    expect(money(25_750, 'BHD', 'en-US')).toMatch(/25\.750/);
+    expect(money(1_005, 'OMR', 'en-US')).toMatch(/1\.005/);
+    expect(money(50_000, 'AED', 'en-US')).toMatch(/500\.00$/);
+    expect(money(3_000, 'JPY', 'en-US')).toBe('¥3,000');
+    // The fallback for a code Intl refuses keeps the precision too.
+    expect(money(12_500, 'kwd ', 'xx-invalid-locale-!!')).toMatch(/12\.500/);
+  });
+
+  it('agrees with the server about every vector it is held to', () => {
+    for (const v of vectors.format) {
+      expect(`${moneyInput(v.minor, v.currency)} ${v.currency.trim().toUpperCase()}`).toBe(v.want);
+    }
   });
 
   it('converts loads only at the edge', () => {
@@ -86,13 +104,13 @@ describe('parsing what a trainer types', () => {
     // A European phone keyboard offers a comma, and "72,5" means seventy-two
     // and a half — not nothing.
     expect(parseLoad('72,5')).toBe(72_500);
-    expect(parseMoney('120,50')).toBe(12_050);
+    expect(parseMoney('120,50', 'EUR')).toBe(12_050);
   });
 
   it('returns null for a half-typed number rather than NaN', () => {
     for (const input of ['', ' ', '.', '-', 'abc', '12kg', '1.2.3']) {
       expect(parseLoad(input)).toBeNull();
-      expect(parseMoney(input)).toBeNull();
+      expect(parseMoney(input, 'EUR')).toBeNull();
     }
   });
 
@@ -113,8 +131,41 @@ describe('parsing what a trainer types', () => {
   it('round-trips through the formatters', () => {
     expect(load(parseLoad('82.5'))).toBe('82.5 kg');
     expect(rpe(parseRpe('8.5'))).toBe('8.5');
-    expect(money(parseMoney('120.50') ?? 0, 'EUR', 'en-US')).toBe('€120.50');
+    expect(money(parseMoney('120.50', 'EUR') ?? 0, 'EUR', 'en-US')).toBe('€120.50');
     expect(bodyFat(parseBodyFat('15.5'))).toBe('15.5%');
+  });
+
+  it('parses money exactly, in the currency\'s precision', () => {
+    expect(parseMoney('0.29', 'AED')).toBe(29);
+    expect(parseMoney('12.5', 'KWD')).toBe(12_500);
+    expect(parseMoney('25.750', 'BHD')).toBe(25_750);
+    expect(parseMoney('12.505', 'OMR')).toBe(12_505);
+    // A fraction finer than the currency has is a typo, not something to round.
+    expect(parseMoney('12.505', 'AED')).toBeNull();
+    expect(parseMoney('3000', 'JPY')).toBe(3000);
+    expect(parseMoney('30.5', 'JPY')).toBeNull();
+    expect(parseMoney('-25', 'EUR')).toBe(-2500);
+  });
+
+  it('prefills an amount field with text that parses back to the same amount', () => {
+    for (const [minor, currency] of [[12_500, 'KWD'], [5, 'BHD'], [2_505, 'EUR'], [3_000, 'JPY'], [0, 'OMR']] as const) {
+      expect(parseMoney(moneyInput(minor, currency), currency)).toBe(minor);
+    }
+    expect(moneyInput(12_500, 'KWD')).toBe('12.500');
+    expect(moneyInput(2_505, 'EUR')).toBe('25.05');
+  });
+
+  it('reads what an Arabic keyboard types', () => {
+    // Arabic-Indic digits, the Persian forms, and the Arabic decimal separator.
+    expect(normaliseNumber('٧٢٫٥')).toBe('72.5');
+    expect(parseLoad('٧٢٫٥')).toBe(72_500);
+    expect(parseLoad('۷۲٫۵')).toBe(72_500);
+    expect(parseReps('١٢')).toBe(12);
+    expect(parseRpe('٨٫٥')).toBe(85);
+    expect(parseMoney('١٢٫٥٠٠', 'KWD')).toBe(12_500);
+    // The Arabic thousands separator carries no value.
+    expect(parseMoney('١٬٢٥٠', 'AED')).toBe(125_000);
+    expect(parseBodyFat('١٥٫٥')).toBe(1550);
   });
 
   it('converts pounds for a trainer working in them', () => {
