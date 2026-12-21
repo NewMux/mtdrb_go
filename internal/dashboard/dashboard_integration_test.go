@@ -266,3 +266,39 @@ func TestSummaryIsEmptyForANewPractice(t *testing.T) {
 		t.Errorf("income = %s, want zero", s.IncomeThisMonth)
 	}
 }
+
+// The week ends where the practice's week does. The old window always ended
+// on the coming Tuesday: on a Monday it counted only Monday, and on every
+// other day it reached into next week.
+func TestTheWeekEndsWhereThePracticesWeekDoes(t *testing.T) {
+	f := setup(t)
+	typeID := f.sessionType(t)
+	alice := f.client(t, "Alice")
+
+	monday := time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC)
+	f.clock.T = monday.Add(8 * time.Hour)
+	f.book(t, typeID, monday.AddDate(0, 0, 2).Add(9*time.Hour), alice)  // Wednesday
+	f.book(t, typeID, monday.AddDate(0, 0, 6).Add(18*time.Hour), alice) // Sunday evening
+	f.book(t, typeID, monday.AddDate(0, 0, 7).Add(9*time.Hour), alice)  // next Monday
+
+	// The default week runs Monday to Sunday.
+	if s := f.summary(t); s.SessionsLeftThisWeek != 2 {
+		t.Errorf("Monday, Monday-start week: left this week = %d, want 2 (Wednesday and Sunday)", s.SessionsLeftThisWeek)
+	}
+
+	// A Gulf practice's week runs Sunday to Saturday, so on Saturday the
+	// Sunday ahead is next week.
+	owner := testsupport.OpenOwner(t)
+	if _, err := owner.Raw().Exec(context.Background(),
+		`UPDATE tenants SET week_start = 0 WHERE id = $1`, f.tenantID); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.T = monday.AddDate(0, 0, 5).Add(8 * time.Hour) // Saturday morning
+	if s := f.summary(t); s.SessionsLeftThisWeek != 0 {
+		t.Errorf("Saturday, Sunday-start week: left this week = %d, want 0", s.SessionsLeftThisWeek)
+	}
+	f.clock.T = monday.AddDate(0, 0, 6).Add(8 * time.Hour) // Sunday morning
+	if s := f.summary(t); s.SessionsLeftThisWeek != 2 {
+		t.Errorf("Sunday, Sunday-start week: left this week = %d, want 2 (tonight and Monday)", s.SessionsLeftThisWeek)
+	}
+}

@@ -237,6 +237,9 @@ export async function recordPayment(
   opts: { currency?: string; receivedOn?: Date; reference?: string; notes?: string } = {},
 ): Promise<string> {
   return act(db, 'payment.record', {
+    // The payment's own id, minted here, so the same payment sent twice —
+    // after a lost acknowledgement, or a rebuilt outbox — is one payment.
+    id: newId(),
     invoice_id: invoiceId,
     amount_minor: amountMinor,
     currency: opts.currency ?? '',
@@ -245,6 +248,35 @@ export async function recordPayment(
     reference: opts.reference ?? '',
     notes: opts.notes ?? '',
   });
+}
+
+/**
+ * Reverses a payment entered in error.
+ *
+ * Nothing is deleted: the server records a compensating payment and reverses
+ * the journal entry, and the invoice is owed again. Locally the payment is
+ * marked reversed at once, by the compensating row's id, so it leaves the
+ * payment list and stops counting as paid; unlike recording a payment this
+ * cannot be refused for lack of money, only because the payment was already
+ * reversed elsewhere, which leaves the same picture.
+ */
+export async function reversePayment(
+  db: Database,
+  paymentId: string,
+  reason = '',
+): Promise<string> {
+  const reversalId = newId();
+  return act(
+    db,
+    'payment.reverse',
+    { id: reversalId, payment_id: paymentId, reason },
+    async () => {
+      await db.execute(
+        `UPDATE payments SET reversed_by = ? WHERE id = ? AND reversed_by IS NULL`,
+        [reversalId, paymentId],
+      );
+    },
+  );
 }
 
 /** Adds a client. */

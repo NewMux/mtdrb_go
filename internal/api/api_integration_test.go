@@ -350,6 +350,17 @@ func TestParQAndWaiverFlowOverHTTP(t *testing.T) {
 		t.Error("a yes answer did not set requires_clearance")
 	}
 
+	// The doctor's note arrives, and the clearance is recorded.
+	status, cleared := h.do(http.MethodPost,
+		fmt.Sprintf("/v1/clients/%s/parq/%s/clearance", clientID, parq["id"]), token, nil)
+	if status != http.StatusOK || cleared["cleared_at"] == nil {
+		t.Fatalf("record clearance = %d %v", status, cleared)
+	}
+	status, latest := h.do(http.MethodGet, "/v1/clients/"+clientID+"/parq", token, nil)
+	if status != http.StatusOK || latest["cleared_at"] == nil {
+		t.Errorf("the latest PAR-Q does not show the clearance: %d %v", status, latest)
+	}
+
 	status, waiver := h.do(http.MethodPost, "/v1/waivers", token, map[string]any{
 		"title": "Liability Release", "body": "Terms and conditions.",
 	})
@@ -882,6 +893,40 @@ func TestIdempotentPaymentReplay(t *testing.T) {
 	}
 	if invoice["paid_minor"].(float64) != 20000 {
 		t.Errorf("paid = %v, want 20000 — a replay was counted twice", invoice["paid_minor"])
+	}
+}
+
+// A payment entered in error is reversed, not deleted: the invoice is owed
+// again, and the list shows the payment and its correction.
+func TestReversingAPaymentOverHTTP(t *testing.T) {
+	h := newHarness(t)
+	token := h.signup("coach@gym.io")
+	invoiceID, _ := h.issueSharedInvoice(token)
+
+	status, paid := h.do(http.MethodPost, "/v1/invoices/"+invoiceID+"/payments", token,
+		map[string]any{"amount_minor": 20000, "instrument": "cash"})
+	if status != http.StatusCreated {
+		t.Fatalf("record payment = %d %v", status, paid)
+	}
+	paymentID := paid["payment"].(map[string]any)["id"].(string)
+
+	path := "/v1/invoices/" + invoiceID + "/payments/" + paymentID + "/reverse"
+	status, reversed := h.do(http.MethodPost, path, token, map[string]any{"reason": "recorded on the wrong invoice"})
+	if status != http.StatusOK {
+		t.Fatalf("reverse = %d %v", status, reversed)
+	}
+	invoice := reversed["invoice"].(map[string]any)
+	if invoice["paid_minor"].(float64) != 0 || invoice["status"] != "issued" {
+		t.Errorf("after reversal: paid %v, status %v; want 0, issued", invoice["paid_minor"], invoice["status"])
+	}
+
+	if status, _ := h.do(http.MethodPost, path, token, map[string]any{}); status != http.StatusConflict {
+		t.Errorf("a second reversal = %d, want 409", status)
+	}
+
+	status, list := h.do(http.MethodGet, "/v1/invoices/"+invoiceID+"/payments", token, nil)
+	if status != http.StatusOK || len(list["payments"].([]any)) != 2 {
+		t.Errorf("payments after a reversal = %d %v, want the payment and its correction", status, list)
 	}
 }
 

@@ -217,21 +217,65 @@ function wire(doc: ProgramDoc) {
   };
 }
 
+/** Every block, day and prescription id in a programme's structure. */
+export function structureIds(blocks: readonly ProgramBlock[]): Set<string> {
+  const out = new Set<string>();
+  for (const b of blocks) {
+    out.add(b.id);
+    for (const d of b.days ?? []) {
+      out.add(d.id);
+      for (const p of d.prescriptions ?? []) out.add(p.id);
+    }
+  }
+  return out;
+}
+
+/**
+ * The ids a save deletes: those in the structure as this device last held it
+ * (plus any an unsent save already deleted) that the new document no longer
+ * has. An id that comes back — an undo — is no longer removed.
+ *
+ * The server deletes exactly these and keeps anything else it holds, so a
+ * device that never pulled a programme's blocks (its structure is empty)
+ * cannot wipe them by renaming the programme, and blocks another device added
+ * survive this one's save.
+ */
+export function removedIds(
+  before: readonly ProgramBlock[], after: readonly ProgramBlock[], alreadyRemoved: readonly string[] = [],
+): string[] {
+  const kept = structureIds(after);
+  const out = new Set<string>();
+  for (const id of alreadyRemoved) if (!kept.has(id)) out.add(id);
+  for (const id of structureIds(before)) if (!kept.has(id)) out.add(id);
+  return [...out];
+}
+
 /**
  * Saves a programme, locally at once and queued for the server.
  */
 export async function saveProgram(db: Database, input: ProgramDoc): Promise<void> {
   const doc = normalise(input);
-  const data = wire(doc);
   const now = new Date().toISOString();
-  const structure = JSON.stringify({ blocks: data.blocks });
 
   const pending = await db.select<{ id: string; data: string }>(
     `SELECT id, data FROM outbox WHERE type = 'program.save' AND status = 'pending'`,
   );
+  let queuedRemoved: string[] = [];
   const queued = pending.find((row) => {
-    try { return (JSON.parse(row.data) as { id?: string }).id === doc.id; } catch { return false; }
+    try {
+      const parsed = JSON.parse(row.data) as { id?: string; removed_ids?: string[] };
+      if (parsed.id !== doc.id) return false;
+      queuedRemoved = parsed.removed_ids ?? [];
+      return true;
+    } catch { return false; }
   });
+
+  const local = await db.selectOne<{ id: string; name: string; description: string | null; is_template: number | null; structure: string | null }>(
+    `SELECT id, name, description, is_template, structure FROM programs WHERE id = ?`, [doc.id],
+  );
+  const before = local ? parse(local).blocks : [];
+  const data = { ...wire(doc), removed_ids: removedIds(before, doc.blocks, queuedRemoved) };
+  const structure = JSON.stringify({ blocks: data.blocks });
 
   const writeLocal = async () => {
     await db.execute(

@@ -32,6 +32,17 @@ Safety rests on two mechanisms:
 - **`Idempotency-Key` on every mutating endpoint**, backed by a table storing
   the request hash and stored response. Replaying an outbox batch three times
   produces exactly one journal entry.
+- **The operation id on every sync push operation**, backed by
+  `sync_applied_ops` (2026-12-21): an operation already applied is answered
+  with its stored result rather than applied again. Before it, a replayed
+  partial `payment.record` recorded the payment twice, because the push
+  endpoint carries no `Idempotency-Key` and a payment's id was minted by the
+  server. Payments now also accept the device's id.
+
+A whole programme is last-write-wins, but its structure is merged rather than
+replaced: `program.save` deletes only the blocks, days and prescriptions the
+device lists in `removed_ids`, so a save can never delete what its device
+never saw.
 
 ## Consequences
 

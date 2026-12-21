@@ -51,6 +51,7 @@ func (h *Handler) Routes() http.Handler {
 
 		c.Get("/parq", h.latestParQ)
 		c.Post("/parq", h.submitParQ)
+		c.Post("/parq/{responseID}/clearance", h.recordClearance)
 
 		c.Get("/waivers", h.listSignatures)
 		c.Post("/waivers/{waiverID}/sign", h.signWaiver)
@@ -373,6 +374,29 @@ func (h *Handler) submitParQ(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		httpx.JSON(w, r, http.StatusCreated, response)
+		return nil
+	})
+}
+
+// recordClearance records that a client whose PAR-Q asked for a doctor's
+// clearance has it.
+func (h *Handler) recordClearance(w http.ResponseWriter, r *http.Request) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	responseID, err := pathID(r, "responseID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		response, err := h.svc.RecordMedicalClearance(r.Context(), tx, clientID, responseID)
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, response)
 		return nil
 	})
 }

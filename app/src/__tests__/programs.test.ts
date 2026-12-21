@@ -13,7 +13,7 @@ import { completeWorkout } from '@/features/actions';
 import { TEMPLATES } from '@/features/library';
 import {
   assignProgram, copyTemplate, emptyProgram, getProgram, listPrograms, newDay, newPrescription,
-  nextSession, saveProgram,
+  nextSession, removedIds, saveProgram,
 } from '@/features/programs';
 import { bookSession, cancelSession, clashes, rescheduleSession, sessionsBetween } from '@/features/scheduling';
 import { openOrStartWorkout } from '@/features/workflow';
@@ -58,6 +58,47 @@ describe('programmes', () => {
     const queued = await outbox.pending(db);
     expect(queued.map((q) => q.type)).toEqual(['program.save', 'program.assign']);
     expect(queued[0]?.data.name).toBe('Final');
+  });
+
+  it('tells the server exactly what was removed, across folded saves', async () => {
+    const doc = emptyProgram('Strength');
+    const dayA = { ...newDay('Day A', 0), prescriptions: [newPrescription('e1', 'Back Squat', 0)] };
+    const dayB = { ...newDay('Day B', 1), prescriptions: [newPrescription('e2', 'Bench Press', 0)] };
+    doc.blocks[0]!.days.push(dayA, dayB);
+    await saveProgram(db, doc);
+    expect((await outbox.pending(db))[0]?.data.removed_ids).toEqual([]);
+
+    // Drop Day B, then (still unsent) a prescription from Day A.
+    const withoutB = { ...doc, blocks: [{ ...doc.blocks[0]!, days: [dayA] }] };
+    await saveProgram(db, withoutB);
+    await saveProgram(db, { ...doc, blocks: [{ ...doc.blocks[0]!, days: [{ ...dayA, prescriptions: [] }] }] });
+
+    const queued = await outbox.pending(db);
+    expect(queued).toHaveLength(1);
+    expect(new Set(queued[0]?.data.removed_ids as string[])).toEqual(
+      new Set([dayB.id, dayB.prescriptions[0]!.id, dayA.prescriptions[0]!.id]),
+    );
+  });
+
+  it('removes nothing from a programme whose structure this device never pulled', async () => {
+    // A programme synced before structures travelled with it: no blocks here.
+    await db.execute(`INSERT INTO programs (id, name, description, is_template, structure) VALUES ('p1','Strength','',0,NULL)`);
+    const doc = await getProgram(db, 'p1');
+    await saveProgram(db, { ...doc!, name: 'Strength (renamed)' });
+
+    const [op] = await outbox.pending(db);
+    expect(op?.data.blocks).toEqual([]);
+    expect(op?.data.removed_ids).toEqual([]);
+  });
+
+  it('works out removals as before minus after, keeping an undo', () => {
+    const block = (id: string, days: { id: string; prescriptions: { id: string }[] }[]) =>
+      ({ id, name: 'B', weeks: 1, sort_order: 0, notes: '', days: days.map((d, i) => ({ ...d, name: 'D', sort_order: i, notes: '', prescriptions: d.prescriptions.map((p, j) => ({ ...p, exercise_id: 'e1', sort_order: j, target_sets: 3, tempo: '', superset_group: '', notes: '' })) })) });
+    const before = [block('b1', [{ id: 'd1', prescriptions: [{ id: 'r1' }] }, { id: 'd2', prescriptions: [] }])];
+    const after = [block('b1', [{ id: 'd1', prescriptions: [] }])];
+    expect(new Set(removedIds(before, after))).toEqual(new Set(['r1', 'd2']));
+    // r1 was removed by an earlier unsent save and has now been put back.
+    expect(removedIds(after, before, ['r1', 'x9'])).toEqual(['x9']);
   });
 
   it('copies a template, resolving exercises by name and reporting the rest', async () => {

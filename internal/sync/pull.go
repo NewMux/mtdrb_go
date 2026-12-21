@@ -268,6 +268,13 @@ func (s *Service) Pull(ctx context.Context, tx pgx.Tx, cursor Cursor, limit int)
 		next[k] = v
 	}
 
+	// Nothing at or above the oldest open writer's reservation is read, so
+	// the cursor never passes a row that has not committed yet.
+	ceiling, err := watermark(ctx, tx)
+	if err != nil {
+		return PullResult{}, err
+	}
+
 	result := PullResult{
 		Changes:    []Changes{},
 		ServerTime: s.clock.Now().Format(time.RFC3339),
@@ -285,9 +292,10 @@ func (s *Service) Pull(ctx context.Context, tx pgx.Tx, cursor Cursor, limit int)
 
 		query := `SELECT to_jsonb(r), r.server_seq
 		            FROM (SELECT ` + c.Columns + `, server_seq FROM ` + c.Table + `
-		                   WHERE server_seq > $1 ORDER BY server_seq LIMIT $2) r`
+		                   WHERE server_seq > $1 AND server_seq <= $3
+		                   ORDER BY server_seq LIMIT $2) r`
 
-		rows, err := tx.Query(ctx, query, since, remaining)
+		rows, err := tx.Query(ctx, query, since, remaining, ceiling)
 		if err != nil {
 			return PullResult{}, errs.Internal(err, "pull %s", c.Name)
 		}
@@ -329,15 +337,61 @@ func (s *Service) Pull(ctx context.Context, tx pgx.Tx, cursor Cursor, limit int)
 }
 
 // Checkpoint is the current high-water mark, for a client that wants to start
-// syncing from "now" rather than replaying history.
+// syncing from "now" rather than replaying history. Like a pull, it stops
+// below any transaction still writing, so starting from it skips nothing that
+// commits afterwards.
 func (s *Service) Checkpoint(ctx context.Context, tx pgx.Tx) (Cursor, error) {
-	var seq int64
-	if err := tx.QueryRow(ctx, `SELECT last_value FROM sync_seq`).Scan(&seq); err != nil {
-		return nil, errs.Internal(err, "read sync checkpoint")
+	seq, err := watermark(ctx, tx)
+	if err != nil {
+		return nil, err
 	}
 	c := make(Cursor, len(collections))
 	for _, col := range collections {
 		c[col.Name] = seq
 	}
 	return c, nil
+}
+
+// syncWriterTag marks the advisory locks bump_sync_seq takes, in the top 16
+// bits of the key (20261001090000_sync_integrity.sql). The rest of the key is
+// the sequence number the writing transaction reserved before numbering any
+// row.
+const syncWriterTag = 0x5359
+
+// watermark is the highest server_seq that is safe to read: every row at or
+// below it belongs to a transaction that has finished.
+//
+// server_seq is drawn when a row is written, not when its transaction
+// commits, so sequence order and commit order differ. A transaction that
+// writes a synced row first reserves a sequence number and holds a shared
+// advisory lock keyed by it until it ends; every row it numbers is above the
+// reservation. The watermark is just below the lowest reservation still held,
+// or, with no writer open, the sequence's high-water mark.
+//
+// The two reads are ordered, and the order is what makes it sound: the high-
+// water mark first, then the locks. A writer that drew a number at or below
+// that mark had already taken its lock, so it is either seen holding it or
+// has finished — and a finished transaction's rows are visible to the
+// statements that follow, each of which takes a fresh snapshot (READ
+// COMMITTED). A writer that starts after the mark was read numbers its rows
+// above it.
+func watermark(ctx context.Context, tx pgx.Tx) (int64, error) {
+	var high int64
+	if err := tx.QueryRow(ctx, `SELECT last_value FROM sync_seq`).Scan(&high); err != nil {
+		return 0, errs.Internal(err, "read the sync high-water mark")
+	}
+	var oldest *int64
+	if err := tx.QueryRow(ctx, `
+		SELECT min(((classid::bigint << 32) | objid::bigint) & x'0000FFFFFFFFFFFF'::bigint)
+		  FROM pg_locks
+		 WHERE locktype = 'advisory' AND objsubid = 1
+		   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+		   AND (classid::bigint >> 16) = $1
+		   AND pid <> pg_backend_pid()`, syncWriterTag).Scan(&oldest); err != nil {
+		return 0, errs.Internal(err, "read open sync writers")
+	}
+	if oldest != nil && *oldest-1 < high {
+		return *oldest - 1, nil
+	}
+	return high, nil
 }

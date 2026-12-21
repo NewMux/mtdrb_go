@@ -743,6 +743,11 @@ paths:
         global sequence cannot work — a page that fills its budget on one
         collection would advance the shared cursor past rows in another, and
         those rows would never be delivered again.
+
+        A row is numbered when it is written, not when its transaction
+        commits, so a pull stops just below the oldest transaction still
+        writing. Rows above that wait for the next pull rather than being
+        stepped over; nothing committed out of order is ever skipped.
       parameters:
         - name: cursor
           in: query
@@ -778,6 +783,14 @@ paths:
         Returns `200` even when some operations conflict: the batch was
         processed, and each operation carries its own outcome. A blanket
         non-2xx would make the outbox retry the ones that succeeded.
+
+        Every operation is applied once. The server remembers each applied
+        operation `id` (for 30 days) with its result, and a replay — the
+        outbox resending a batch whose acknowledgement it lost — is answered
+        `applied` with that same result rather than applied again. An
+        operation that conflicted or was rejected is not remembered, so it can
+        be retried. An `id` reused for a different operation type is rejected
+        with `operation_id_reused`.
       requestBody:
         required: true
         content:
@@ -1320,6 +1333,10 @@ paths:
 
         Paying more than is owed is refused with `overpayment`: a negative
         receivable is not a real position.
+
+        `id` is optional and device-minted. Given, it makes the payment itself
+        idempotent: a payment with that id already on this invoice is
+        answered, not recorded again, whatever the invoice's status now.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -1330,6 +1347,7 @@ paths:
               type: object
               required: [amount_minor, instrument]
               properties:
+                id: { type: string, format: uuid }
                 amount_minor: { type: integer, minimum: 1 }
                 currency: { type: string }
                 instrument: { $ref: "#/components/schemas/PaymentInstrument" }
@@ -1348,6 +1366,46 @@ paths:
                   invoice: { $ref: "#/components/schemas/Invoice" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /v1/invoices/{invoiceID}/payments/{paymentID}/reverse:
+    parameters:
+      - { name: invoiceID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: paymentID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Invoices]
+      summary: Reverse a payment entered in error
+      description: |
+        Payments are append-only. A reversal records a compensating payment
+        (`reverses_id` set, the original's `reversed_by` pointing at it) and
+        reverses the original's journal entry; neither row counts as money
+        received from then on, and the invoice's status follows what remains.
+
+        `id` is optional and device-minted, for the compensating row. A
+        payment already reversed is a `invalid_state_transition` conflict,
+        unless `id` names that very reversal, which is answered as a replay.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string, format: uuid }
+                reason: { type: string }
+      responses:
+        "200":
+          description: Reversed. `payment` is the original, now naming its reversal.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payment: { $ref: "#/components/schemas/Payment" }
+                  invoice: { $ref: "#/components/schemas/Invoice" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   /v1/receivables:
     get:
@@ -1822,6 +1880,24 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ParQResponse" }
+
+  /v1/clients/{clientID}/parq/{responseID}/clearance:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: responseID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Clients]
+      summary: Record medical clearance for a flagged PAR-Q
+      description: |
+        Stamps `cleared_at`, which clears the "needs clearance" flag on every
+        device at its next pull. Recording it again keeps the first time.
+      responses:
+        "200":
+          description: The questionnaire, cleared
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParQResponse" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /v1/clients/{clientID}/waivers:
     parameters:
@@ -2683,6 +2759,7 @@ components:
         - workout.log_set
         - workout.complete
         - payment.record
+        - payment.reverse
         - client.create
         - client.update
         - biometrics.record
@@ -2700,12 +2777,27 @@ components:
         session.reschedule takes `session_id` and `starts_at`; session.cancel
         takes `session_id` and is idempotent — re-cancelling succeeds.
 
-        program.save carries a whole programme document in the shape of the
+        payment.record takes `invoice_id`, `amount_minor`, `currency`,
+        `instrument`, `received_on`, `reference`, `notes` and an optional
+        device-minted `id` for the payment. payment.reverse takes
+        `payment_id`, `reason` and an optional device-minted `id` for the
+        compensating row (see POST /v1/invoices/{invoiceID}/payments/{paymentID}/reverse).
+
+        attendance.mark on an attendee of a cancelled session is a
+        `session_cancelled` conflict.
+
+        program.save carries a programme document in the shape of the
         `programs` sync row's `structure` (blocks → days → prescriptions,
         every level with a device-minted `id`) plus `name`, `description`,
-        `is_template` and `archived`. It creates or replaces the programme;
-        rows missing from the document are removed, and workouts logged
-        against them keep their history with the reference cleared. An id
+        `is_template`, `archived` and `removed_ids`: the block, day and
+        prescription ids the device deleted since it last saved or pulled
+        the programme. Exactly those are removed, and anything else the
+        server holds that the document does not mention (another device's
+        additions, or a structure this device never pulled) is kept. Without
+        `removed_ids` the document is taken as whole and rows it omits are
+        removed, except that an empty document over a programme that has
+        blocks is a `stale_program` conflict. Workouts logged against a
+        removed day keep their history with the reference cleared. An id
         belonging to another programme is an `id_already_used` conflict.
 
         program.assign takes `id`, `program_id`, `client_id` and `starts_on`,
@@ -3084,6 +3176,20 @@ components:
         received_on: { type: string, format: date }
         reference: { type: string }
         notes: { type: string }
+        journal_entry_id: { type: string, format: uuid, nullable: true }
+        reversed_by:
+          type: string
+          format: uuid
+          nullable: true
+          description: The compensating payment that reversed this one.
+        reverses_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            Set on a compensating payment: the payment it reverses. Neither a
+            reversed payment nor its reversal counts as money received.
+        server_seq: { type: integer, format: int64 }
 
     PaymentMethod:
       type: object

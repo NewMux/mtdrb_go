@@ -47,6 +47,7 @@ func (h *Handler) InvoiceRoutes() http.Handler {
 		i.Delete("/share", h.revokeShare)
 		i.Get("/payments", h.listPayments)
 		i.Post("/payments", h.recordPayment)
+		i.Post("/payments/{paymentID}/reverse", h.reversePayment)
 	})
 	return r
 }
@@ -392,6 +393,7 @@ func (h *Handler) recordPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		ID          *ids.ID           `json:"id"`
 		AmountMinor int64             `json:"amount_minor"`
 		Currency    string            `json:"currency"`
 		Instrument  ledger.Instrument `json:"instrument"`
@@ -416,6 +418,7 @@ func (h *Handler) recordPayment(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		in := RecordPaymentInput{
+			ID:         req.ID,
 			InvoiceID:  invoiceID,
 			Amount:     money.New(req.AmountMinor, currency),
 			Instrument: req.Instrument,
@@ -429,6 +432,40 @@ func (h *Handler) recordPayment(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		httpx.JSON(w, r, http.StatusCreated, result)
+		return nil
+	})
+}
+
+// reversePayment corrects a payment entered in error. Nothing is deleted: a
+// compensating row is recorded and the ledger entry reversed, and the invoice
+// is owed again.
+func (h *Handler) reversePayment(w http.ResponseWriter, r *http.Request) {
+	invoiceID, err := pathID(r, "invoiceID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	paymentID, err := pathID(r, "paymentID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	var req struct {
+		ID     *ids.ID `json:"id"`
+		Reason string  `json:"reason"`
+	}
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+		result, err := h.svc.ReversePayment(r.Context(), tx, tenantID, ReversePaymentInput{
+			PaymentID: paymentID, InvoiceID: &invoiceID, ID: req.ID, Reason: req.Reason, By: actor(r),
+		})
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, result)
 		return nil
 	})
 }

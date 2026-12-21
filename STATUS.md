@@ -42,12 +42,12 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 275 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 130 offline, plus 8 against a live server |
+| Server tests | 290 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 136 offline, plus 8 against a live server |
 | Production Go | ~21,000 lines |
 | Test Go | ~11,900 lines |
-| Migrations | 16, each verified to roll back and reapply |
-| Tables | 39, every one under forced row-level security |
+| Migrations | 17, each verified to roll back and reapply |
+| Tables | 40, every one under forced row-level security |
 | Client routes | 23, on Expo SDK 54 |
 
 ### What the merge leaves open
@@ -63,10 +63,11 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    main's `currencyExponent`, but `money()`, `parseMoney()` and the payment
    prefill do not use it yet, so a dinar amount is off by ten between the two.
 3. **Device schema changes are bare `ALTER`s.** A device that synced
-   programmes before v2 keeps a null `structure`, and its first edit saves an
-   empty programme over the server's (`program.save` prunes what the document
-   omits). Main's versioned device migrations with re-sync, and a base
-   version on `program.save`, fix it.
+   programmes before v2 keeps a null `structure`. ~~Its first edit saved an
+   empty programme over the server's.~~ Fixed on the server: `program.save`
+   now removes only the ids the device says it removed (see "Money and sync
+   defects" below). The device still needs main's versioned migrations with
+   re-sync to load the structure it is missing.
 4. **The device ignores what it has no table for.** Pulls now carry
    `settings`, `locations` and `package_offers`, and `sessions.location_id`;
    the v2 device schema has none of them, so the engine drops them (by
@@ -77,6 +78,63 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    it yet.
 
 ---
+
+## Money and sync defects (2026-12-21)
+
+Each was reproduced by an integration test that failed before the fix
+(`internal/sync/integrity_integration_test.go`,
+`internal/billing/reversal_integration_test.go`, and one each in scheduling
+and the dashboard). Migration `20261001090000_sync_integrity`.
+
+- **A replayed operation is applied once.** A push whose acknowledgement was
+  lost is resent by the outbox, and a partial `payment.record` used to record
+  the payment again (40.00 paid twice on a 100.00 invoice); a replay of a
+  settling payment came back as a conflict for a payment that had succeeded.
+  `sync_applied_ops` now remembers every applied operation id with its result,
+  claimed before the operation runs and in the same savepoint as its effects,
+  and a replay is answered `applied` with the stored result. Refused
+  operations are not remembered, so they can be retried. Housekeeping sweeps
+  the memory after 30 days, as it does idempotency keys. `payment.record` also
+  takes a device-minted payment `id` (REST too), so the same payment under a
+  new operation id is still one payment.
+- **A reversed payment no longer counts as paid.** The reversal row carries a
+  positive amount, and the invoice's paid total and the overpayment check
+  summed every row: pay 40.00, reverse it, and the invoice read 80.00 paid.
+  Every paid sum (server and device) now excludes reversals and reversed
+  payments. Reversing is reachable for the first time:
+  `POST /v1/invoices/{id}/payments/{paymentID}/reverse` and the
+  `payment.reverse` operation, and on the client's Billing tab (tap a payment).
+- **Corrections reach devices.** `payments` and `parq_responses` had no
+  `bump_sync_seq` trigger, so a reversal (`reversed_by`) and a medical
+  clearance (`cleared_at`) never moved past a device's cursor. Both now have
+  the trigger and `updated_at`. Clearance has a route:
+  `POST /v1/clients/{id}/parq/{responseID}/clearance`.
+- **The cursor never skips a row committed out of order.** `server_seq` is
+  drawn when a row is written, not when its transaction commits, so a pull
+  could pass a row from a long transaction (a 200-operation push, a worker
+  run) that committed a moment later, and the device never received it.
+  `bump_sync_seq` now has each writing transaction reserve a sequence number
+  and hold a shared advisory lock on it until it ends; a pull reads the
+  high-water mark, then the lowest reservation still held, and stops below
+  it. Rows above wait for the next pull rather than being stepped over.
+  `GET /v1/sync/checkpoint` and the push's cursor use the same watermark.
+- **`program.save` removes only what the device removed.** It used to delete
+  every block, day and prescription its document omitted, so a device holding
+  a null structure wiped the programme on its first rename. The app now sends
+  `removed_ids` (worked out from the structure it last held, accumulated
+  across saves folded into one queued operation) and the server deletes
+  exactly those, keeping anything else it holds. An older app's
+  whole-document save still prunes, except that an empty document over a
+  programme with blocks is a `stale_program` conflict.
+- **Attendance on a cancelled session is refused** (`session_cancelled`); it
+  used to burn a credit and post revenue for a session nobody delivered.
+- **"Sessions left this week" uses the practice's week.** The window always
+  ended on the coming Tuesday; it now ends where `week_start` says the week
+  does (Sunday or Saturday across much of the Gulf).
+
+Already fixed by the merge, and checked rather than redone: pack prices that
+do not divide by their credits (`packages.value_minor`), signed upload size
+and type with a check on confirm, and rate limits on sign-in and public links.
 
 ## Single plan (2026-12-21)
 

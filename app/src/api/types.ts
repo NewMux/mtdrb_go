@@ -28,6 +28,8 @@ export const ErrorCode = {
   Overpayment: 'overpayment',
   SchedulingConflict: 'scheduling_conflict',
   IdempotencyMismatch: 'idempotency_key_reused',
+  SessionCancelled: 'session_cancelled',
+  StaleProgram: 'stale_program',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -50,6 +52,7 @@ export type OperationType =
   | 'workout.log_set'
   | 'workout.complete'
   | 'payment.record'
+  | 'payment.reverse'
   | 'client.create'
   | 'client.update'
   | 'biometrics.record'

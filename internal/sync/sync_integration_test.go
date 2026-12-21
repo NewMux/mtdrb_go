@@ -527,9 +527,11 @@ func TestPushDrainsAMorningOfOfflineWork(t *testing.T) {
 
 	// Replaying the whole batch must converge rather than duplicate: this is
 	// what happens when a push times out after the server committed it.
+	// Every operation is answered as applied, the cash payment included: it
+	// is the same payment, not a second one for the trainer to look at.
 	replay := f.push(t, batch...)
-	if replay.Rejected != 0 {
-		t.Errorf("a replayed batch was rejected: %+v", replay.Results)
+	if replay.Applied != len(batch) || replay.Conflicts != 0 || replay.Rejected != 0 {
+		t.Errorf("a replayed batch was not answered as applied: %+v", replay.Results)
 	}
 
 	// Everything landed, and the books agree with the calendar.

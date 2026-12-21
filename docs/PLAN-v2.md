@@ -254,6 +254,12 @@ Each could be a later tier. Teams in particular is the natural "$40 Studio plan"
 | 9 | Worker | **Partly** — main's worker merged: leader lock, idempotent claims, pack expiry at each practice's midnight, housekeeping, account purge. Recurring invoices and insights not yet |
 | 10 | Insights, templates, settings, ICS | **Server partly** — main's settings, security (two-step sign-in, devices, password reset) and account deletion endpoints merged; the iOS 27 screens for them, insights and the ICS feed not started |
 
+Money and sync defects found in the audit are **fixed**: replayed operations
+apply once, reversed payments do not count as paid and can be made from the
+app, payment and PAR-Q corrections reach devices, the sync cursor cannot skip
+a row committed out of order, and `program.save` deletes only what the device
+removed (STATUS.md, "Money and sync defects").
+
 Single plan (the pricing decision above) is **done** on the server: main's
 Starter tier, its client and location caps and its feature gating are gone,
 and a lapsed trial locks nothing unless the API runs with `PLAN_ENFORCEMENT`

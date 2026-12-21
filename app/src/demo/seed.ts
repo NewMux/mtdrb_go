@@ -197,6 +197,21 @@ export async function seedDemo(db: Database): Promise<void> {
             [newId(), invoiceId, clientId, pack.size * price, index % 3 === 0 ? 'cash' : 'bank_transfer',
               ymd(new Date(pack.bought.getTime() + 3 * 86_400_000)), index % 3 === 0 ? 'Envelope' : 'SEPA transfer', iso(pack.bought)],
           );
+        } else {
+          // A transfer recorded against this invoice by mistake, then
+          // reversed: the invoice is still owed in full, and the books keep
+          // both entries rather than neither.
+          const mistakeId = newId();
+          const reversalId = newId();
+          const recorded = new Date(pack.bought.getTime() + 2 * 86_400_000);
+          const corrected = new Date(pack.bought.getTime() + 4 * 86_400_000);
+          await db.execute(
+            `INSERT INTO payments (id, invoice_id, client_id, amount_minor, currency, instrument, received_on, reference, notes, reversed_by, reverses_id, created_at)
+             VALUES (?, ?, ?, ?, 'EUR', 'bank_transfer', ?, 'SEPA transfer', '', ?, NULL, ?),
+                    (?, ?, ?, ?, 'EUR', 'bank_transfer', ?, '', 'Recorded on the wrong invoice', NULL, ?, ?)`,
+            [mistakeId, invoiceId, clientId, pack.size * price, ymd(recorded), reversalId, iso(recorded),
+              reversalId, invoiceId, clientId, pack.size * price, ymd(corrected), mistakeId, iso(corrected)],
+          );
         }
       }
 

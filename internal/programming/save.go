@@ -25,6 +25,13 @@ type SaveProgramInput struct {
 	IsTemplate  bool
 	Archived    bool
 	Blocks      []SaveBlockInput
+	// Removed lists the blocks, days and prescriptions the device deleted
+	// since it last saved or pulled this programme. When it is set (even
+	// empty), the save removes exactly those and keeps anything else the
+	// server holds that the document does not mention: rows another device
+	// added, or a structure this device never pulled. Nil is the older,
+	// whole-document save, which removes everything the document omits.
+	Removed *[]ids.ID
 }
 
 // SaveBlockInput is one block in a saved programme.
@@ -74,10 +81,20 @@ type SavePrescriptionInput struct {
 // that a lost payment is not.
 //
 // Rows are upserted by id, so a day that keeps its id keeps its identity —
-// and workouts already logged against it keep pointing at it. Rows missing
-// from the document are deleted; the logs that referenced them survive with
-// the reference cleared (ON DELETE SET NULL), because removing a day from a
-// plan must never delete what a client actually lifted.
+// and workouts already logged against it keep pointing at it. Rows the
+// device says it removed are deleted (see SaveProgramInput.Removed); the logs
+// that referenced them survive with the reference cleared (ON DELETE SET
+// NULL), because removing a day from a plan must never delete what a client
+// actually lifted.
+//
+// Deleting only what the device names is what makes last-write-wins safe for
+// a structure. A device holding a programme it never pulled the blocks of
+// (one synced before the structure travelled with the programme) sends an
+// empty document; inferring "delete everything missing" from it wiped the
+// whole programme on its first rename. A whole-document save from an older
+// app still prunes what it omits, except that an empty document over a
+// programme that has blocks is refused as stale: that is the blind device,
+// not a trainer clearing a plan, which the newer save says explicitly.
 //
 // Archiving goes through the same path, so an archive made offline queues
 // behind the edits that preceded it.
@@ -93,6 +110,19 @@ func (s *Service) SaveProgram(ctx context.Context, tx pgx.Tx, tenantID ids.ID, i
 	}
 	if err := validateDocument(in); err != nil {
 		return Program{}, err
+	}
+
+	if in.Removed == nil && len(in.Blocks) == 0 {
+		var blocks int
+		if err := tx.QueryRow(ctx,
+			`SELECT count(*) FROM program_blocks WHERE program_id = $1`, in.ID).Scan(&blocks); err != nil {
+			return Program{}, errs.Internal(err, "check programme structure")
+		}
+		if blocks > 0 {
+			return Program{}, errs.Conflict(errs.CodeStaleProgram,
+				"this device has not loaded the programme's blocks yet; sync and try again").
+				WithMeta("blocks", blocks)
+		}
 	}
 
 	if err := s.upsertProgramRow(ctx, tx, tenantID, in, name); err != nil {
@@ -165,6 +195,16 @@ func (s *Service) SaveProgram(ctx context.Context, tx pgx.Tx, tenantID ids.ID, i
 		}
 	}
 
+	if in.Removed != nil {
+		if err := pruneRemoved(ctx, tx, in.ID, *in.Removed, rxIDs, dayIDs, blockIDs); err != nil {
+			return Program{}, err
+		}
+		if in.Archived {
+			return Program{ID: in.ID, Name: name, Description: strings.TrimSpace(in.Description), IsTemplate: in.IsTemplate}, nil
+		}
+		return s.GetProgram(ctx, tx, in.ID)
+	}
+
 	// Remove what the document no longer has, innermost first. Upserts ran
 	// first, so a row moved elsewhere has already left the parent being
 	// pruned and is not swept up by its cascade.
@@ -191,6 +231,48 @@ func (s *Service) SaveProgram(ctx context.Context, tx pgx.Tx, tenantID ids.ID, i
 		return Program{ID: in.ID, Name: name, Description: strings.TrimSpace(in.Description), IsTemplate: in.IsTemplate}, nil
 	}
 	return s.GetProgram(ctx, tx, in.ID)
+}
+
+// pruneRemoved deletes the rows a device says it removed, innermost first,
+// and only within this programme. An id the document also carries was
+// removed and then put back (an undo), so it stays.
+func pruneRemoved(ctx context.Context, tx pgx.Tx, programID ids.ID, removed, rxIDs, dayIDs, blockIDs []ids.ID) error {
+	if len(removed) == 0 {
+		return nil
+	}
+	kept := make(map[ids.ID]bool, len(rxIDs)+len(dayIDs)+len(blockIDs))
+	for _, list := range [][]ids.ID{rxIDs, dayIDs, blockIDs} {
+		for _, id := range list {
+			kept[id] = true
+		}
+	}
+	gone := make([]ids.ID, 0, len(removed))
+	for _, id := range removed {
+		if !kept[id] {
+			gone = append(gone, id)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM program_exercises
+		 WHERE id = ANY($2)
+		   AND day_id IN (SELECT d.id FROM program_days d JOIN program_blocks b ON b.id = d.block_id
+		                   WHERE b.program_id = $1)`, programID, gone); err != nil {
+		return errs.Internal(err, "remove prescriptions")
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM program_days
+		 WHERE id = ANY($2) AND block_id IN (SELECT id FROM program_blocks WHERE program_id = $1)`,
+		programID, gone); err != nil {
+		return errs.Internal(err, "remove training days")
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM program_blocks WHERE id = ANY($2) AND program_id = $1`, programID, gone); err != nil {
+		return errs.Internal(err, "remove blocks")
+	}
+	return nil
 }
 
 // upsertProgramRow creates or updates the programme row itself.

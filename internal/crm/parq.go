@@ -154,15 +154,32 @@ func (s *Service) LatestParQ(ctx context.Context, tx pgx.Tx, clientID ids.ID) (P
 }
 
 // RecordMedicalClearance marks that a flagged client has been cleared by a
-// doctor to train.
-func (s *Service) RecordMedicalClearance(ctx context.Context, tx pgx.Tx, responseID ids.ID) error {
-	tag, err := tx.Exec(ctx,
-		`UPDATE parq_responses SET cleared_at = now() WHERE id = $1 AND cleared_at IS NULL`, responseID)
+// doctor to train, and returns the questionnaire as it now stands.
+//
+// The update moves the row's server_seq, so every device pulls the cleared
+// response and stops flagging the client. Recording a clearance twice is
+// what the trainer wanted both times and answers with the first.
+func (s *Service) RecordMedicalClearance(ctx context.Context, tx pgx.Tx, clientID, responseID ids.ID) (ParQResponse, error) {
+	if _, err := tx.Exec(ctx,
+		`UPDATE parq_responses SET cleared_at = $3
+		  WHERE id = $1 AND client_id = $2 AND cleared_at IS NULL`,
+		responseID, clientID, s.clock.Now()); err != nil {
+		return ParQResponse{}, errs.Internal(err, "record medical clearance")
+	}
+	var r ParQResponse
+	var payload []byte
+	err := tx.QueryRow(ctx, `
+		SELECT id, client_id, answers, requires_clearance, cleared_at, completed_at
+		  FROM parq_responses WHERE id = $1 AND client_id = $2`, responseID, clientID,
+	).Scan(&r.ID, &r.ClientID, &payload, &r.RequiresClearance, &r.ClearedAt, &r.CompletedAt)
 	if err != nil {
-		return errs.Internal(err, "record medical clearance")
+		if db.IsNoRows(err) {
+			return ParQResponse{}, errs.NotFound("PAR-Q response")
+		}
+		return ParQResponse{}, errs.Internal(err, "load PAR-Q response")
 	}
-	if tag.RowsAffected() == 0 {
-		return errs.NotFound("uncleared PAR-Q response")
+	if err := json.Unmarshal(payload, &r.Answers); err != nil {
+		return ParQResponse{}, errs.Internal(err, "decode PAR-Q answers")
 	}
-	return nil
+	return r, nil
 }

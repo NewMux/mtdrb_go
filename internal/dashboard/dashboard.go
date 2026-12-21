@@ -78,10 +78,11 @@ func (s *Service) Summarise(ctx context.Context, tx pgx.Tx, tenantID ids.ID) (Su
 	var currency string
 	var threshold int
 	var timezone string
+	var weekStart int
 	if err := tx.QueryRow(ctx,
-		`SELECT default_currency, low_balance_threshold, timezone
+		`SELECT default_currency, low_balance_threshold, timezone, week_start
 		   FROM tenants WHERE id = $1`, tenantID,
-	).Scan(&currency, &threshold, &timezone); err != nil {
+	).Scan(&currency, &threshold, &timezone, &weekStart); err != nil {
 		return Summary{}, errs.Internal(err, "load tenant settings")
 	}
 
@@ -95,7 +96,7 @@ func (s *Service) Summarise(ctx context.Context, tx pgx.Tx, tenantID ids.ID) (Su
 	now := s.clock.Now().In(loc)
 	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	endOfDay := startOfDay.AddDate(0, 0, 1)
-	endOfWeek := startOfDay.AddDate(0, 0, (7-int(startOfDay.Weekday())+1)%7+1)
+	endOfWeek := weekEnd(startOfDay, time.Weekday(weekStart))
 
 	out := Summary{Currency: currency, Threshold: threshold}
 
@@ -150,4 +151,15 @@ func (s *Service) Summarise(ctx context.Context, tx pgx.Tx, tenantID ids.ID) (Su
 	out.IncomeThisMonth = money.New(pl.GrossRevenue, currency)
 
 	return out, nil
+}
+
+// weekEnd is midnight at the start of the next week, for a practice whose
+// week begins on weekStart (Monday by default; Sunday, or Saturday, across
+// much of the Gulf). startOfDay is midnight today in the practice's zone.
+//
+// Counted in calendar days with AddDate rather than in hours, so a week that
+// crosses a daylight-saving change still ends at midnight.
+func weekEnd(startOfDay time.Time, weekStart time.Weekday) time.Time {
+	intoWeek := (int(startOfDay.Weekday()) - int(weekStart) + 7) % 7
+	return startOfDay.AddDate(0, 0, 7-intoWeek)
 }

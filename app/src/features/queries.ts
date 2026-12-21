@@ -182,6 +182,17 @@ export async function previousSets(
   );
 }
 
+/**
+ * What an invoice has actually received: every payment that is neither a
+ * reversal nor reversed. A reversing payment carries a positive amount (a
+ * negative payment is not a thing that happened), so summing every row would
+ * count a payment entered in error, and its correction, as two payments.
+ * The server sums the same way (billing.paidSum).
+ */
+export const STANDING_PAYMENT = 'p.reversed_by IS NULL AND p.reverses_id IS NULL';
+export const PAID_MINOR =
+  `coalesce((SELECT sum(p.amount_minor) FROM payments p WHERE p.invoice_id = i.id AND ${STANDING_PAYMENT}), 0)`;
+
 export interface InvoiceSummary {
   id: string;
   number: string | null;
@@ -205,7 +216,7 @@ export async function outstandingInvoices(
   return db.select<InvoiceSummary>(
     `SELECT i.id, i.number, c.full_name AS clientName, i.status, i.currency,
             i.total_minor AS totalMinor,
-            coalesce((SELECT sum(p.amount_minor) FROM payments p WHERE p.invoice_id = i.id), 0) AS paidMinor,
+            ${PAID_MINOR} AS paidMinor,
             i.due_date AS dueDate
        FROM invoices i
        JOIN clients c ON c.id = i.client_id
@@ -394,7 +405,7 @@ export async function clientPayments(db: Database, clientId: string, limit = 10)
     `SELECT p.id, p.amount_minor AS amountMinor, coalesce(p.currency,'') AS currency,
             coalesce(p.instrument,'') AS instrument, p.received_on AS receivedOn, i.number AS invoiceNumber
        FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id
-      WHERE coalesce(p.client_id, i.client_id) = ? AND p.reversed_by IS NULL
+      WHERE coalesce(p.client_id, i.client_id) = ? AND ${STANDING_PAYMENT}
       ORDER BY p.received_on DESC LIMIT ?`,
     [clientId, limit],
   );
@@ -405,7 +416,7 @@ export async function invoiceById(db: Database, id: string): Promise<InvoiceSumm
   return db.selectOne<InvoiceSummary>(
     `SELECT i.id, i.number, c.full_name AS clientName, i.status, i.currency,
             i.total_minor AS totalMinor,
-            coalesce((SELECT sum(p.amount_minor) FROM payments p WHERE p.invoice_id = i.id), 0) AS paidMinor,
+            ${PAID_MINOR} AS paidMinor,
             i.due_date AS dueDate
        FROM invoices i JOIN clients c ON c.id = i.client_id
       WHERE i.id = ?`,

@@ -61,6 +61,13 @@ const (
 	CodeInvalidMFACode       = "invalid_mfa_code"
 	CodeCurrencyLocked       = "currency_locked"
 	CodeUploadIncomplete     = "upload_incomplete"
+
+	// Sync. A cancelled session takes no attendance, and a programme
+	// document that would delete structure its device never pulled is sent
+	// back rather than obeyed.
+	CodeSessionCancelled  = "session_cancelled"
+	CodeStaleProgram      = "stale_program"
+	CodeOperationIDReused = "operation_id_reused"
 )
 
 // Error is an application error with a transport-mappable Kind.

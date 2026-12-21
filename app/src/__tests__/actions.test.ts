@@ -9,7 +9,7 @@
 import { MemoryDatabase } from './support';
 import {
   cloneLastSession, completeWorkout, createClient, logSet,
-  markAttendance, recordPayment, startWorkout,
+  markAttendance, recordPayment, reversePayment, startWorkout,
 } from '@/features/actions';
 import { previousSets, workoutSets } from '@/features/queries';
 import * as outbox from '@/sync/outbox';
@@ -69,6 +69,38 @@ describe('actions', () => {
     // another device, and on the server's overpayment rule.
     expect(invoice?.status).toBe('issued');
     expect((await outbox.pending(db))[0]?.type).toBe('payment.record');
+  });
+
+  it('mints the payment id on the device, so a resent payment is one payment', async () => {
+    await db.execute(`INSERT INTO invoices (id, client_id, number, status, currency, total_minor)
+      VALUES ('i1','c1','2026-001','issued','EUR',50000)`);
+    await recordPayment(db, 'i1', 20000, 'cash', { currency: 'EUR' });
+    await recordPayment(db, 'i1', 20000, 'cash', { currency: 'EUR' });
+
+    const ids = (await outbox.pending(db)).map((q) => q.data.id);
+    expect(typeof ids[0]).toBe('string');
+    // Two taps are two payments; only a resend of the same one is collapsed.
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it('reverses a payment: queued, and off the books locally at once', async () => {
+    await db.execute(`INSERT INTO invoices (id, client_id, number, status, currency, total_minor)
+      VALUES ('i1','c1','2026-001','partially_paid','EUR',50000)`);
+    await db.execute(`INSERT INTO payments (id, invoice_id, client_id, amount_minor, received_on)
+      VALUES ('pay1','i1','c1',20000,'2026-05-01')`);
+
+    await reversePayment(db, 'pay1', 'entered twice');
+
+    const [op] = await outbox.pending(db);
+    expect(op?.type).toBe('payment.reverse');
+    expect(op?.data.payment_id).toBe('pay1');
+    expect(op?.data.reason).toBe('entered twice');
+    // The local row names the same reversal id the server will be given, so
+    // the pull that brings the server's rows back agrees with it.
+    const row = await db.selectOne<{ reversed_by: string | null }>(
+      'SELECT reversed_by FROM payments WHERE id = ?', ['pay1'],
+    );
+    expect(row?.reversed_by).toBe(op?.data.id);
   });
 
   it('overwrites a set rather than adding a second one at the same index', async () => {

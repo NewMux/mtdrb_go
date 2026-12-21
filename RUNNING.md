@@ -178,6 +178,10 @@ Roughly ten minutes, and it exercises the ledger end to end.
 
    `DR Bank / CR Accounts Receivable`. Revenue is untouched — receiving money
    moves it between assets, it does not earn it. It was earned in step 5 above.
+4. **Undo a mistake.** On the client's Billing tab, tap the payment →
+   *Reverse Payment*. Nothing is deleted: a compensating payment and a
+   reversing journal entry are recorded, the invoice is owed again, and the
+   payment leaves the list. Works offline like the rest.
 
 ### The part worth testing properly
 
@@ -186,7 +190,10 @@ workout, record a payment. Everything responds instantly and the badge in the
 corner counts what is waiting.
 
 Turn wifi back on. The queue drains, and the numbers the server owns — credit
-balances, invoice status — update when it answers rather than before.
+balances, invoice status — update when it answers rather than before. If the
+connection drops just as the server answers, the app sends the batch again;
+the server recognises every operation it already applied and answers it
+without applying it twice, so a cash payment is never recorded twice.
 
 That asymmetry is deliberate. Your own choices apply immediately; anything the
 server decides waits for the server, because showing "paid" and then

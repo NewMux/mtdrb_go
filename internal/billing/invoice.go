@@ -550,7 +550,7 @@ const invoiceColumns = `
 	i.issued_at, i.settled_at, i.voided_at, coalesce(i.void_reason, ''),
 	(i.share_token_hash IS NOT NULL AND i.share_revoked_at IS NULL),
 	i.server_seq,
-	coalesce((SELECT sum(p.amount_minor) FROM payments p WHERE p.invoice_id = i.id), 0)`
+	` + paidSum
 
 func (s *Service) scanInvoice(row pgx.Row) (Invoice, error) {
 	var inv Invoice

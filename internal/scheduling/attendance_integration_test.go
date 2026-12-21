@@ -718,3 +718,50 @@ func TestCreditAndLedgerInvariantsUnderRandomAttendanceSequences(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A cancelled session did not happen. Marking someone attended at it used to
+// burn their credit and post revenue for a session nobody delivered.
+func TestAttendanceIsNotMarkedOnACancelledSession(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+
+	clientID, _ := f.newClient(t, "Client A", 10, 5000)
+	typeID := f.newSessionType(t, "1-on-1", 1, 1)
+
+	var sessionID, attendeeID ids.ID
+	if err := f.tx(t, func(tx pgx.Tx) error {
+		session, err := f.sched.Book(ctx, tx, f.tenantID, scheduling.BookInput{
+			SessionTypeID: typeID, StartsAt: at9, ClientIDs: []ids.ID{clientID},
+		})
+		if err != nil {
+			return err
+		}
+		sessionID, attendeeID = session.ID, session.Attendees[0].ID
+		return f.sched.Cancel(ctx, tx, sessionID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	err := f.tx(t, func(tx pgx.Tx) error {
+		_, err := f.sched.Mark(ctx, tx, f.tenantID, scheduling.MarkInput{
+			AttendeeID: attendeeID, Status: scheduling.Completed,
+		})
+		return err
+	})
+	if err == nil {
+		t.Fatal("attendance was marked completed on a cancelled session")
+	}
+	if errs.KindOf(err) != errs.KindConflict || errs.CodeOf(err) != errs.CodeSessionCancelled {
+		t.Errorf("refusal = %v (%s), want a %s conflict", errs.KindOf(err), errs.CodeOf(err), errs.CodeSessionCancelled)
+	}
+
+	var remaining int
+	if err := f.tx(t, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT coalesce(sum(credits_remaining), 0) FROM packages WHERE client_id = $1`, clientID).Scan(&remaining)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 10 {
+		t.Errorf("credits = %d after a refused mark, want 10", remaining)
+	}
+}

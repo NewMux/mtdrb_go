@@ -43,6 +43,9 @@ const (
 	OpLogSet          OperationType = "workout.log_set"
 	OpCompleteWorkout OperationType = "workout.complete"
 	OpRecordPayment   OperationType = "payment.record"
+	// A payment entered in error is corrected with a reversing payment, never
+	// deleted (ADR 0001), and that correction is as offline as the mistake.
+	OpReversePayment OperationType = "payment.reverse"
 
 	// Cheap to support offline and routinely done on a gym floor.
 	OpCreateClient     OperationType = "client.create"
@@ -140,7 +143,7 @@ func (s *Service) Push(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps Dep
 			return PushResult{}, errs.Internal(err, "open savepoint")
 		}
 
-		payload, err := s.apply(ctx, tx, tenantID, deps, op, actor)
+		payload, err := s.applyOnce(ctx, tx, tenantID, deps, op, actor)
 		if err == nil {
 			if _, relErr := tx.Exec(ctx, "RELEASE SAVEPOINT sync_op"); relErr != nil {
 				return PushResult{}, errs.Internal(relErr, "release savepoint")
@@ -183,6 +186,59 @@ func (s *Service) Push(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps Dep
 	}
 	result.Cursor = cursor.Encode()
 	return result, nil
+}
+
+// applyOnce applies an operation the first time its id is seen, and answers
+// a replay with the result the first application returned.
+//
+// The outbox resends a batch whose acknowledgement it never received, and
+// the server cannot tell that from a new batch except by the operation ids.
+// Converging is not enough for an intent: a replayed payment.record used to
+// record the payment again, a replayed attendance.mark could re-mark a status
+// the trainer has since changed, and a replayed client.update could put back
+// a name edited since. So each applied operation is remembered with its
+// result (sync_applied_ops), in the same savepoint as its effects: an
+// operation that fails leaves no memory behind and can be retried.
+//
+// The memory row is claimed before the operation runs. A second push of the
+// same operation, arriving while the first is still in flight, waits on that
+// row and then reads the first one's answer, rather than both applying it.
+func (s *Service) applyOnce(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps Dependencies, op Operation, actor *ids.ID) (json.RawMessage, error) {
+	if op.ID == ids.Nil {
+		return nil, errs.Invalid(errs.CodeValidation, "operation %s has no id", op.Type).
+			WithField("id", "is required, so that a replay is recognised")
+	}
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO sync_applied_ops (tenant_id, op_id, op_type) VALUES ($1, $2, $3)
+		ON CONFLICT (tenant_id, op_id) DO NOTHING`, tenantID, op.ID, string(op.Type))
+	if err != nil {
+		return nil, errs.Internal(err, "claim sync operation")
+	}
+	if tag.RowsAffected() == 0 {
+		var storedType string
+		var stored []byte
+		if err := tx.QueryRow(ctx,
+			`SELECT op_type, result FROM sync_applied_ops WHERE op_id = $1`, op.ID,
+		).Scan(&storedType, &stored); err != nil {
+			return nil, errs.Internal(err, "read applied sync operation")
+		}
+		if storedType != string(op.Type) {
+			return nil, errs.Invalid(errs.CodeOperationIDReused,
+				"operation id %s was already used for a %s operation", op.ID, storedType).
+				WithField("id", "must be new for each operation")
+		}
+		return json.RawMessage(stored), nil
+	}
+
+	payload, err := s.apply(ctx, tx, tenantID, deps, op, actor)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE sync_applied_ops SET result = $2 WHERE op_id = $1`, op.ID, []byte(payload)); err != nil {
+		return nil, errs.Internal(err, "remember sync operation")
+	}
+	return payload, nil
 }
 
 // apply dispatches one operation to the service that owns it.
@@ -273,6 +329,7 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 
 	case OpRecordPayment:
 		var in struct {
+			ID          *ids.ID           `json:"id"`
 			InvoiceID   ids.ID            `json:"invoice_id"`
 			AmountMinor int64             `json:"amount_minor"`
 			Currency    string            `json:"currency"`
@@ -288,6 +345,7 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 		// never last-write-wins: an invoice already settled by another device
 		// comes back as a conflict for the trainer to look at.
 		pay := billing.RecordPaymentInput{
+			ID:         in.ID,
 			InvoiceID:  in.InvoiceID,
 			Amount:     money.New(in.AmountMinor, in.Currency),
 			Instrument: in.Instrument, Reference: in.Reference,
@@ -295,6 +353,20 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 		}
 		pay.ReceivedOn = in.ReceivedOn.OrElse(time.Time{})
 		out, err := deps.Billing.RecordPayment(ctx, tx, tenantID, pay)
+		return encode(out, err)
+
+	case OpReversePayment:
+		var in struct {
+			ID        *ids.ID `json:"id"`
+			PaymentID ids.ID  `json:"payment_id"`
+			Reason    string  `json:"reason"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		out, err := deps.Billing.ReversePayment(ctx, tx, tenantID, billing.ReversePaymentInput{
+			ID: in.ID, PaymentID: in.PaymentID, Reason: in.Reason, By: actor,
+		})
 		return encode(out, err)
 
 	case OpCreateClient:
@@ -491,7 +563,10 @@ type programPayload struct {
 	Description string `json:"description"`
 	IsTemplate  bool   `json:"is_template"`
 	Archived    bool   `json:"archived"`
-	Blocks      []struct {
+	// RemovedIDs is absent from older apps, which send the whole document
+	// and expect what it omits to be deleted. See SaveProgramInput.Removed.
+	RemovedIDs *[]ids.ID `json:"removed_ids"`
+	Blocks     []struct {
 		ID        ids.ID `json:"id"`
 		Name      string `json:"name"`
 		Weeks     int    `json:"weeks"`
@@ -524,7 +599,7 @@ type programPayload struct {
 func (p programPayload) toInput() programming.SaveProgramInput {
 	in := programming.SaveProgramInput{
 		ID: p.ID, Name: p.Name, Description: p.Description,
-		IsTemplate: p.IsTemplate, Archived: p.Archived,
+		IsTemplate: p.IsTemplate, Archived: p.Archived, Removed: p.RemovedIDs,
 		Blocks: make([]programming.SaveBlockInput, 0, len(p.Blocks)),
 	}
 	for _, b := range p.Blocks {

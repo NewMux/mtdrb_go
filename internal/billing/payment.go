@@ -33,6 +33,10 @@ type Payment struct {
 
 // RecordPaymentInput describes money received against an invoice.
 type RecordPaymentInput struct {
+	// ID is the payment id the device minted, when it supplied one. Keeping
+	// it makes the payment itself the unit of idempotency: the same payment
+	// arriving twice, under any request or operation id, is recorded once.
+	ID         *ids.ID
 	InvoiceID  ids.ID
 	Amount     money.Money
 	Instrument ledger.Instrument
@@ -66,6 +70,8 @@ func (s *Service) RecordPayment(ctx context.Context, tx pgx.Tx, tenantID ids.ID,
 			WithField("amount_minor", "must be greater than zero")
 	}
 
+	paymentID := db.ResolveID(in.ID)
+
 	// Lock the invoice so two devices syncing the same payment serialise
 	// rather than both seeing an unpaid balance.
 	var status string
@@ -74,7 +80,7 @@ func (s *Service) RecordPayment(ctx context.Context, tx pgx.Tx, tenantID ids.ID,
 	var clientID ids.ID
 	err := tx.QueryRow(ctx, `
 		SELECT i.status::text, i.total_minor, i.currency, i.client_id,
-		       coalesce((SELECT sum(p.amount_minor) FROM payments p WHERE p.invoice_id = i.id), 0)
+		       `+paidSum+`
 		  FROM invoices i
 		 WHERE i.id = $1 AND i.deleted_at IS NULL
 		 FOR UPDATE OF i`, in.InvoiceID,
@@ -84,6 +90,25 @@ func (s *Service) RecordPayment(ctx context.Context, tx pgx.Tx, tenantID ids.ID,
 			return PaymentResult{}, errs.NotFound("invoice")
 		}
 		return PaymentResult{}, errs.Internal(err, "load invoice for payment")
+	}
+
+	// A payment this device already recorded is answered, not refused: by
+	// now it may well have settled the invoice, and "an invoice that is
+	// settled cannot take a payment" would tell the trainer their own cash
+	// was rejected. Checked after the invoice lock, so a concurrent replay
+	// waits for the first and then finds it.
+	if in.ID != nil {
+		existing, found, err := s.existingPayment(ctx, tx, paymentID, in.InvoiceID)
+		if err != nil {
+			return PaymentResult{}, err
+		}
+		if found {
+			invoice, err := s.GetInvoice(ctx, tx, in.InvoiceID)
+			if err != nil {
+				return PaymentResult{}, err
+			}
+			return PaymentResult{Payment: existing, Invoice: invoice}, nil
+		}
 	}
 
 	if InvoiceStatus(status) != InvoiceIssued && InvoiceStatus(status) != InvoicePartiallyPaid {
@@ -114,7 +139,6 @@ func (s *Service) RecordPayment(ctx context.Context, tx pgx.Tx, tenantID ids.ID,
 	}
 	receivedOn = truncateToDay(receivedOn)
 
-	paymentID := ids.New()
 	posted, err := s.ledger.PostPayment(ctx, tx, paymentID, in.Amount, in.Instrument,
 		receivedOn, "payment received", in.RecordedBy)
 	if err != nil {
@@ -138,6 +162,10 @@ func (s *Service) RecordPayment(ctx context.Context, tx pgx.Tx, tenantID ids.ID,
 		payment.Currency, string(payment.Instrument), payment.ReceivedOn, payment.Reference,
 		payment.Notes, posted.ID, in.RecordedBy,
 	).Scan(&payment.ServerSeq); err != nil {
+		if db.IsUniqueViolation(err, "payments_pkey") {
+			// Not visible above, so it is another practice's row.
+			return PaymentResult{}, db.ErrIDTakenElsewhere("payment")
+		}
 		return PaymentResult{}, errs.Internal(err, "record payment")
 	}
 
@@ -163,36 +191,81 @@ func (s *Service) RecordPayment(ctx context.Context, tx pgx.Tx, tenantID ids.ID,
 	return PaymentResult{Payment: payment, Invoice: invoice}, nil
 }
 
+// ReversePaymentInput names a payment entered in error.
+type ReversePaymentInput struct {
+	PaymentID ids.ID
+	// InvoiceID, when given, is the invoice the caller is looking at; a
+	// payment on any other invoice is not found from there.
+	InvoiceID *ids.ID
+	// ID is the device-minted id for the compensating row, so a reversal
+	// queued offline is the same reversal however often it is sent.
+	ID     *ids.ID
+	Reason string
+	By     *ids.ID
+}
+
 // ReversePayment records a compensating payment for one entered in error.
 //
-// The original row is left alone — payments are append-only, like journal
-// entries — so the trail shows a mistake and its correction rather than
-// quietly showing neither.
-func (s *Service) ReversePayment(ctx context.Context, tx pgx.Tx, tenantID, paymentID ids.ID, reason string, by *ids.ID) (PaymentResult, error) {
+// The original row is left alone apart from its reversed_by link — payments
+// are append-only, like journal entries — so the trail shows a mistake and its
+// correction rather than quietly showing neither. Neither row counts as money
+// received from then on (see paidSum).
+func (s *Service) ReversePayment(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in ReversePaymentInput) (PaymentResult, error) {
+	reason := strings.TrimSpace(in.Reason)
 	var original Payment
 	var instrument string
 	err := tx.QueryRow(ctx, `
 		SELECT id, invoice_id, client_id, amount_minor, currency, instrument::text,
-		       received_on, journal_entry_id, reversed_by
-		  FROM payments WHERE id = $1 FOR UPDATE`, paymentID,
+		       received_on, reference, notes, journal_entry_id, reversed_by, reverses_id, server_seq
+		  FROM payments WHERE id = $1 FOR UPDATE`, in.PaymentID,
 	).Scan(&original.ID, &original.InvoiceID, &original.ClientID, &original.AmountMinor,
-		&original.Currency, &instrument, &original.ReceivedOn, &original.JournalEntryID,
-		&original.ReversedBy)
+		&original.Currency, &instrument, &original.ReceivedOn, &original.Reference, &original.Notes,
+		&original.JournalEntryID, &original.ReversedBy, &original.ReversesID, &original.ServerSeq)
 	if err != nil {
 		if db.IsNoRows(err) {
 			return PaymentResult{}, errs.NotFound("payment")
 		}
 		return PaymentResult{}, errs.Internal(err, "load payment")
 	}
+	if in.InvoiceID != nil && *in.InvoiceID != original.InvoiceID {
+		return PaymentResult{}, errs.NotFound("payment")
+	}
+	original.Instrument = ledger.Instrument(instrument)
+	if original.ReversesID != nil {
+		return PaymentResult{}, errs.Conflict(errs.CodeInvalidTransition,
+			"this is itself a reversal; record the payment again instead")
+	}
 	if original.ReversedBy != nil {
+		// The same reversal arriving again is the reversal already made.
+		if in.ID != nil && *in.ID == *original.ReversedBy {
+			invoice, err := s.GetInvoice(ctx, tx, original.InvoiceID)
+			if err != nil {
+				return PaymentResult{}, err
+			}
+			return PaymentResult{Payment: original, Invoice: invoice}, nil
+		}
 		return PaymentResult{}, errs.Conflict(errs.CodeInvalidTransition,
 			"this payment has already been reversed")
 	}
-	original.Instrument = ledger.Instrument(instrument)
 
+	// Lock the invoice as RecordPayment does, so a payment and a reversal
+	// syncing together agree on what is owed.
+	var invoiceStatus string
+	if err := tx.QueryRow(ctx, `SELECT status::text FROM invoices WHERE id = $1 FOR UPDATE`,
+		original.InvoiceID).Scan(&invoiceStatus); err != nil {
+		return PaymentResult{}, errs.Internal(err, "lock invoice for reversal")
+	}
+	if InvoiceStatus(invoiceStatus) == InvoiceVoid {
+		return PaymentResult{}, errs.Conflict(errs.CodeInvalidTransition,
+			"a payment on a void invoice cannot be reversed")
+	}
+
+	memo := "payment reversed"
+	if reason != "" {
+		memo += ": " + reason
+	}
 	if original.JournalEntryID != nil {
-		if _, err := s.ledger.Reverse(ctx, tx, *original.JournalEntryID,
-			"payment reversed: "+reason, by); err != nil {
+		if _, err := s.ledger.Reverse(ctx, tx, *original.JournalEntryID, memo, in.By); err != nil {
 			return PaymentResult{}, err
 		}
 	}
@@ -200,22 +273,29 @@ func (s *Service) ReversePayment(ctx context.Context, tx pgx.Tx, tenantID, payme
 	// The compensating row carries a negative-equivalent meaning through
 	// reverses_id rather than a negative amount, because the amount column is
 	// constrained positive and a negative payment is not a thing that happened.
-	reversalID := ids.New()
+	reversalID := db.ResolveID(in.ID)
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO payments
 			(id, tenant_id, invoice_id, client_id, amount_minor, currency, instrument,
 			 received_on, reference, notes, reverses_id, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::payment_instrument, $8, '', $9, $10, $11)`,
 		reversalID, tenantID, original.InvoiceID, original.ClientID, original.AmountMinor,
-		original.Currency, instrument, truncateToDay(s.clock.Now()), reason, original.ID, by,
+		original.Currency, instrument, truncateToDay(s.clock.Now()), reason, original.ID, in.By,
 	); err != nil {
+		if db.IsUniqueViolation(err, "payments_pkey") {
+			return PaymentResult{}, db.ErrIDTakenElsewhere("payment")
+		}
 		return PaymentResult{}, errs.Internal(err, "record reversing payment")
 	}
 
-	if _, err := tx.Exec(ctx,
-		`UPDATE payments SET reversed_by = $2 WHERE id = $1`, original.ID, reversalID); err != nil {
+	// Setting reversed_by moves the original's server_seq, so every device
+	// pulls it again and stops counting it.
+	if err := tx.QueryRow(ctx,
+		`UPDATE payments SET reversed_by = $2 WHERE id = $1 RETURNING server_seq`,
+		original.ID, reversalID).Scan(&original.ServerSeq); err != nil {
 		return PaymentResult{}, errs.Internal(err, "link payment reversal")
 	}
+	original.ReversedBy = &reversalID
 
 	// Recompute the invoice's standing from what remains unreversed.
 	if err := s.recomputeInvoiceStatus(ctx, tx, original.InvoiceID); err != nil {
@@ -229,6 +309,40 @@ func (s *Service) ReversePayment(ctx context.Context, tx pgx.Tx, tenantID, payme
 	return PaymentResult{Payment: original, Invoice: invoice}, nil
 }
 
+// existingPayment reads a payment by id, for recognising a replay. A payment
+// with that id on a different invoice is the device reusing an id, which is
+// refused rather than answered with somebody else's payment.
+func (s *Service) existingPayment(ctx context.Context, tx pgx.Tx, id, invoiceID ids.ID) (Payment, bool, error) {
+	var p Payment
+	var instrument string
+	err := tx.QueryRow(ctx, `
+		SELECT id, invoice_id, client_id, amount_minor, currency, instrument::text,
+		       received_on, reference, notes, journal_entry_id, reversed_by, reverses_id, server_seq
+		  FROM payments WHERE id = $1`, id,
+	).Scan(&p.ID, &p.InvoiceID, &p.ClientID, &p.AmountMinor, &p.Currency, &instrument,
+		&p.ReceivedOn, &p.Reference, &p.Notes, &p.JournalEntryID, &p.ReversedBy, &p.ReversesID, &p.ServerSeq)
+	if err != nil {
+		if db.IsNoRows(err) {
+			return Payment{}, false, nil
+		}
+		return Payment{}, false, errs.Internal(err, "look up payment")
+	}
+	if p.InvoiceID != invoiceID {
+		return Payment{}, false, db.ErrIDTakenElsewhere("payment")
+	}
+	p.Instrument = ledger.Instrument(instrument)
+	return p, true, nil
+}
+
+// paidSum is the money an invoice has actually received: every payment that
+// is neither a reversal nor reversed. A reversal row carries a positive
+// amount (a negative payment is not a thing that happened), so summing every
+// row would count a payment entered in error, and its correction, as two
+// payments received.
+const paidSum = `coalesce((SELECT sum(p.amount_minor) FROM payments p
+		                  WHERE p.invoice_id = i.id
+		                    AND p.reverses_id IS NULL AND p.reversed_by IS NULL), 0)`
+
 // recomputeInvoiceStatus derives status from payments actually standing.
 func (s *Service) recomputeInvoiceStatus(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) error {
 	if _, err := tx.Exec(ctx, `
@@ -238,9 +352,7 @@ func (s *Service) recomputeInvoiceStatus(ctx context.Context, tx pgx.Tx, invoice
 		         WHEN paid.total > 0 THEN 'partially_paid'::invoice_status
 		         ELSE 'issued'::invoice_status END,
 		       settled_at = CASE WHEN paid.total >= i.total_minor THEN coalesce(i.settled_at, now()) ELSE NULL END
-		  FROM (SELECT coalesce(sum(amount_minor), 0) AS total
-		          FROM payments
-		         WHERE invoice_id = $1 AND reverses_id IS NULL AND reversed_by IS NULL) paid
+		  FROM (SELECT `+paidSum+` AS total FROM invoices i WHERE i.id = $1) paid
 		 WHERE i.id = $1 AND i.status <> 'void'`, invoiceID); err != nil {
 		return errs.Internal(err, "recompute invoice status")
 	}
@@ -304,10 +416,7 @@ func (s *Service) ReceivablesReport(ctx context.Context, tx pgx.Tx, currency str
 	today := truncateToDay(s.clock.Now())
 
 	rows, err := tx.Query(ctx, `
-		SELECT i.due_date, i.total_minor -
-		       coalesce((SELECT sum(p.amount_minor) FROM payments p
-		                  WHERE p.invoice_id = i.id
-		                    AND p.reverses_id IS NULL AND p.reversed_by IS NULL), 0) AS balance
+		SELECT i.due_date, i.total_minor - `+paidSum+` AS balance
 		  FROM invoices i
 		 WHERE i.deleted_at IS NULL AND i.status IN ('issued', 'partially_paid')`)
 	if err != nil {

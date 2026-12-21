@@ -11,7 +11,7 @@
 
 import type { Database } from '@/db/types';
 import { money } from '@/ui/format';
-import { lowBalanceClients, type LowBalanceClient } from './queries';
+import { lowBalanceClients, PAID_MINOR, STANDING_PAYMENT, type LowBalanceClient } from './queries';
 
 /* ─────────────────────────────── today ─────────────────────────────── */
 
@@ -50,7 +50,7 @@ export async function nudges(db: Database, threshold = 2, now = new Date()): Pro
 
   const overdue = await db.selectOne<{ n: number; total: number; currency: string | null }>(
     `SELECT count(*) AS n,
-            coalesce(sum(i.total_minor - coalesce((SELECT sum(p.amount_minor) FROM payments p WHERE p.invoice_id = i.id), 0)), 0) AS total,
+            coalesce(sum(i.total_minor - ${PAID_MINOR}), 0) AS total,
             max(i.currency) AS currency
        FROM invoices i
       WHERE i.deleted_at IS NULL AND i.status IN ('issued','partially_paid') AND i.due_date < ?`,
@@ -318,7 +318,7 @@ export async function collectedByMonth(db: Database, months = 6, now = new Date(
   const rows = await db.select<{ month: string; minor: number }>(
     `SELECT substr(received_on, 1, 7) AS month, sum(amount_minor) AS minor
        FROM payments
-      WHERE received_on >= ? AND reversed_by IS NULL
+      WHERE received_on >= ? AND reversed_by IS NULL AND reverses_id IS NULL
       GROUP BY substr(received_on, 1, 7)`,
     [start.toISOString().slice(0, 10)],
   );
@@ -392,7 +392,7 @@ export async function recentPayments(db: Database, limit = 20): Promise<PaymentR
        FROM payments p
        LEFT JOIN invoices i ON i.id = p.invoice_id
        LEFT JOIN clients c ON c.id = coalesce(p.client_id, i.client_id)
-      WHERE p.reversed_by IS NULL
+      WHERE ${STANDING_PAYMENT}
       ORDER BY p.received_on DESC, p.created_at DESC LIMIT ?`,
     [limit],
   );

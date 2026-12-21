@@ -1,7 +1,7 @@
 import { MemoryDatabase } from './support';
 import {
   todaysRoster, listClients, previousSets, outstandingInvoices,
-  biometricHistory, clientDetail, openWorkout, recentWorkouts, lowBalanceClients,
+  biometricHistory, clientDetail, openWorkout, recentWorkouts, lowBalanceClients, clientPayments, invoiceById,
 } from '@/features/queries';
 
 async function seed(db: MemoryDatabase) {
@@ -97,6 +97,22 @@ describe('local queries', () => {
     expect(outstanding.find((i) => i.number === 'INV-3')).toBeUndefined();
     expect(outstanding[0]?.paidMinor).toBe(20000);
   });
+  it('does not count a reversed payment, or its reversal, as paid', async () => {
+    await db.execute(`INSERT INTO invoices (id, client_id, number, status, currency, total_minor, due_date)
+      VALUES ('i1','c1','INV-1','issued','EUR',50000,'2026-05-01')`);
+    // 200.00 recorded in error and reversed (the reversal is a positive row
+    // pointing back at it), then 150.00 really received.
+    await db.execute(`INSERT INTO payments (id, invoice_id, client_id, amount_minor, received_on, reversed_by, reverses_id)
+      VALUES ('pay1','i1','c1',20000,'2026-05-02','rev1',NULL),
+             ('rev1','i1','c1',20000,'2026-05-03',NULL,'pay1'),
+             ('pay2','i1','c1',15000,'2026-05-04',NULL,NULL)`);
+
+    expect((await outstandingInvoices(db))[0]?.paidMinor).toBe(15000);
+    expect((await invoiceById(db, 'i1'))?.paidMinor).toBe(15000);
+    // The client's payment list shows money received, not the correction.
+    expect((await clientPayments(db, 'c1')).map((p) => p.id)).toEqual(['pay2']);
+  });
+
   it('narrows the chase list to one client', async () => {
     await db.execute(`INSERT INTO invoices (id, client_id, number, status, currency, total_minor)
       VALUES ('i1','c1','INV-1','issued','EUR',50000),

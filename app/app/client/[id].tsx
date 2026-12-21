@@ -13,12 +13,13 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
-import { recordBiometrics, updateClient } from '@/features/actions';
+import { recordBiometrics, reversePayment, updateClient } from '@/features/actions';
 import { adherence, clientFlags, liftRecords, type LiftRecord } from '@/features/insights';
 import { MESSAGE_TEMPLATES, sendMessage } from '@/features/messages';
 import { nextSession } from '@/features/programs';
 import {
   biometricHistory, clientDetail, clientPackages, clientPayments, outstandingInvoices, recentWorkouts,
+  type ClientPayment,
 } from '@/features/queries';
 import { upcomingFor } from '@/features/scheduling';
 import { openOrStartWorkout } from '@/features/workflow';
@@ -465,6 +466,17 @@ function BillingTab({ clientId, currency, onSell, onPay }: { clientId: string; c
   const packs = useQuery((d) => clientPackages(d, clientId), [clientId]);
   const invoices = useQuery((d) => outstandingInvoices(d, clientId), [clientId]);
   const payments = useQuery((d) => clientPayments(d, clientId), [clientId]);
+  const { db, touch, syncNow } = useApp();
+  const [reversing, setReversing] = useState<ClientPayment | null>(null);
+
+  // A payment recorded by mistake is corrected, never deleted: the books keep
+  // the payment and its reversal, and the invoice is owed again.
+  const reverse = async (p: ClientPayment) => {
+    if (!db) return;
+    await reversePayment(db, p.id, 'Recorded in error');
+    touch();
+    void syncNow();
+  };
 
   return (
     <>
@@ -509,9 +521,24 @@ function BillingTab({ clientId, currency, onSell, onPay }: { clientId: string; c
           <ListRow first title="No payments yet" titleTone="label2" accessory="none" />
         ) : (payments.data ?? []).map((p, i) => (
           <ListRow key={p.id} first={i === 0} icon="money" hue="green" title={money(p.amountMinor, p.currency || currency)}
-            subtitle={[shortDate(p.receivedOn), p.invoiceNumber].filter(Boolean).join(' · ')} accessory="none" />
+            subtitle={[shortDate(p.receivedOn), p.invoiceNumber].filter(Boolean).join(' · ')} accessory="none"
+            accessibilityLabel={`Payment of ${money(p.amountMinor, p.currency || currency)} on ${shortDate(p.receivedOn)}. Opens options to reverse it.`}
+            onPress={() => setReversing(p)} />
         ))}
       </Section>
+
+      <ActionSheet
+        visible={reversing !== null}
+        title="Reverse this payment?"
+        message={reversing
+          ? `${money(reversing.amountMinor, reversing.currency || currency)} received ${shortDate(reversing.receivedOn)}. The invoice will be owed again. The payment and its reversal both stay in your records.`
+          : undefined}
+        onClose={() => setReversing(null)}
+        actions={reversing ? [{
+          label: 'Reverse Payment', icon: 'repeat', destructive: true,
+          onPress: () => { void reverse(reversing); },
+        }] : []}
+      />
     </>
   );
 }

@@ -113,8 +113,11 @@ export default function SyncScreen() {
 function describeOperation(entry: OutboxEntry): string {
   switch (entry.type) {
     case 'attendance.mark':
-      return entry.error_code === ErrorCode.InsufficientCredits
-        ? 'Marking a session attended — the client had no sessions left'
+      if (entry.error_code === ErrorCode.InsufficientCredits) {
+        return 'Marking a session attended — the client had no sessions left';
+      }
+      return entry.error_code === ErrorCode.SessionCancelled
+        ? 'Marking a session — it had been cancelled'
         : 'Marking a session';
     case 'workout.start': return 'Starting a workout';
     case 'workout.log_set': return 'Logging a set';
@@ -123,13 +126,17 @@ function describeOperation(entry: OutboxEntry): string {
       return entry.error_code === ErrorCode.Overpayment
         ? 'Recording a payment — it was more than the invoice owed'
         : 'Recording a payment';
+    case 'payment.reverse': return 'Reversing a payment';
     case 'client.create': return 'Adding a client';
     case 'client.update': return 'Updating a client';
     case 'biometrics.record': return 'Recording a measurement';
     case 'session.book': return 'Booking a session — the slot may clash with another';
     case 'session.reschedule': return 'Moving a session';
     case 'session.cancel': return 'Cancelling a session';
-    case 'program.save': return `Saving the program "${String(entry.data.name ?? '')}"`;
+    case 'program.save':
+      return entry.error_code === ErrorCode.StaleProgram
+        ? `Saving the program "${String(entry.data.name ?? '')}" — sync first to load its weeks`
+        : `Saving the program "${String(entry.data.name ?? '')}"`;
     case 'program.assign': return 'Assigning a program';
     default: return 'A change';
   }

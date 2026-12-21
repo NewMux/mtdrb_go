@@ -524,8 +524,12 @@ func TestParQDerivesClearanceAndRejectsIncompleteSubmissions(t *testing.T) {
 		}
 
 		// Clearance can then be recorded.
-		if err := f.svc.RecordMedicalClearance(ctx, tx, latest.ID); err != nil {
+		if _, err := f.svc.RecordMedicalClearance(ctx, tx, client.ID, latest.ID); err != nil {
 			return err
+		}
+		// Not from another client's record.
+		if _, err := f.svc.RecordMedicalClearance(ctx, tx, ids.New(), latest.ID); err == nil {
+			t.Error("a clearance was recorded through another client")
 		}
 		cleared, err := f.svc.LatestParQ(ctx, tx, client.ID)
 		if err != nil {

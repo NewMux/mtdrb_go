@@ -1568,6 +1568,11 @@ export interface paths {
          *     global sequence cannot work — a page that fills its budget on one
          *     collection would advance the shared cursor past rows in another, and
          *     those rows would never be delivered again.
+         *
+         *     A row is numbered when it is written, not when its transaction
+         *     commits, so a pull stops just below the oldest transaction still
+         *     writing. Rows above that wait for the next pull rather than being
+         *     stepped over; nothing committed out of order is ever skipped.
          */
         get: {
             parameters: {
@@ -1626,6 +1631,14 @@ export interface paths {
          *     Returns `200` even when some operations conflict: the batch was
          *     processed, and each operation carries its own outcome. A blanket
          *     non-2xx would make the outbox retry the ones that succeeded.
+         *
+         *     Every operation is applied once. The server remembers each applied
+         *     operation `id` (for 30 days) with its result, and a replay — the
+         *     outbox resending a batch whose acknowledgement it lost — is answered
+         *     `applied` with that same result rather than applied again. An
+         *     operation that conflicted or was rejected is not remembered, so it can
+         *     be retried. An `id` reused for a different operation type is rejected
+         *     with `operation_id_reused`.
          */
         post: {
             parameters: {
@@ -2743,6 +2756,10 @@ export interface paths {
          *
          *     Paying more than is owed is refused with `overpayment`: a negative
          *     receivable is not a real position.
+         *
+         *     `id` is optional and device-minted. Given, it makes the payment itself
+         *     idempotent: a payment with that id already on this invoice is
+         *     answered, not recorded again, whatever the invoice's status now.
          */
         post: {
             parameters: {
@@ -2764,6 +2781,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /** Format: uuid */
+                        id?: string;
                         amount_minor: number;
                         currency?: string;
                         instrument: components["schemas"]["PaymentInstrument"];
@@ -2789,6 +2808,79 @@ export interface paths {
                 };
                 409: components["responses"]["Conflict"];
                 422: components["responses"]["Unprocessable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invoices/{invoiceID}/payments/{paymentID}/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoiceID: string;
+                paymentID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reverse a payment entered in error
+         * @description Payments are append-only. A reversal records a compensating payment
+         *     (`reverses_id` set, the original's `reversed_by` pointing at it) and
+         *     reverses the original's journal entry; neither row counts as money
+         *     received from then on, and the invoice's status follows what remains.
+         *
+         *     `id` is optional and device-minted, for the compensating row. A
+         *     payment already reversed is a `invalid_state_transition` conflict,
+         *     unless `id` names that very reversal, which is answered as a replay.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    invoiceID: string;
+                    paymentID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id?: string;
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Reversed. `payment` is the original, now naming its reversal. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            payment?: components["schemas"]["Payment"];
+                            invoice?: components["schemas"]["Invoice"];
+                        };
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
             };
         };
         delete?: never;
@@ -3830,6 +3922,53 @@ export interface paths {
                         "application/json": components["schemas"]["ParQResponse"];
                     };
                 };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/parq/{responseID}/clearance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                responseID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record medical clearance for a flagged PAR-Q
+         * @description Stamps `cleared_at`, which clears the "needs clearance" flag on every
+         *     device at its next pull. Recording it again keeps the first time.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    responseID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The questionnaire, cleared */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ParQResponse"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
             };
         };
         delete?: never;
@@ -5193,19 +5332,34 @@ export interface components {
          *     session.reschedule takes `session_id` and `starts_at`; session.cancel
          *     takes `session_id` and is idempotent — re-cancelling succeeds.
          *
-         *     program.save carries a whole programme document in the shape of the
+         *     payment.record takes `invoice_id`, `amount_minor`, `currency`,
+         *     `instrument`, `received_on`, `reference`, `notes` and an optional
+         *     device-minted `id` for the payment. payment.reverse takes
+         *     `payment_id`, `reason` and an optional device-minted `id` for the
+         *     compensating row (see POST /v1/invoices/{invoiceID}/payments/{paymentID}/reverse).
+         *
+         *     attendance.mark on an attendee of a cancelled session is a
+         *     `session_cancelled` conflict.
+         *
+         *     program.save carries a programme document in the shape of the
          *     `programs` sync row's `structure` (blocks → days → prescriptions,
          *     every level with a device-minted `id`) plus `name`, `description`,
-         *     `is_template` and `archived`. It creates or replaces the programme;
-         *     rows missing from the document are removed, and workouts logged
-         *     against them keep their history with the reference cleared. An id
+         *     `is_template`, `archived` and `removed_ids`: the block, day and
+         *     prescription ids the device deleted since it last saved or pulled
+         *     the programme. Exactly those are removed, and anything else the
+         *     server holds that the document does not mention (another device's
+         *     additions, or a structure this device never pulled) is kept. Without
+         *     `removed_ids` the document is taken as whole and rows it omits are
+         *     removed, except that an empty document over a programme that has
+         *     blocks is a `stale_program` conflict. Workouts logged against a
+         *     removed day keep their history with the reference cleared. An id
          *     belonging to another programme is an `id_already_used` conflict.
          *
          *     program.assign takes `id`, `program_id`, `client_id` and `starts_on`,
          *     and completes whatever programme the client was following.
          * @enum {string}
          */
-        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "client.create" | "client.update" | "biometrics.record" | "session.book" | "session.reschedule" | "session.cancel" | "program.save" | "program.assign";
+        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "session.book" | "session.reschedule" | "session.cancel" | "program.save" | "program.assign";
         PushResult: {
             applied?: number;
             /**
@@ -5547,6 +5701,21 @@ export interface components {
             received_on?: string;
             reference?: string;
             notes?: string;
+            /** Format: uuid */
+            journal_entry_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The compensating payment that reversed this one.
+             */
+            reversed_by?: string | null;
+            /**
+             * Format: uuid
+             * @description Set on a compensating payment: the payment it reverses. Neither a
+             *     reversed payment nor its reversal counts as money received.
+             */
+            reverses_id?: string | null;
+            /** Format: int64 */
+            server_seq?: number;
         };
         PaymentMethod: {
             /** Format: uuid */
