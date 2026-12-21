@@ -131,7 +131,7 @@ export interface ProgramTemplate {
   name: string;
   summary: string;
   level: 'Beginner' | 'Intermediate' | 'Advanced' | 'All levels';
-  goal: 'Strength' | 'Hypertrophy' | 'Fat Loss' | 'General Fitness' | 'Mobility' | 'Return to Training' | 'Power';
+  goal: 'Strength' | 'Hypertrophy' | 'Fat Loss' | 'General Fitness' | 'Mobility' | 'Return to Training' | 'Power' | 'Endurance';
   daysPerWeek: number;
   weeks: number;
   hue: Hue;
@@ -382,6 +382,38 @@ export const TEMPLATES: ProgramTemplate[] = [
         ex('Back Extension', 2, [10, 12], { rpe: 5, rest: 60 }),
         ex('Side Plank', 2, 20, { rest: 45, notes: 'Seconds per side' }),
         ex('Rowing Machine', 1, 8, { notes: 'Minutes, conversational pace' }),
+      ] },
+    ],
+  },
+  {
+    // For the endurance goal: a 5 km under 30 minutes, a first 10 km, a
+    // faster row. Built from the library's conditioning machines so it
+    // resolves on every account; the reps column carries minutes or metres,
+    // as the notes say, until sets record time and distance of their own.
+    // No exercise repeats within a day: a set is keyed by its exercise and
+    // number, so a warm-up and the intervals on one machine would collide.
+    key: 'engine',
+    name: 'Engine Builder',
+    summary: 'Three sessions for runners and rowers: easy aerobic volume, intervals at race pace, and the strength work that keeps knees and hips healthy.',
+    level: 'All levels', goal: 'Endurance', daysPerWeek: 3, weeks: 8, hue: 'red', icon: 'run',
+    days: [
+      { name: 'Aerobic Base', exercises: [
+        ex('Treadmill Run', 1, [25, 35], { rpe: 5, notes: 'Minutes, conversational pace' }),
+        ex('Rowing Machine', 1, 10, { rpe: 5, notes: 'Minutes, steady' }),
+        ex('Dead Bug', 3, 10, { rest: 30, notes: 'Per side' }),
+        ex('Side Plank', 2, 30, { rest: 30, notes: 'Seconds per side' }),
+      ] },
+      { name: 'Intervals', exercises: [
+        ex('Rowing Machine', 1, 8, { rpe: 4, notes: 'Minutes warm-up, easy' }),
+        ex('Treadmill Run', 6, 3, { rpe: 8, rest: 90, notes: 'Minutes at goal race pace; 5 minutes easy after the last' }),
+        ex('Assault Bike', 6, 30, { rpe: 9, rest: 90, notes: 'Seconds hard' }),
+      ] },
+      { name: 'Strength for Runners', exercises: [
+        ex('Goblet Squat', 3, [8, 10], { rpe: 7, rest: 90 }),
+        ex('Romanian Deadlift', 3, [8, 10], { rpe: 7, rest: 90 }),
+        ex('Step Up', 3, 10, { rest: 60, notes: 'Per leg' }),
+        ex('Single-Arm Dumbbell Row', 3, 10, { rest: 60, notes: 'Per side' }),
+        ex('Rowing Machine', 4, 500, { rpe: 8, rest: 90, notes: 'Metres, strong pace' }),
       ] },
     ],
   },

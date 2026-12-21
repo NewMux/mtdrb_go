@@ -15,6 +15,7 @@ import { ApiClient } from '@/api/client';
 import type { Invoice } from '@/api/types';
 import { markAttendance, logSet, recordPayment, startWorkout, completeWorkout } from '@/features/actions';
 import { sellPackage } from '@/features/billing';
+import { goalById, goalProgress, saveGoal, setGoalStatus } from '@/features/goals';
 import { TEMPLATES } from '@/features/library';
 import { assignProgram, copyTemplate, getProgram, nextSession, saveProgram } from '@/features/programs';
 import { clientDetail, outstandingInvoices, todaysRoster, workoutSets } from '@/features/queries';
@@ -260,6 +261,44 @@ describeLive('against a live server', () => {
       const booked = await sessionsBetween(other, startsAt, new Date(startsAt.getTime() + 3600_000));
       expect(booked.map((b) => b.id)).toEqual([sessionId]);
       expect(booked[0]?.attendees[0]?.status).toBe('completed');
+    } finally {
+      other.close();
+    }
+  });
+
+  it('sets a goal offline, and another device draws the same progress', async () => {
+    await pull(db, api);
+    const squat = await db.selectOne<{ id: string }>(`SELECT id FROM exercises WHERE name = 'Back Squat'`);
+    if (!squat) throw new Error('the seeded library has no Back Squat');
+
+    const goalId = await saveGoal(db, {
+      clientId, kind: 'get_stronger', metric: 'lift_1rm', exerciseId: squat.id,
+      title: 'Back Squat 140 kg', targetValue: 140_000,
+    });
+    const weightGoal = await saveGoal(db, {
+      clientId, kind: 'lose_weight', metric: 'body_weight', title: 'Lose 6 kg',
+      baselineValue: 88_000, targetValue: 82_000,
+    });
+    await setGoalStatus(db, weightGoal, 'achieved');
+
+    const queued = await outbox.pending(db);
+    expect(queued.map((q) => q.type)).toEqual(['goal.save', 'goal.save', 'goal.status']);
+    const result = await api.push(queued.map((e) => ({ id: e.id, type: e.type, queued_at: e.queued_at, data: e.data })));
+    const refused = result.results.filter((r) => r.status !== 'applied');
+    if (refused.length > 0) {
+      throw new Error(refused.map((r) => `  ${r.type}: [${r.code}] ${r.message}`).join('\n'));
+    }
+    await outbox.markSent(db, queued.map((e) => e.id));
+
+    const other = new MemoryDatabase();
+    try {
+      await pull(other, api);
+      const theirs = await goalById(other, goalId);
+      expect(theirs).toMatchObject({ title: 'Back Squat 140 kg', exerciseName: 'Back Squat', direction: 'increase', status: 'active' });
+      // The same log, the same estimate: the 100 kg × 5 trained offline above.
+      const mine = await goalProgress(db, (await goalById(db, goalId))!);
+      expect((await goalProgress(other, theirs!)).current).toBe(mine.current);
+      expect((await goalById(other, weightGoal))?.status).toBe('achieved');
     } finally {
       other.close();
     }

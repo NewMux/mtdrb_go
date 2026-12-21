@@ -42,13 +42,13 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 291 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 201 offline (the day tests in two time zones), plus 8 against a live server |
+| Server tests | 296 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 227 offline (the day tests in two time zones), plus 9 against a live server |
 | Production Go | ~21,000 lines |
 | Test Go | ~11,900 lines |
-| Migrations | 17, each verified to roll back and reapply |
-| Tables | 40, every one under forced row-level security |
-| Client routes | 26, on Expo SDK 54 |
+| Migrations | 18, each verified to roll back and reapply |
+| Tables | 41, every one under forced row-level security |
+| Client routes | 27, on Expo SDK 54 |
 
 ### What the merge leaves open
 
@@ -69,6 +69,79 @@ Each of these is scheduled; none is new, but the merge makes them matter.
 5. **`session.book` from the device carries no location.** The server
    accepts `location_id` on the REST route; the sync operation does not pass
    it yet.
+
+---
+
+## Client goals (2026-12-21)
+
+What a client is working towards is a record now, not a "Goal:" line in the
+coach notes, and their progress is drawn from the work itself.
+
+- **Server.** `client_goals` (`internal/db/migrations/20261005090000_client_goals.sql`,
+  `internal/crm/goals.go`): a kind (lose weight, build muscle, get stronger,
+  endurance, mobility, rehab, general health, sport performance, custom), the
+  measure it is judged by and so the unit of its values (body weight and a
+  lift's estimated 1RM in grams, body fat in basis points as
+  `biometric_entries` stores it, sessions a week, a circumference in mm at a
+  site, seconds over a distance, or a custom unit), which way is better,
+  baseline, target, start and target dates, status (active, achieved,
+  abandoned) with `achieved_at`, and notes. Device-minted ids, forced RLS with
+  the portal clause, `server_seq` with its bump trigger, soft delete.
+  Progress is never stored; only measures nothing else records (a run time,
+  a custom target) carry their latest value on the goal. A goal must be
+  measurable to be saved: a lift goal names its lift, a waist goal its site,
+  a run its distance, values sit in a believable range for their unit (a
+  target typed in kilograms where grams belong is refused), and with both
+  ends known the direction comes from them.
+- **Sync and REST.** A `client_goals` pull collection; `goal.save` (the
+  whole goal, last write wins, ADR 0004) and `goal.status` push operations.
+  A save never changes the status, so an edit from a device that has not
+  heard a goal was achieved cannot reopen it, and achieving twice keeps the
+  first date. `GET /v1/clients/{id}/goals`, `PUT` and `DELETE
+  /v1/clients/{id}/goals/{goalID}`, `POST …/status`, all in the spec.
+  Integration tests: offline create, edit, achieve and remove reaching a
+  second device; every unmeasurable goal refused alone in its batch; another
+  practice can neither give a client a goal, take over a goal id, change a
+  goal's status nor pull one (`internal/sync/goals_integration_test.go`,
+  `internal/api/goals_integration_test.go`).
+- **App.** A goal picker of big cards, one per kind, then the inputs its
+  measure needs (`app/app/client/goal.tsx`, `app/src/ui/goals.tsx`): the
+  client's own logged lifts first for a strength goal, a site for a
+  measurement, the distance and a mm:ss time for a run, deadlines of 4, 8 or
+  12 weeks, 6 or 12 months. The title writes itself ("Lose 6 kg", "Back
+  Squat 115 kg", "5 km under 27:30") until the trainer types one. The
+  profile's Overview has a Goals section of cards with a progress bar, a mark
+  where a straight line to the deadline says they should be, now-of-target,
+  days left and the weekly change still needed when behind; tap for Mark as
+  Achieved (then a congratulations message for WhatsApp or SMS), Update
+  Latest Result, Edit, Abandon, Reopen and Delete. Past goals stay below as a
+  record. Progress is read on the device (`app/src/features/goals.ts`): the
+  latest weigh-in against the one before the goal began, the best Epley
+  estimate on the lift before and since, training days a week (a booked
+  session and a logged workout on one day count once) over the last four
+  weeks. A goal within 10 points of the straight line is on track.
+- **Where else goals show.** New Client offers the same cards and inputs
+  instead of a free-text goal; the set-up wizard's first client picks a kind
+  (its target is set later on the profile); Today nudges when a goal is
+  reached (mark it and celebrate) and when one is behind with 14 days or
+  less to go, or past its date; Assign Program suggests the starter programmes
+  that suit the client's goals and copies one only when it is assigned; the
+  body-weight trend is green in the direction their goal points, so gaining
+  is progress for a client building muscle; the "Get Set Up" checklist ticks
+  on a goal record. A new template, Engine Builder, serves endurance goals.
+  The demo practice has goals in every state.
+- **Tests**: `app/src/__tests__/goals.test.ts` (progress and pace, units and
+  run times, the form and its titles, the offline write path and its
+  operations, progress from weigh-ins, lifts and attendance, nudges, the
+  checklist, template suggestions, the demo) and a live-server case where a
+  second device draws the same progress.
+
+Decisions taken without asking, as the owner asked: body fat is stored in
+basis points, like the measurements it is compared with, rather than tenths of
+a percent; a reached goal is suggested, never marked achieved automatically
+(the progression rule: shown, not applied silently); a check-in history for
+manually recorded measures waits for timed and distance sets in the logger,
+which will feed endurance goals from the log the way lifts do.
 
 ---
 
@@ -119,9 +192,9 @@ that carry no bank details.
 - **"Get Set Up" checklist on Today**: add a client, set a client's goal,
   assign a program, book a session, sell a package, share an invoice, with
   progress, each one tap from where it is done, hideable. It is computed from
-  the local mirror; a goal is the new-client form's "Goal:" note until client
-  goals are records of their own, and a shared invoice is remembered by the
-  device that shared it (the share token never reaches a device).
+  the local mirror; a goal is a goal record (or, for a client added before
+  goals were records, a "Goal:" note), and a shared invoice is remembered by
+  the device that shared it (the share token never reaches a device).
 - **Tests**: `app/src/__tests__/onboarding.test.ts` (the gate, the queue
   online, offline, refused and retried, the checklist, IBAN, TRN and
   password checks) and the demo's seeded, already set-up practice.
@@ -702,8 +775,8 @@ In order. The product decisions they follow are in
 3. ~~**App data correctness**~~ done.
 4. ~~**Onboarding**~~ done: welcome, sign-up, the set-up wizard and the
    checklist on Today.
-5. **Client goals** (lose weight, build muscle, get stronger…) with progress
-   from the log and measurements.
+5. ~~**Client goals**~~ done: goal records with progress from the log,
+   measurements and attendance, nudges and goal-aware programme suggestions.
 6. **Intake** (PAR-Q, waiver, starting measurements), client edit and archive.
 7. **Coach notes, injuries and tags**, and session prep that shows them.
 8. **Settings and account**: practice, payment details, session types,

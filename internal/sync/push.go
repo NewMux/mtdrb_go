@@ -52,6 +52,12 @@ const (
 	OpUpdateClient     OperationType = "client.update"
 	OpRecordBiometrics OperationType = "biometrics.record"
 
+	// Goals. A goal is saved whole and last-write-wins, like a programme;
+	// its status moves separately, so an edit from a device that has not
+	// heard the goal was achieved cannot quietly reopen it.
+	OpSaveGoal      OperationType = "goal.save"
+	OpSetGoalStatus OperationType = "goal.status"
+
 	// The calendar. Booking carries the session and attendee ids the device
 	// minted, so a session booked offline can be marked offline. Each is a
 	// strict intent, not last-write-wins: the overlap constraint decides
@@ -422,6 +428,30 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 		}
 		bio.MeasuredOn = in.MeasuredOn.OrElse(time.Time{})
 		out, err := deps.CRM.RecordBiometrics(ctx, tx, tenantID, bio)
+		return encode(out, err)
+
+	case OpSaveGoal:
+		var in crm.GoalPayload
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == ids.Nil {
+			return nil, errs.Invalid(errs.CodeValidation, "a goal needs the id the device minted").
+				WithField("id", "is required")
+		}
+		out, err := deps.CRM.SaveGoal(ctx, tx, tenantID, in.Input())
+		return encode(out, err)
+
+	case OpSetGoalStatus:
+		var in struct {
+			GoalID     ids.ID         `json:"goal_id"`
+			Status     crm.GoalStatus `json:"status"`
+			AchievedOn *dates.Date    `json:"achieved_on"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		out, err := deps.CRM.SetGoalStatus(ctx, tx, in.GoalID, in.Status, in.AchievedOn.TimePtr())
 		return encode(out, err)
 
 	case OpBookSession:

@@ -96,6 +96,10 @@ const ICONS = {
   link: ['link', 'link'],
   sun: ['sun.max', 'sunny-outline'],
   circleHalf: ['circle.lefthalf.filled', 'contrast'],
+  muscle: ['figure.strengthtraining.functional', 'fitness'],
+  flexibility: ['figure.flexibility', 'body'],
+  flag: ['flag.checkered', 'flag'],
+  party: ['party.popper.fill', 'happy'],
 } as const satisfies Record<string, readonly [SFSymbol, IonName]>;
 
 export type IconName = keyof typeof ICONS;

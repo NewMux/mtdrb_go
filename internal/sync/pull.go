@@ -59,6 +59,11 @@ var collections = []collection{
 	{"biometric_entries", "biometric_entries", `id, client_id, measured_on, weight_grams,
 		body_fat_bp, circumferences, notes, created_at, updated_at, deleted_at`},
 
+	{"client_goals", "client_goals", `id, client_id, kind, metric, direction, title,
+		exercise_id, site, distance_metres, custom_unit, baseline_value, target_value,
+		current_value, current_on, starts_on, target_date, status, achieved_at, notes,
+		created_at, updated_at, deleted_at`},
+
 	{"parq_responses", "parq_responses", `id, client_id, answers, requires_clearance,
 		cleared_at, completed_at`},
 

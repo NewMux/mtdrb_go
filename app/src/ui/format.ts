@@ -216,8 +216,72 @@ export function normaliseNumber(text: string): string {
     .replace(/^\u2212/, '-');
 }
 
+/** Renders a circumference from millimetres: 825 becomes "82.5 cm". */
+export function centimetres(mm: number | null | undefined): string {
+  if (mm === null || mm === undefined) return '—';
+  return `${trimZeros((mm / 10).toFixed(1))} cm`;
+}
+
+/** "82.5" cm becomes 825 millimetres. */
+export function parseCentimetres(text: string): number | null {
+  const value = parseNumber(text);
+  if (value === null || value <= 0) return null;
+  return Math.round(value * 10);
+}
+
+/** Renders a distance in metres: 5000 becomes "5 km", 400 becomes "400 m". */
+export function distance(metres: number | null | undefined): string {
+  if (metres === null || metres === undefined) return '—';
+  if (metres >= 1000) return `${trimZeros((metres / 1000).toFixed(2))} km`;
+  return `${metres} m`;
+}
+
+/** "5" or "21.1" km becomes metres. */
+export function parseKilometres(text: string): number | null {
+  const value = parseNumber(text);
+  if (value === null || value <= 0) return null;
+  return Math.round(value * 1000);
+}
+
+/** Renders a duration as "28:30", or "1:05:00" past an hour. */
+export function duration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return '—';
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rest = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${rest}` : `${m}:${rest}`;
+}
+
+/**
+ * "28:30", "1:05:00" or a bare "30" (minutes) becomes seconds.
+ *
+ * A bare number is minutes because that is how a trainer says a run time
+ * out loud ("under thirty"); seconds alone are never what is meant.
+ */
+export function parseDuration(text: string): number | null {
+  const parts = normaliseNumber(text).split(':');
+  if (parts.length > 3 || parts.some((p) => !/^\d+$/.test(p))) {
+    const minutes = parts.length === 1 ? parseNumber(parts[0]!) : null;
+    return minutes !== null && minutes > 0 ? Math.round(minutes * 60) : null;
+  }
+  const [a, b, c] = parts.map(Number) as [number, number?, number?];
+  let total: number;
+  if (parts.length === 1) total = a * 60;
+  else if (parts.length === 2) total = a * 60 + b!;
+  else total = a * 3600 + b! * 60 + c!;
+  if (parts.length > 1 && parts.slice(1).some((p) => Number(p) >= 60)) return null;
+  return total > 0 ? total : null;
+}
+
+/** A whole, non-negative count: "3" becomes 3. */
+export function parseCount(text: string): number | null {
+  const value = parseNumber(text);
+  return value === null || value < 0 || !Number.isInteger(value) ? null : value;
+}
+
 /** A finite number, or null. */
-function parseNumber(text: string): number | null {
+export function parseNumber(text: string): number | null {
   const trimmed = normaliseNumber(text);
   if (trimmed === '') return null;
   if (!/^-?\d*\.?\d+$/.test(trimmed)) return null;

@@ -1969,6 +1969,191 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/clients/{clientID}/goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A client's goals
+         * @description Active goals first, nearest deadline first, then the achieved and
+         *     abandoned ones. Progress is not stored and not returned: it is worked
+         *     out from the measurements, the lifting log and attendance wherever it
+         *     is shown, so it can never disagree with them.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Goals */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            goals?: components["schemas"]["Goal"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/goals/{goalID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                goalID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Create or replace a goal
+         * @description An upsert at the id the device minted: the whole goal, last write
+         *     wins (ADR 0004). `status` applies only when the goal is new; later
+         *     it moves through the status endpoint, so an edit cannot reopen a goal
+         *     another device marked achieved. With `baseline_value` and
+         *     `target_value` both set, `direction` is taken from them. An id that
+         *     belongs to another practice is an `id_already_used` conflict.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    goalID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GoalInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Goal"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        /**
+         * Remove a goal entered by mistake
+         * @description A soft delete, so devices hear about it on their next pull.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    goalID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/goals/{goalID}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                goalID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a goal achieved, abandoned or active again
+         * @description Marking an achieved goal achieved again keeps the first `achieved_at`.
+         *     Any other status clears it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    goalID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        status: components["schemas"]["GoalStatus"];
+                        /** Format: date */
+                        achieved_on?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Goal"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions": {
         parameters: {
             query?: never;
@@ -5381,9 +5566,14 @@ export interface components {
          *
          *     program.assign takes `id`, `program_id`, `client_id` and `starts_on`,
          *     and completes whatever programme the client was following.
+         *
+         *     goal.save carries a whole goal (`GoalInput`) with its device-minted
+         *     `id` and `client_id`; it is the same upsert as
+         *     PUT /v1/clients/{clientID}/goals/{goalID}, last write wins.
+         *     goal.status takes `goal_id`, `status` and an optional `achieved_on`.
          * @enum {string}
          */
-        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "session.book" | "session.reschedule" | "session.cancel" | "program.save" | "program.assign";
+        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "session.book" | "session.reschedule" | "session.cancel" | "program.save" | "program.assign";
         PushResult: {
             applied?: number;
             /**
@@ -5450,6 +5640,95 @@ export interface components {
             id?: string;
             name?: string;
             colour?: string | null;
+        };
+        /** @enum {string} */
+        GoalKind: "lose_weight" | "gain_muscle" | "get_stronger" | "endurance" | "mobility" | "rehab" | "general_health" | "sport_performance" | "custom";
+        /**
+         * @description Decides the unit of every value on the goal: body_weight and lift_1rm
+         *     in grams (lift_1rm is estimated one-rep max on `exercise_id`),
+         *     body_fat in basis points (1550 is 15.50%), sessions_per_week as a
+         *     count, circumference in millimetres at `site`, distance_time in
+         *     seconds over `distance_metres`, custom in whole `custom_unit`s.
+         * @enum {string}
+         */
+        GoalMetric: "body_weight" | "body_fat" | "lift_1rm" | "sessions_per_week" | "circumference" | "distance_time" | "custom";
+        /** @enum {string} */
+        GoalStatus: "active" | "achieved" | "abandoned";
+        GoalInput: {
+            kind: components["schemas"]["GoalKind"];
+            metric: components["schemas"]["GoalMetric"];
+            /**
+             * @description Which way is better. Inferred from the baseline and target when both are set.
+             * @enum {string}
+             */
+            direction?: "increase" | "decrease";
+            title: string;
+            /**
+             * Format: uuid
+             * @description Required for lift_1rm.
+             */
+            exercise_id?: string | null;
+            /** @description Required for circumference. */
+            site?: string | null;
+            /** @description Required for distance_time. */
+            distance_metres?: number | null;
+            custom_unit?: string;
+            baseline_value?: number | null;
+            target_value?: number | null;
+            /**
+             * @description The latest value, for a measure nothing else records (a run time,
+             *     a custom target). Measured goals leave it null; their progress
+             *     comes from the measurements, the log and attendance.
+             */
+            current_value?: number | null;
+            /** Format: date */
+            current_on?: string | null;
+            /**
+             * Format: date
+             * @description Defaults to today.
+             */
+            starts_on?: string;
+            /** Format: date */
+            target_date?: string | null;
+            status?: components["schemas"]["GoalStatus"];
+            notes?: string;
+            /** @description Removes the goal (a soft delete). */
+            deleted?: boolean;
+        };
+        Goal: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            client_id?: string;
+            kind?: components["schemas"]["GoalKind"];
+            metric?: components["schemas"]["GoalMetric"];
+            /** @enum {string} */
+            direction?: "increase" | "decrease";
+            title?: string;
+            /** Format: uuid */
+            exercise_id?: string | null;
+            site?: string | null;
+            distance_metres?: number | null;
+            custom_unit?: string;
+            baseline_value?: number | null;
+            target_value?: number | null;
+            current_value?: number | null;
+            /** Format: date */
+            current_on?: string | null;
+            /** Format: date */
+            starts_on?: string;
+            /** Format: date */
+            target_date?: string | null;
+            status?: components["schemas"]["GoalStatus"];
+            /** Format: date-time */
+            achieved_at?: string | null;
+            notes?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            server_seq?: number;
         };
         BiometricEntry: {
             /** Format: uuid */

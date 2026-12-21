@@ -57,6 +57,8 @@ export type OperationType =
   | 'client.create'
   | 'client.update'
   | 'biometrics.record'
+  | 'goal.save'
+  | 'goal.status'
   | 'session.book'
   | 'session.reschedule'
   | 'session.cancel'

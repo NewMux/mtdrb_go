@@ -58,6 +58,11 @@ func (h *Handler) Routes() http.Handler {
 
 		c.Get("/biometrics", h.listBiometrics)
 		c.Post("/biometrics", h.recordBiometrics)
+
+		c.Get("/goals", h.listGoals)
+		c.Put("/goals/{goalID}", h.saveGoal)
+		c.Post("/goals/{goalID}/status", h.setGoalStatus)
+		c.Delete("/goals/{goalID}", h.deleteGoal)
 	})
 
 	return r
@@ -567,6 +572,159 @@ func (h *Handler) listBiometrics(w http.ResponseWriter, r *http.Request) {
 			entries = []BiometricEntry{}
 		}
 		httpx.JSON(w, r, http.StatusOK, map[string]any{"entries": entries})
+		return nil
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Goals
+// ---------------------------------------------------------------------------
+
+// goalRequest is a goal as a device sends it: the same document over REST
+// and over sync (goal.save), so the two paths cannot drift apart.
+type goalRequest struct {
+	Kind           GoalKind    `json:"kind"`
+	Metric         GoalMetric  `json:"metric"`
+	Direction      string      `json:"direction"`
+	Title          string      `json:"title"`
+	ExerciseID     *ids.ID     `json:"exercise_id"`
+	Site           *string     `json:"site"`
+	DistanceMetres *int32      `json:"distance_metres"`
+	CustomUnit     string      `json:"custom_unit"`
+	BaselineValue  *int64      `json:"baseline_value"`
+	TargetValue    *int64      `json:"target_value"`
+	CurrentValue   *int64      `json:"current_value"`
+	CurrentOn      *dates.Date `json:"current_on"`
+	StartsOn       *dates.Date `json:"starts_on"`
+	TargetDate     *dates.Date `json:"target_date"`
+	Status         GoalStatus  `json:"status"`
+	Notes          string      `json:"notes"`
+	Deleted        bool        `json:"deleted"`
+}
+
+// GoalPayload is the goal.save operation's data: a goal request plus the
+// ids that a REST call carries in its path.
+type GoalPayload struct {
+	ID       ids.ID `json:"id"`
+	ClientID ids.ID `json:"client_id"`
+	goalRequest
+}
+
+// Input converts a payload to what SaveGoal takes.
+func (p GoalPayload) Input() GoalInput {
+	id := p.ID
+	return p.input(&id, p.ClientID)
+}
+
+func (r goalRequest) input(id *ids.ID, clientID ids.ID) GoalInput {
+	return GoalInput{
+		ID: id, ClientID: clientID, Kind: r.Kind, Metric: r.Metric, Direction: r.Direction,
+		Title: r.Title, ExerciseID: r.ExerciseID, Site: r.Site, DistanceMetres: r.DistanceMetres,
+		CustomUnit: r.CustomUnit, BaselineValue: r.BaselineValue, TargetValue: r.TargetValue,
+		CurrentValue: r.CurrentValue, CurrentOn: r.CurrentOn.TimePtr(),
+		StartsOn: r.StartsOn.OrElse(time.Time{}), TargetDate: r.TargetDate.TimePtr(),
+		Status: r.Status, Notes: r.Notes, Deleted: r.Deleted,
+	}
+}
+
+func (h *Handler) listGoals(w http.ResponseWriter, r *http.Request) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		goals, err := h.svc.GoalsFor(r.Context(), tx, clientID)
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, map[string]any{"goals": goals})
+		return nil
+	})
+}
+
+// saveGoal is a PUT to the goal's own id: the device mints the id, so the
+// same request sent twice is the same goal, not two.
+func (h *Handler) saveGoal(w http.ResponseWriter, r *http.Request) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	goalID, err := pathID(r, "goalID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	var req goalRequest
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+		goal, err := h.svc.SaveGoal(r.Context(), tx, tenantID, req.input(&goalID, clientID))
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, goal)
+		return nil
+	})
+}
+
+// clientGoal reads a goal and checks it is the path's client's, so a goal id
+// cannot be reached through another client's URL.
+func (h *Handler) clientGoal(r *http.Request, tx pgx.Tx) (Goal, error) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		return Goal{}, err
+	}
+	goalID, err := pathID(r, "goalID")
+	if err != nil {
+		return Goal{}, err
+	}
+	goal, err := h.svc.GetGoal(r.Context(), tx, goalID)
+	if err != nil {
+		return Goal{}, err
+	}
+	if goal.ClientID != clientID {
+		return Goal{}, errs.NotFound("goal")
+	}
+	return goal, nil
+}
+
+func (h *Handler) setGoalStatus(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Status     GoalStatus  `json:"status"`
+		AchievedOn *dates.Date `json:"achieved_on"`
+	}
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		goal, err := h.clientGoal(r, tx)
+		if err != nil {
+			return err
+		}
+		updated, err := h.svc.SetGoalStatus(r.Context(), tx, goal.ID, req.Status, req.AchievedOn.TimePtr())
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, updated)
+		return nil
+	})
+}
+
+func (h *Handler) deleteGoal(w http.ResponseWriter, r *http.Request) {
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		goal, err := h.clientGoal(r, tx)
+		if err != nil {
+			return err
+		}
+		if err := h.svc.DeleteGoal(r.Context(), tx, goal.ID); err != nil {
+			return err
+		}
+		httpx.NoContent(w, r)
 		return nil
 	})
 }

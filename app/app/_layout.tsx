@@ -131,6 +131,7 @@ function Shell() {
         <Stack.Screen name="client/[id]" options={{ title: '' }} />
         <Stack.Screen name="client/new" options={{ title: 'New Client', ...sheet }} />
         <Stack.Screen name="client/pick" options={{ title: 'Choose Client', ...sheet }} />
+        <Stack.Screen name="client/goal" options={{ title: 'Goal', ...sheet }} />
         <Stack.Screen name="workout/[id]" options={{ title: 'Workout' }} />
         <Stack.Screen name="workout/summary" options={{ title: 'Summary', ...sheet, headerShown: false }} />
         <Stack.Screen name="sell-package" options={{ title: 'Sell a Package', ...sheet }} />

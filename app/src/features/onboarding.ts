@@ -356,15 +356,19 @@ async function any(db: Database, sql: string): Promise<boolean> {
  * The first week of a practice, as six things done or not, read from the
  * local mirror so it is right offline and moves the moment the trainer acts.
  *
- * A goal is the "Goal:" line the new-client form writes into the coach notes,
- * until goals are records of their own. A shared invoice is remembered by the
+ * A goal is a client_goals record. A client added before goals were records
+ * carries theirs as a "Goal:" line in the coach notes, and that still counts:
+ * the trainer did set one. A shared invoice is remembered by the
  * device that shared it: the share token never reaches a device (it is the
  * secret behind the link), so the mirror cannot tell.
  */
 export async function setupChecklist(db: Database): Promise<Checklist> {
   const done: Record<ChecklistKey, boolean> = {
     client: await any(db, `SELECT 1 FROM clients WHERE deleted_at IS NULL LIMIT 1`),
-    goal: await any(db, `SELECT 1 FROM clients WHERE deleted_at IS NULL AND notes LIKE '%Goal:%' LIMIT 1`),
+    goal: await any(db, `SELECT 1 FROM client_goals g JOIN clients c ON c.id = g.client_id
+                          WHERE g.deleted_at IS NULL AND c.deleted_at IS NULL
+                         UNION ALL
+                         SELECT 1 FROM clients WHERE deleted_at IS NULL AND notes LIKE '%Goal:%' LIMIT 1`),
     programme: await any(db, `SELECT 1 FROM program_assignments WHERE coalesce(status, 'active') != 'cancelled' LIMIT 1`),
     booking: await any(db, `SELECT 1 FROM sessions WHERE coalesce(status, 'scheduled') != 'cancelled' LIMIT 1`),
     package: await any(db, `SELECT 1 FROM packages LIMIT 1`),

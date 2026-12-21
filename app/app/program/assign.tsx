@@ -5,13 +5,20 @@
  * looking for a programme — so it lists whichever side is missing.
  * Assigning replaces whatever the client was following; a client follows one
  * plan at a time.
+ *
+ * With a client chosen, the starter programmes that suit their goals are
+ * offered first (fat loss for a weight-loss goal, Engine Builder for a run).
+ * Offered, never chosen for them: a template is copied into the trainer's
+ * programmes only when it is the one they assign.
  */
 
 import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
-import { assignProgram, listPrograms } from '@/features/programs';
+import { listGoals, suggestedTemplates } from '@/features/goals';
+import { assignProgram, copyTemplate, listPrograms } from '@/features/programs';
+import { useT } from '@/i18n';
 import { rosterOverview } from '@/features/queries';
 import { useApp, useQuery } from '@/state/app';
 import { Avatar, Body, Button, EmptyState, ListRow, Section, Segmented, T, tap } from '@/ui/components';
@@ -27,7 +34,9 @@ export default function AssignScreen() {
   const params = useLocalSearchParams<{ program?: string; client?: string }>();
   const { db, touch, syncNow } = useApp();
   const router = useRouter();
+  const { t } = useT();
   const [programId, setProgramId] = useState(params.program ?? null);
+  const [templateKey, setTemplateKey] = useState<string | null>(null);
   const [clientId, setClientId] = useState(params.client ?? null);
   const [start, setStart] = useState<'today' | 'monday'>('today');
   const [busy, setBusy] = useState(false);
@@ -35,13 +44,21 @@ export default function AssignScreen() {
   const programs = useQuery((d) => listPrograms(d), []);
   const clients = useQuery((d) => rosterOverview(d), []);
 
+  const goals = useQuery((d) => (clientId ? listGoals(d, clientId) : Promise.resolve([])), [clientId]);
+  const activeGoals = (goals.data ?? []).filter((g) => g.status === 'active');
+  const suggestions = params.program ? [] : suggestedTemplates(activeGoals.map((g) => g.kind)).slice(0, 3);
+  const template = suggestions.find((x) => x.key === templateKey);
+
   const program = (programs.data ?? []).find((p) => p.id === programId);
   const client = (clients.data ?? []).find((c) => c.id === clientId);
 
   const assign = async () => {
-    if (!db || !programId || !clientId) return;
+    if (!db || (!programId && !template) || !clientId) return;
     setBusy(true);
-    await assignProgram(db, programId, clientId, start === 'today' ? new Date() : nextMonday());
+    // A suggested template becomes one of the trainer's programmes only now,
+    // when it is the one being assigned.
+    const id = template ? (await copyTemplate(db, template)).id : programId!;
+    await assignProgram(db, id, clientId, start === 'today' ? new Date() : nextMonday());
     tap('success');
     touch();
     void syncNow();
@@ -53,6 +70,20 @@ export default function AssignScreen() {
     <>
       <Stack.Screen options={{ title: 'Assign Program' }} />
       <Body>
+        {suggestions.length > 0 ? (
+          <Section
+            title={t('goals.suggestedTitle')}
+            footer={t('goals.suggestedFooter', { goals: activeGoals.map((g) => g.title).join(', ') })}
+          >
+            {suggestions.map((x, i) => (
+              <ListRow key={x.key} first={i === 0} icon={x.icon} hue={x.hue} title={x.name}
+                subtitle={`${x.goal} · ${x.weeks} wk · ${x.daysPerWeek} days`}
+                accessory={x.key === templateKey ? 'check' : 'none'}
+                onPress={() => { setTemplateKey(x.key); setProgramId(null); }} />
+            ))}
+          </Section>
+        ) : null}
+
         {!params.program ? (
           <Section title="Program">
             {(programs.data ?? []).length === 0 ? (
@@ -60,7 +91,7 @@ export default function AssignScreen() {
             ) : (programs.data ?? []).map((p, i) => (
               <ListRow key={p.id} first={i === 0} icon="programs" hue="tint" title={p.name}
                 subtitle={`${p.weeks} wk · ${p.days} days`} accessory={p.id === programId ? 'check' : 'none'}
-                onPress={() => setProgramId(p.id)} />
+                onPress={() => { setProgramId(p.id); setTemplateKey(null); }} />
             ))}
           </Section>
         ) : null}
@@ -80,10 +111,10 @@ export default function AssignScreen() {
         </Section>
 
         <View style={{ paddingHorizontal: space.lg, marginTop: space.xl, gap: space.sm }}>
-          {program && client ? (
-            <T variant="subhead" tone="label2" align="center">{client.fullName} → {program.name}</T>
+          {(program || template) && client ? (
+            <T variant="subhead" tone="label2" align="center">{client.fullName} → {program?.name ?? template?.name}</T>
           ) : null}
-          <Button label="Assign" variant="filled" full busy={busy} disabled={!programId || !clientId} onPress={() => { void assign(); }} />
+          <Button label="Assign" variant="filled" full busy={busy} disabled={(!programId && !template) || !clientId} onPress={() => { void assign(); }} />
         </View>
       </Body>
     </>

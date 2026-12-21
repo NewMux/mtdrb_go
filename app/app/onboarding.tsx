@@ -25,6 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Settings } from '@/api/account';
 import { createClient } from '@/features/actions';
+import { quickGoal, saveGoal, type GoalKind } from '@/features/goals';
 import {
   defaultVatRate, defaultWeekStart, finishSetup, flushSetup, formatIban, leviesVat, loadDraft, queueSetup,
   saveDraft, savedStep, saveStep, SETUP_STEPS, validIban, validTrn, type SetupStep,
@@ -39,6 +40,7 @@ import {
   Spacer, T, ToggleRow, VStack,
 } from '@/ui/components';
 import { currencyExponent, moneyInput, parseMoney, parseReps } from '@/ui/format';
+import { KindGrid } from '@/ui/goals';
 import type { IconName } from '@/ui/icon';
 import { space, useTheme, type Hue } from '@/ui/theme';
 
@@ -80,8 +82,12 @@ interface Draft {
   instructions: string;
   clientName: string;
   clientPhone: string;
+  /** A goal kind (lose_weight…), or a trainer's own words from an older draft. */
   clientGoal: string;
 }
+
+/** The goals a first client usually has: six cards fit the last page of the wizard. */
+const WIZARD_GOALS: GoalKind[] = ['lose_weight', 'gain_muscle', 'get_stronger', 'endurance', 'general_health', 'rehab'];
 
 /** A working week to start from: 06:00 to 20:00, the country's weekdays. */
 function defaultHours(weekStart: number): Record<string, Interval> {
@@ -305,10 +311,12 @@ export default function OnboardingScreen() {
     try {
       // Offline-first like any other client: queued now, sent with the rest.
       if (withClient && draft.clientName.trim() !== '') {
-        await createClient(db, draft.clientName.trim(), {
+        const clientId = await createClient(db, draft.clientName.trim(), {
           phone: draft.clientPhone.trim() || undefined,
-          notes: draft.clientGoal.trim() ? `Goal: ${draft.clientGoal.trim()}` : '',
         });
+        // A goal with its kind only; the target is set on their profile.
+        const goal = quickGoal(draft.clientGoal, t);
+        if (goal) await saveGoal(db, { ...goal, clientId });
       }
       await finishSetup(db);
       touch();
@@ -552,8 +560,16 @@ export default function OnboardingScreen() {
               <Section footer={t('onboarding.client.offline')}>
                 <FieldRow first label={t('onboarding.client.name')} value={draft.clientName} onChangeText={(clientName) => set({ clientName })} autoCapitalize="words" />
                 <FieldRow label={t('onboarding.client.phone')} value={draft.clientPhone} onChangeText={(clientPhone) => set({ clientPhone })} keyboardType="phone-pad" autoCapitalize="none" />
-                <FieldRow label={t('onboarding.client.goal')} value={draft.clientGoal} onChangeText={(clientGoal) => set({ clientGoal })} placeholder={t('onboarding.client.goalPlaceholder')} />
               </Section>
+              <T variant="footnote" tone="label2" weight="600" style={{ marginHorizontal: space.xl, marginTop: space.xl, marginBottom: space.sm }}>
+                {t('onboarding.client.goal').toUpperCase()}
+              </T>
+              <KindGrid
+                kinds={WIZARD_GOALS}
+                value={WIZARD_GOALS.find((k) => k === draft.clientGoal) ?? null}
+                onChange={(kind) => set({ clientGoal: draft.clientGoal === kind ? '' : kind })}
+              />
+              <T variant="footnote" tone="label2" style={{ marginHorizontal: space.xl, marginTop: space.sm }}>{t('onboarding.client.goalHint')}</T>
               <Card style={{ marginHorizontal: space.lg, marginTop: space.xl }}>
                 <VStack gap={4}>
                   <T variant="headline">{t('onboarding.readyTitle')}</T>

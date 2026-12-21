@@ -946,6 +946,93 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BiometricEntry" }
 
+  /v1/clients/{clientID}/goals:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Clients]
+      summary: A client's goals
+      description: |
+        Active goals first, nearest deadline first, then the achieved and
+        abandoned ones. Progress is not stored and not returned: it is worked
+        out from the measurements, the lifting log and attendance wherever it
+        is shown, so it can never disagree with them.
+      responses:
+        "200":
+          description: Goals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  goals:
+                    type: array
+                    items: { $ref: "#/components/schemas/Goal" }
+
+  /v1/clients/{clientID}/goals/{goalID}:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: goalID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Clients]
+      summary: Create or replace a goal
+      description: |
+        An upsert at the id the device minted: the whole goal, last write
+        wins (ADR 0004). `status` applies only when the goal is new; later
+        it moves through the status endpoint, so an edit cannot reopen a goal
+        another device marked achieved. With `baseline_value` and
+        `target_value` both set, `direction` is taken from them. An id that
+        belongs to another practice is an `id_already_used` conflict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GoalInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Goal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Clients]
+      summary: Remove a goal entered by mistake
+      description: A soft delete, so devices hear about it on their next pull.
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/goals/{goalID}/status:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: goalID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Clients]
+      summary: Mark a goal achieved, abandoned or active again
+      description: |
+        Marking an achieved goal achieved again keeps the first `achieved_at`.
+        Any other status clears it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: "#/components/schemas/GoalStatus" }
+                achieved_on: { type: string, format: date, nullable: true }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Goal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/sessions:
     get:
       tags: [Scheduling]
@@ -2769,6 +2856,8 @@ components:
         - client.create
         - client.update
         - biometrics.record
+        - goal.save
+        - goal.status
         - session.book
         - session.reschedule
         - session.cancel
@@ -2808,6 +2897,11 @@ components:
 
         program.assign takes `id`, `program_id`, `client_id` and `starts_on`,
         and completes whatever programme the client was following.
+
+        goal.save carries a whole goal (`GoalInput`) with its device-minted
+        `id` and `client_id`; it is the same upsert as
+        PUT /v1/clients/{clientID}/goals/{goalID}, last write wins.
+        goal.status takes `goal_id`, `status` and an optional `achieved_on`.
 
     PushResult:
       type: object
@@ -2885,6 +2979,83 @@ components:
         id: { type: string, format: uuid }
         name: { type: string }
         colour: { type: string, nullable: true }
+
+    GoalKind:
+      type: string
+      enum: [lose_weight, gain_muscle, get_stronger, endurance, mobility, rehab,
+             general_health, sport_performance, custom]
+
+    GoalMetric:
+      type: string
+      enum: [body_weight, body_fat, lift_1rm, sessions_per_week, circumference,
+             distance_time, custom]
+      description: |
+        Decides the unit of every value on the goal: body_weight and lift_1rm
+        in grams (lift_1rm is estimated one-rep max on `exercise_id`),
+        body_fat in basis points (1550 is 15.50%), sessions_per_week as a
+        count, circumference in millimetres at `site`, distance_time in
+        seconds over `distance_metres`, custom in whole `custom_unit`s.
+
+    GoalStatus:
+      type: string
+      enum: [active, achieved, abandoned]
+
+    GoalInput:
+      type: object
+      required: [kind, metric, title]
+      properties:
+        kind: { $ref: "#/components/schemas/GoalKind" }
+        metric: { $ref: "#/components/schemas/GoalMetric" }
+        direction:
+          type: string
+          enum: [increase, decrease]
+          description: Which way is better. Inferred from the baseline and target when both are set.
+        title: { type: string, maxLength: 200 }
+        exercise_id: { type: string, format: uuid, nullable: true, description: Required for lift_1rm. }
+        site: { type: string, nullable: true, description: Required for circumference. }
+        distance_metres: { type: integer, nullable: true, description: Required for distance_time. }
+        custom_unit: { type: string }
+        baseline_value: { type: integer, nullable: true }
+        target_value: { type: integer, nullable: true }
+        current_value:
+          type: integer
+          nullable: true
+          description: |
+            The latest value, for a measure nothing else records (a run time,
+            a custom target). Measured goals leave it null; their progress
+            comes from the measurements, the log and attendance.
+        current_on: { type: string, format: date, nullable: true }
+        starts_on: { type: string, format: date, description: Defaults to today. }
+        target_date: { type: string, format: date, nullable: true }
+        status: { $ref: "#/components/schemas/GoalStatus" }
+        notes: { type: string }
+        deleted: { type: boolean, description: Removes the goal (a soft delete). }
+
+    Goal:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/GoalKind" }
+        metric: { $ref: "#/components/schemas/GoalMetric" }
+        direction: { type: string, enum: [increase, decrease] }
+        title: { type: string }
+        exercise_id: { type: string, format: uuid, nullable: true }
+        site: { type: string, nullable: true }
+        distance_metres: { type: integer, nullable: true }
+        custom_unit: { type: string }
+        baseline_value: { type: integer, nullable: true }
+        target_value: { type: integer, nullable: true }
+        current_value: { type: integer, nullable: true }
+        current_on: { type: string, format: date, nullable: true }
+        starts_on: { type: string, format: date }
+        target_date: { type: string, format: date, nullable: true }
+        status: { $ref: "#/components/schemas/GoalStatus" }
+        achieved_at: { type: string, format: date-time, nullable: true }
+        notes: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        server_seq: { type: integer, format: int64 }
 
     BiometricEntry:
       type: object

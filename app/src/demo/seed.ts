@@ -13,7 +13,9 @@
  *
  * The history is shaped to make each screen worth looking at: a busy week on
  * the calendar, six weeks of lifts that trend upward, body weight coming down,
- * six months of payments, someone running out of sessions, someone gone quiet.
+ * six months of payments, someone running out of sessions, someone gone quiet,
+ * and goals in every state: on track, behind with a deadline close, reached
+ * and waiting to be celebrated, achieved last month.
  */
 
 import type { Database } from '@/db/types';
@@ -52,13 +54,13 @@ interface Person {
 }
 
 const PEOPLE: Person[] = [
-  { name: 'Dana Rivers', phone: '+353871234501', hour: 7, days: [1, 3, 5], packSize: 20, creditsLeft: 12, owes: false, lastSeen: 2, squat: 80, bench: 55, weight: 72, template: 'strength-5x5', notes: 'Goal: 100 kg squat by March. Loves heavy days.' },
-  { name: 'Morgan Hale', phone: '+353871234502', hour: 9, days: [2, 4], packSize: 10, creditsLeft: 2, owes: true, lastSeen: 3, squat: 60, bench: 40, weight: 88, template: 'foundations', notes: 'Goal: lose 8 kg for the wedding in June. Left knee — no deep lunges.' },
+  { name: 'Dana Rivers', phone: '+353871234501', hour: 7, days: [1, 3, 5], packSize: 20, creditsLeft: 12, owes: false, lastSeen: 2, squat: 80, bench: 55, weight: 72, template: 'strength-5x5', notes: 'Loves heavy days. Competing in a novice meet in the spring.' },
+  { name: 'Morgan Hale', phone: '+353871234502', hour: 9, days: [2, 4], packSize: 10, creditsLeft: 2, owes: true, lastSeen: 3, squat: 60, bench: 40, weight: 88, template: 'foundations', notes: 'Getting married soon. Left knee — no deep lunges.' },
   { name: 'Priya Raman', phone: '+353871234503', hour: 17, days: [1, 4], packSize: 10, creditsLeft: 0, owes: true, lastSeen: 4, squat: 50, bench: 32, weight: 61, template: 'glutes', notes: 'Runner. Building strength for a marathon block.' },
   { name: 'Leo Martins', phone: '+353871234504', hour: 12, days: [2, 5], packSize: 10, creditsLeft: 6, owes: false, lastSeen: 1, squat: 110, bench: 85, weight: 84, template: 'upper-lower', notes: 'Experienced lifter. Wants size — eat more!' },
   { name: 'Aisha Kone', phone: '+353871234505', hour: 18, days: [3], packSize: 5, creditsLeft: 4, owes: false, lastSeen: 6, squat: 40, bench: 25, weight: 66, notes: 'New this month. Nervous about the gym — keep it fun.' },
   { name: "Tom O'Brien", phone: '+353871234506', hour: 8, days: [], packSize: 10, creditsLeft: 3, owes: false, lastSeen: 23, squat: 90, bench: 70, weight: 95, notes: 'Travels for work. Has gone quiet — check in.' },
-  { name: 'Sofia Lindqvist', phone: '+353871234507', hour: 10, days: [1, 3], packSize: 20, creditsLeft: 15, owes: false, lastSeen: 5, squat: 55, bench: 35, weight: 58, template: 'mobility', notes: 'Desk job, tight hips. Goal: pain-free running.' },
+  { name: 'Sofia Lindqvist', phone: '+353871234507', hour: 10, days: [1, 3], packSize: 20, creditsLeft: 15, owes: false, lastSeen: 5, squat: 55, bench: 35, weight: 58, template: 'mobility', notes: 'Desk job, tight hips. Wants to run pain-free again.' },
   { name: 'Jamal Wright', phone: '+353871234508', hour: 16, days: [5], packSize: 10, creditsLeft: 1, owes: false, lastSeen: 7, squat: 100, bench: 75, weight: 79, template: 'power', notes: 'Plays rugby. In-season — keep volume moderate.' },
 ];
 
@@ -94,7 +96,11 @@ export async function seedDemo(db: Database): Promise<void> {
   );
 
   const existing = await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM clients');
-  if ((existing?.n ?? 0) > 0) return;
+  if ((existing?.n ?? 0) > 0) {
+    // A browser seeded before goals existed gains them too.
+    await seedGoals(db);
+    return;
+  }
 
   const now = new Date();
   const at = (offsetDays: number, hour = 9, minute = 0) => {
@@ -321,6 +327,70 @@ export async function seedDemo(db: Database): Promise<void> {
         `INSERT INTO session_attendees (id, session_id, client_id, status, credits_charged, notes, created_at, updated_at)
          VALUES (?, ?, ?, 'scheduled', 0, '', ?, ?)`,
         [newId(), duo, p.id, iso(now), iso(now)],
+      );
+    }
+  });
+
+  await seedGoals(db);
+}
+
+/**
+ * Goals for the demo practice, set against the history above so each card
+ * has something true to say: Dana's squat is on track, Morgan's wedding is
+ * close and the scale is behind, Sofia is training as often as she meant to
+ * (a goal reached, waiting to be marked), Priya's 5 km time is a result the
+ * trainer types in, and Dana's first squat target was achieved last month.
+ *
+ * Idempotent: does nothing once any goal exists.
+ */
+export async function seedGoals(db: Database): Promise<void> {
+  const any = await db.selectOne('SELECT 1 FROM client_goals LIMIT 1');
+  if (any) return;
+  const clients = new Map((await db.select<{ id: string; full_name: string }>('SELECT id, full_name FROM clients'))
+    .map((c) => [c.full_name, c.id]));
+  const squat = await db.selectOne<{ id: string }>(`SELECT id FROM exercises WHERE name = 'Back Squat'`);
+  const now = new Date();
+  const day = (offset: number) => localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset));
+  const stamp = (offset: number) => new Date(now.getTime() + offset * 86_400_000).toISOString();
+
+  const goals: {
+    client: string; kind: string; metric: string; direction: string; title: string;
+    exercise?: string | null; distance?: number; baseline?: number | null; target?: number | null;
+    current?: number; currentOn?: string; starts: number; due?: number | null;
+    status?: string; achieved?: number; notes?: string;
+  }[] = [
+    { client: 'Dana Rivers', kind: 'get_stronger', metric: 'lift_1rm', direction: 'increase', title: 'Back Squat 115 kg',
+      exercise: squat?.id ?? null, target: 115_000, starts: -30, due: 40, notes: 'Novice meet in the spring.' },
+    { client: 'Dana Rivers', kind: 'get_stronger', metric: 'lift_1rm', direction: 'increase', title: 'Back Squat 95 kg',
+      exercise: squat?.id ?? null, target: 95_000, starts: -120, due: -40, status: 'achieved', achieved: -38 },
+    { client: 'Morgan Hale', kind: 'lose_weight', metric: 'body_weight', direction: 'decrease', title: 'Lose 8 kg',
+      baseline: 88_000, target: 80_000, starts: -90, due: 10, notes: 'For the wedding.' },
+    { client: 'Leo Martins', kind: 'gain_muscle', metric: 'body_weight', direction: 'increase', title: 'Gain 4 kg',
+      baseline: 84_000, target: 88_000, starts: -90, due: 60 },
+    { client: 'Sofia Lindqvist', kind: 'mobility', metric: 'sessions_per_week', direction: 'increase', title: 'Train twice a week',
+      target: 2, starts: -40, due: null, notes: 'Hips first, then back to running.' },
+    { client: 'Priya Raman', kind: 'endurance', metric: 'distance_time', direction: 'decrease', title: '5 km under 27:30',
+      distance: 5000, baseline: 1920, target: 1650, current: 1750, currentOn: day(-6), starts: -60, due: 30 },
+    { client: 'Aisha Kone', kind: 'general_health', metric: 'sessions_per_week', direction: 'increase', title: 'Train twice a week',
+      target: 2, starts: -20, due: null },
+  ];
+
+  await db.transaction(async () => {
+    for (const g of goals) {
+      const clientId = clients.get(g.client);
+      if (!clientId || (g.metric === 'lift_1rm' && !g.exercise)) continue;
+      await db.execute(
+        `INSERT INTO client_goals
+           (id, client_id, kind, metric, direction, title, exercise_id, site, distance_metres, custom_unit,
+            baseline_value, target_value, current_value, current_on, starts_on, target_date, status,
+            achieved_at, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          newId(), clientId, g.kind, g.metric, g.direction, g.title, g.exercise ?? null, g.distance ?? null,
+          g.baseline ?? null, g.target ?? null, g.current ?? null, g.currentOn ?? null,
+          day(g.starts), g.due === null || g.due === undefined ? null : day(g.due), g.status ?? 'active',
+          g.achieved !== undefined ? stamp(g.achieved) : null, g.notes ?? '', stamp(g.starts), stamp(g.starts),
+        ],
       );
     }
   });

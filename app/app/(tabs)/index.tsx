@@ -361,9 +361,11 @@ const TIP_LIMIT = 4;
 
 const NUDGE_ICON: Record<Nudge['kind'], IconName> = {
   renew: 'cart', overdue: 'invoice', inactive: 'message', unmarked: 'checkCircle', clearance: 'shield',
+  goal_reached: 'trophy', goal_behind: 'target',
 };
 const NUDGE_HUE: Record<Nudge['kind'], Hue> = {
   renew: 'orange', overdue: 'red', inactive: 'indigo', unmarked: 'green', clearance: 'pink',
+  goal_reached: 'green', goal_behind: 'orange',
 };
 
 function minutes(start: string, end: string): string {

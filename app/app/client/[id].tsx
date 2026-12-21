@@ -14,6 +14,9 @@ import { Linking, Pressable, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { recordBiometrics, reversePayment, updateClient } from '@/features/actions';
+import {
+  deleteGoal, goalsWithProgress, isManual, listGoals, setGoalStatus, type GoalWithProgress,
+} from '@/features/goals';
 import { adherence, clientFlags, liftRecords, type LiftRecord } from '@/features/insights';
 import { MESSAGE_TEMPLATES, sendMessage } from '@/features/messages';
 import { nextSession } from '@/features/programs';
@@ -23,12 +26,14 @@ import {
 } from '@/features/queries';
 import { upcomingFor } from '@/features/scheduling';
 import { openOrStartWorkout } from '@/features/workflow';
+import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import { LineChart, Ring, Sparkline } from '@/ui/charts';
 import {
   Avatar, Banner, Body, Button, Card, EmptyState, Field, HStack, IconTile, ListRow, NumberField,
   ProgressBar, Section, Segmented, Spacer, T, Tag, tap, VStack,
 } from '@/ui/components';
+import { GoalCard } from '@/ui/goals';
 import { Icon, type IconName } from '@/ui/icon';
 import { ActionSheet } from '@/ui/sheet';
 import {
@@ -43,8 +48,13 @@ export default function ClientScreen() {
   const { db, account, touch, syncNow, prefs } = useApp();
   const router = useRouter();
   const s = useStyles();
+  const { c } = useTheme();
   const [tab, setTab] = useState<Tab>('overview');
   const [messaging, setMessaging] = useState<'pick' | 'whatsapp' | 'sms' | null>(null);
+  const { t } = useT();
+  const [goalMenu, setGoalMenu] = useState<GoalWithProgress | null>(null);
+  const [celebrating, setCelebrating] = useState<GoalWithProgress | null>(null);
+  const [deleting, setDeleting] = useState<GoalWithProgress | null>(null);
 
   const client = useQuery((d) => clientDetail(d, id), [id]);
   const plan = useQuery((d) => nextSession(d, id), [id]);
@@ -53,10 +63,11 @@ export default function ClientScreen() {
   const stick = useQuery((d) => adherence(d, id), [id]);
   const packs = useQuery((d) => clientPackages(d, id), [id]);
   const invoices = useQuery((d) => outstandingInvoices(d, id), [id]);
+  const goals = useQuery((d) => goalsWithProgress(d, id), [id]);
 
   const reload = useCallback(() => {
-    client.reload(); plan.reload(); upcoming.reload(); flags.reload(); stick.reload(); packs.reload(); invoices.reload();
-  }, [client.reload, plan.reload, upcoming.reload, flags.reload, stick.reload, packs.reload, invoices.reload]);
+    client.reload(); plan.reload(); upcoming.reload(); flags.reload(); stick.reload(); packs.reload(); invoices.reload(); goals.reload();
+  }, [client.reload, plan.reload, upcoming.reload, flags.reload, stick.reload, packs.reload, invoices.reload, goals.reload]);
   useFocusEffect(useCallback(() => { reload(); }, [reload]));
 
   const profile = client.data;
@@ -81,7 +92,27 @@ export default function ClientScreen() {
   const activePack = (packs.data ?? []).find((p) => p.status === 'active' || p.status === 'exhausted');
   const firstName = profile.fullName.split(' ')[0] ?? profile.fullName;
 
+  const activeGoals = (goals.data ?? []).filter((g) => g.status === 'active');
+  const pastGoals = (goals.data ?? []).filter((g) => g.status !== 'active');
+  // The goal worth congratulating them on: one just reached, or the latest achieved.
+  const celebrated = celebrating
+    ?? activeGoals.find((g) => g.progress.pace === 'reached')
+    ?? pastGoals.find((g) => g.status === 'achieved')
+    ?? null;
+
+  const openGoal = (goal?: GoalWithProgress) => router.push({
+    pathname: '/client/goal', params: goal ? { client: profile.id, goal: goal.id } : { client: profile.id },
+  });
+  const changeGoal = async (goal: GoalWithProgress, status: 'achieved' | 'abandoned' | 'active') => {
+    if (!db) return;
+    await setGoalStatus(db, goal.id, status);
+    tap(status === 'achieved' ? 'success' : 'light');
+    touch(); goals.reload(); void syncNow();
+    if (status === 'achieved') setTimeout(() => setCelebrating(goal), 300);
+  };
+
   const messageCtx = {
+    goalTitle: celebrated?.title ?? null,
     firstName,
     trainerName: (account?.display_name ?? '').split(' ')[0] || 'Your coach',
     creditsRemaining: profile.creditsRemaining,
@@ -173,6 +204,29 @@ export default function ClientScreen() {
               />
             ) : null}
 
+            <Section title={t('goals.title')} action={t('goals.add')} onAction={() => openGoal()} plain>
+              {activeGoals.length === 0 ? (
+                <Card>
+                  <EmptyState
+                    icon="target"
+                    hue="indigo"
+                    title={t('goals.emptyTitle')}
+                    message={t('goals.emptyMessage', { name: firstName })}
+                    action={t('goals.add')}
+                    onAction={() => openGoal()}
+                  />
+                </Card>
+              ) : (
+                <Card padded={false}>
+                  {activeGoals.map((g, i) => (
+                    <View key={g.id} style={i > 0 ? { borderTopWidth: 0.5, borderTopColor: c.separator } : undefined}>
+                      <GoalCard goal={g} units={prefs.units} onPress={() => setGoalMenu(g)} />
+                    </View>
+                  ))}
+                </Card>
+              )}
+            </Section>
+
             <Section title="Program" action={plan.data ? 'Change' : undefined} onAction={() => router.push({ pathname: '/program/assign', params: { client: profile.id } })} plain>
               {plan.data ? (
                 <Card>
@@ -230,6 +284,18 @@ export default function ClientScreen() {
               ))}
             </Section>
 
+            {pastGoals.length > 0 ? (
+              <Section title={t('goals.past')} plain>
+                <Card padded={false}>
+                  {pastGoals.map((g, i) => (
+                    <View key={g.id} style={i > 0 ? { borderTopWidth: 0.5, borderTopColor: c.separator } : undefined}>
+                      <GoalCard goal={g} units={prefs.units} onPress={() => setGoalMenu(g)} />
+                    </View>
+                  ))}
+                </Card>
+              </Section>
+            ) : null}
+
             <Notes clientId={profile.id} initial={profile.notes} onSaved={() => { touch(); void syncNow(); }} />
           </>
         ) : null}
@@ -261,11 +327,56 @@ export default function ClientScreen() {
         title="Choose a message"
         message="It opens ready to send — edit it first if you like."
         onClose={() => setMessaging(null)}
-        actions={MESSAGE_TEMPLATES.map((t) => {
-          const text = t.build(messageCtx);
+        actions={MESSAGE_TEMPLATES.filter((m) => m.key !== 'goal' || messageCtx.goalTitle).map((m) => {
+          const text = m.build(messageCtx);
           const channel = messaging === 'sms' ? 'sms' : 'whatsapp';
-          return { label: t.label, detail: text, onPress: () => { void sendMessage(channel, profile.phone, text); } };
+          return { label: m.label, detail: text, onPress: () => { void sendMessage(channel, profile.phone, text); } };
         })}
+      />
+
+      <ActionSheet
+        visible={goalMenu !== null}
+        title={goalMenu?.title}
+        onClose={() => setGoalMenu(null)}
+        actions={goalMenu ? [
+          ...(goalMenu.status === 'active' ? [
+            { label: t('goals.actions.achieved'), icon: 'trophy' as IconName, hue: 'green' as Hue, onPress: () => { void changeGoal(goalMenu, 'achieved'); } },
+            ...(isManual(goalMenu.metric) ? [{ label: t('goals.actions.update'), icon: 'edit' as IconName, onPress: () => openGoal(goalMenu) }] : []),
+            { label: t('goals.actions.edit'), icon: 'edit' as IconName, onPress: () => openGoal(goalMenu) },
+            { label: t('goals.actions.abandon'), icon: 'close' as IconName, onPress: () => { void changeGoal(goalMenu, 'abandoned'); } },
+          ] : [
+            ...(goalMenu.status === 'achieved' ? [{ label: t('goals.actions.celebrate'), icon: 'party' as IconName, hue: 'green' as Hue, onPress: () => setTimeout(() => setCelebrating(goalMenu), 250) }] : []),
+            { label: t('goals.actions.reopen'), icon: 'repeat' as IconName, onPress: () => { void changeGoal(goalMenu, 'active'); } },
+          ]),
+          { label: t('goals.actions.delete'), icon: 'trash' as IconName, destructive: true, onPress: () => setTimeout(() => setDeleting(goalMenu), 250) },
+        ] : []}
+      />
+      <ActionSheet
+        visible={deleting !== null}
+        title={t('goals.actions.delete')}
+        message={t('goals.deleteHint')}
+        onClose={() => setDeleting(null)}
+        actions={deleting ? [
+          { label: t('goals.actions.abandon'), icon: 'close', onPress: () => { void changeGoal(deleting, 'abandoned'); } },
+          { label: t('goals.actions.delete'), icon: 'trash', destructive: true, onPress: () => {
+            if (!db) return;
+            void deleteGoal(db, deleting).then(() => { touch(); goals.reload(); void syncNow(); });
+          } },
+        ] : []}
+      />
+      <ActionSheet
+        visible={celebrating !== null}
+        title={t('goals.celebrateTitle')}
+        message={celebrating ? t('goals.celebrateBody', { name: firstName, title: celebrating.title }) : undefined}
+        onClose={() => setCelebrating(null)}
+        actions={celebrating ? (['whatsapp', 'sms'] as const).map((channel) => {
+          const text = MESSAGE_TEMPLATES.find((m) => m.key === 'goal')!.build({ ...messageCtx, goalTitle: celebrating.title });
+          return {
+            label: channel === 'whatsapp' ? 'WhatsApp' : 'Text Message', icon: 'message' as IconName,
+            hue: (channel === 'whatsapp' ? 'green' : 'tint') as Hue, detail: text,
+            onPress: () => { void sendMessage(channel, profile.phone, text); },
+          };
+        }) : []}
       />
     </>
   );
@@ -392,6 +503,7 @@ function halfKg(grams: number): number {
 function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb' }) {
   const { db, touch, syncNow } = useApp();
   const history = useQuery((d) => biometricHistory(d, clientId, 24), [clientId]);
+  const goals = useQuery((d) => listGoals(d, clientId), [clientId]);
   const [adding, setAdding] = useState(false);
   const [weight, setWeight] = useState('');
   const [fat, setFat] = useState('');
@@ -401,6 +513,13 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
   const weights = chrono.filter((r) => r.weightGrams != null).map((r) => ({ label: shortDate(r.measuredOn), value: r.weightGrams! }));
   const fats = chrono.filter((r) => r.bodyFatBP != null).map((r) => ({ label: shortDate(r.measuredOn), value: r.bodyFatBP! }));
   const weightChange = weights.length > 1 ? weights[weights.length - 1]!.value - weights[0]!.value : null;
+  // Green is whichever way their goal points: down for a fat-loss client, up
+  // for one building muscle. Without a goal, down reads as progress, as most
+  // weigh-ins are about losing.
+  const active = (goals.data ?? []).filter((g) => g.status === 'active');
+  const weightGoal = active.find((g) => g.metric === 'body_weight');
+  const wantsGain = weightGoal ? weightGoal.direction === 'increase' : active.some((g) => g.kind === 'gain_muscle');
+  const goodChange = weightChange !== null && (wantsGain ? weightChange >= 0 : weightChange <= 0);
 
   const save = async () => {
     if (!db) return;
@@ -431,7 +550,7 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
             <>
               <LineChart data={weights} hue="tint" format={(v) => formatLoad(v, units)} />
               {weightChange !== null ? (
-                <T variant="footnote" weight="600" tone={weightChange <= 0 ? 'green' : 'orange'} style={{ marginTop: space.sm }}>
+                <T variant="footnote" weight="600" tone={goodChange ? 'green' : 'orange'} style={{ marginTop: space.sm }}>
                   {weightChange <= 0 ? '▼' : '▲'} {formatLoad(Math.abs(weightChange), units)} since {weights[0]!.label}
                 </T>
               ) : null}

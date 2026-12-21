@@ -12,13 +12,14 @@
 import type { Database } from '@/db/types';
 import { addLocalDays, localDay } from '@/lib/day';
 import { money } from '@/ui/format';
+import { goalAlerts } from './goals';
 import { lowBalanceClients, PAID_MINOR, STANDING_PAYMENT, type LowBalanceClient } from './queries';
 
 /* ─────────────────────────────── today ─────────────────────────────── */
 
 export interface Nudge {
   key: string;
-  kind: 'renew' | 'overdue' | 'inactive' | 'unmarked' | 'clearance';
+  kind: 'renew' | 'overdue' | 'inactive' | 'unmarked' | 'clearance' | 'goal_reached' | 'goal_behind';
   title: string;
   detail: string;
   clientId?: string;
@@ -100,6 +101,27 @@ export async function nudges(db: Database, threshold = 2, now = new Date()): Pro
       key: `clear-${c.id}`, kind: 'clearance', clientId: c.id,
       title: `${c.fullName} needs medical clearance`,
       detail: 'Their PAR-Q flagged something. Get sign-off before training hard.',
+    });
+  }
+
+  // Goals last: a reached goal is the good news of the day, and one slipping
+  // close to its date is worth a conversation before it is missed.
+  const goals = await goalAlerts(db, now);
+  for (const g of goals.reached.slice(0, 2)) {
+    out.push({
+      key: `goal-reached-${g.id}`, kind: 'goal_reached', clientId: g.clientId,
+      title: `${g.clientName} reached their goal`,
+      detail: `${g.title} — mark it achieved and send congratulations.`,
+    });
+  }
+  for (const g of goals.behind.slice(0, 2)) {
+    const days = g.progress.daysLeft ?? 0;
+    out.push({
+      key: `goal-behind-${g.id}`, kind: 'goal_behind', clientId: g.clientId,
+      title: days < 0
+        ? `${g.clientName}'s goal is ${-days} day${days === -1 ? '' : 's'} past its date`
+        : `${g.clientName}'s goal is due in ${days} day${days === 1 ? '' : 's'}`,
+      detail: `${g.title} is behind pace. Adjust the plan, or move the date together.`,
     });
   }
 

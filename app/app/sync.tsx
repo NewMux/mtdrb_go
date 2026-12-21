@@ -130,6 +130,13 @@ function describeOperation(entry: OutboxEntry): string {
     case 'client.create': return 'Adding a client';
     case 'client.update': return 'Updating a client';
     case 'biometrics.record': return 'Recording a measurement';
+    case 'goal.save':
+      return entry.data.deleted
+        ? `Deleting the goal "${String(entry.data.title ?? '')}"`
+        : `Saving the goal "${String(entry.data.title ?? '')}"`;
+    case 'goal.status':
+      return entry.data.status === 'achieved' ? 'Marking a goal achieved'
+        : entry.data.status === 'abandoned' ? 'Abandoning a goal' : 'Reopening a goal';
     case 'session.book': return 'Booking a session — the slot may clash with another';
     case 'session.reschedule': return 'Moving a session';
     case 'session.cancel': return 'Cancelling a session';

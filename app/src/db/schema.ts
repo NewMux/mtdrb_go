@@ -15,6 +15,7 @@
 export const SYNC_TABLES = [
   'clients',
   'biometric_entries',
+  'client_goals',
   'parq_responses',
   'waiver_signatures',
   'packages',
@@ -294,6 +295,30 @@ export const UPGRADES: SchemaUpgrade[] = [
       `CREATE INDEX IF NOT EXISTS attendees_client_idx ON session_attendees (client_id)`,
     ],
     resync: ['programs'],
+  },
+  {
+    // What each client is working towards. Values are integers in the
+    // metric's unit (grams, basis points, millimetres, seconds, sessions),
+    // as on the server; progress is worked out on read (features/goals.ts).
+    //
+    // A device on an older app pulled this collection before it had the
+    // table, dropped every row and moved its cursor past them.
+    version: 6,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS client_goals (
+         id TEXT PRIMARY KEY NOT NULL, client_id TEXT NOT NULL,
+         kind TEXT NOT NULL, metric TEXT NOT NULL, direction TEXT NOT NULL,
+         title TEXT NOT NULL, exercise_id TEXT, site TEXT, distance_metres INTEGER,
+         custom_unit TEXT NOT NULL DEFAULT '',
+         baseline_value INTEGER, target_value INTEGER, current_value INTEGER, current_on TEXT,
+         starts_on TEXT NOT NULL, target_date TEXT,
+         status TEXT NOT NULL DEFAULT 'active', achieved_at TEXT,
+         notes TEXT NOT NULL DEFAULT '',
+         created_at TEXT, updated_at TEXT, deleted_at TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS client_goals_client_idx ON client_goals (client_id, status)`,
+    ],
+    resync: ['client_goals'],
   },
 ];
 

@@ -15,6 +15,8 @@ export interface MessageContext {
   creditsRemaining: number;
   nextSession?: string | null;
   owed?: string | null;
+  /** A goal just reached, for the congratulations message. */
+  goalTitle?: string | null;
 }
 
 export interface MessageTemplate {
@@ -47,6 +49,13 @@ export const MESSAGE_TEMPLATES: MessageTemplate[] = [
     key: 'invoice',
     label: 'Payment reminder',
     build: (c) => `Hi ${c.firstName}, a friendly reminder that ${c.owed ?? 'your invoice'} is still outstanding. The payment details are on the invoice link I sent. Thanks! — ${c.trainerName}`,
+  },
+  {
+    key: 'goal',
+    label: 'Goal reached',
+    build: (c) => c.goalTitle
+      ? `Hi ${c.firstName}! You did it — "${c.goalTitle}" is done. All that work paid off. So proud of you. Let's set the next one! — ${c.trainerName}`
+      : `Hi ${c.firstName}! You hit your goal — all that work paid off. Let's set the next one! — ${c.trainerName}`,
   },
   {
     key: 'progress',
