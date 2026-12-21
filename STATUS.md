@@ -123,7 +123,10 @@ and the dashboard). Migration `20261001090000_sync_integrity`.
   a null structure wiped the programme on its first rename. The app now sends
   `removed_ids` (worked out from the structure it last held, accumulated
   across saves folded into one queued operation) and the server deletes
-  exactly those, keeping anything else it holds. An older app's
+  exactly those, keeping anything else it holds. A folded save takes a fresh
+  operation id (keeping its place in the queue), because the server answers
+  an id it has already applied without applying it again: reusing it would
+  drop an edit made while the first save was in flight. An older app's
   whole-document save still prunes, except that an empty document over a
   programme with blocks is a `stale_program` conflict.
 - **Attendance on a cancelled session is refused** (`session_cancelled`); it

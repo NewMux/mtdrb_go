@@ -289,9 +289,14 @@ export async function saveProgram(db: Database, input: ProgramDoc): Promise<void
   };
 
   if (queued) {
+    // The folded save takes a new operation id while keeping its row, and so
+    // its place in the queue. The old id may already have reached the server
+    // (a push in flight, or one whose acknowledgement was lost), and the
+    // server answers a known id with its first result without applying it
+    // again: kept, this edit would be acknowledged and silently dropped.
     await db.transaction(async () => {
       await writeLocal();
-      await db.execute(`UPDATE outbox SET data = ? WHERE id = ?`, [JSON.stringify(data), queued.id]);
+      await db.execute(`UPDATE outbox SET id = ?, data = ? WHERE id = ?`, [newId(), JSON.stringify(data), queued.id]);
     });
     return;
   }

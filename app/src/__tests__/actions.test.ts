@@ -101,6 +101,23 @@ describe('actions', () => {
       'SELECT reversed_by FROM payments WHERE id = ?', ['pay1'],
     );
     expect(row?.reversed_by).toBe(op?.data.id);
+    // Nothing else was paid on it, so the invoice is owed in full again.
+    const invoice = await db.selectOne<{ status: string }>('SELECT status FROM invoices WHERE id = ?', ['i1']);
+    expect(invoice?.status).toBe('issued');
+  });
+
+  it('puts a settled invoice back on the chase list when one of its payments is reversed', async () => {
+    await db.execute(`INSERT INTO invoices (id, client_id, number, status, currency, total_minor, settled_at)
+      VALUES ('i1','c1','2026-001','settled','EUR',50000,'2026-05-02T10:00:00Z')`);
+    await db.execute(`INSERT INTO payments (id, invoice_id, client_id, amount_minor, received_on)
+      VALUES ('pay1','i1','c1',30000,'2026-05-01'), ('pay2','i1','c1',20000,'2026-05-02')`);
+
+    await reversePayment(db, 'pay2');
+
+    const invoice = await db.selectOne<{ status: string; settled_at: string | null }>(
+      'SELECT status, settled_at FROM invoices WHERE id = ?', ['i1'],
+    );
+    expect(invoice).toEqual({ status: 'partially_paid', settled_at: null });
   });
 
   it('overwrites a set rather than adding a second one at the same index', async () => {

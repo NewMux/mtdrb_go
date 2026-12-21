@@ -60,6 +60,27 @@ describe('programmes', () => {
     expect(queued[0]?.data.name).toBe('Final');
   });
 
+  it('gives a folded save a new operation id, so a sent one cannot swallow it', async () => {
+    // The server answers an operation id it has already applied with its
+    // first result. If the first save reached it (its acknowledgement lost,
+    // or the push still in flight), the folded edit must not reuse that id.
+    const doc = emptyProgram('Draft');
+    await saveProgram(db, doc);
+    const [first] = await outbox.pending(db);
+    await saveProgram(db, { ...doc, name: 'Final' });
+
+    const [folded] = await outbox.pending(db);
+    expect(folded?.id).not.toBe(first?.id);
+    expect(folded?.data.name).toBe('Final');
+
+    // The push that carried the first id comes back applied: the folded save
+    // is still waiting to be sent.
+    await outbox.markSent(db, [first!.id]);
+    const left = await outbox.pending(db);
+    expect(left).toHaveLength(1);
+    expect(left[0]?.data.name).toBe('Final');
+  });
+
   it('tells the server exactly what was removed, across folded saves', async () => {
     const doc = emptyProgram('Strength');
     const dayA = { ...newDay('Day A', 0), prescriptions: [newPrescription('e1', 'Back Squat', 0)] };

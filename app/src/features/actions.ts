@@ -16,7 +16,7 @@
 import type { Database } from '@/db/types';
 import type { AttendanceStatus, OperationType, PaymentInstrument } from '@/api/types';
 import { enqueue } from '@/sync/outbox';
-import { previousSets } from './queries';
+import { PAID_MINOR, previousSets } from './queries';
 import { newId } from '@/lib/id';
 
 /** Queues an operation and applies its local effect in one transaction. */
@@ -274,6 +274,19 @@ export async function reversePayment(
       await db.execute(
         `UPDATE payments SET reversed_by = ? WHERE id = ? AND reversed_by IS NULL`,
         [reversalId, paymentId],
+      );
+      // The invoice is owed again at once, worked out as the server's
+      // recomputeInvoiceStatus does, so it is back on the chase list before
+      // the sync answers rather than still reading "paid".
+      await db.execute(
+        `UPDATE invoices AS i
+            SET status = CASE WHEN ${PAID_MINOR} >= i.total_minor THEN 'settled'
+                              WHEN ${PAID_MINOR} > 0 THEN 'partially_paid'
+                              ELSE 'issued' END,
+                settled_at = CASE WHEN ${PAID_MINOR} >= i.total_minor THEN i.settled_at ELSE NULL END
+          WHERE i.id = (SELECT invoice_id FROM payments WHERE id = ?)
+            AND i.status IN ('settled', 'partially_paid')`,
+        [paymentId],
       );
     },
   );
