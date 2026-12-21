@@ -12,6 +12,7 @@ import type { PracticeProfile } from '@/features/settings';
 import { zoneCity, zoneOffset } from '@/features/timezones';
 import { useT } from '@/i18n';
 import { FieldRow, ListRow, Section, T, ToggleRow } from '@/ui/components';
+import { latinDigits, normaliseNumber } from '@/ui/format';
 import { countryName, PracticePage, SaveBar, useSaveSettings } from '@/ui/settings';
 import { space } from '@/ui/theme';
 
@@ -34,7 +35,7 @@ function PracticeForm({ start, live, canEdit }: { start: PracticeProfile; live: 
   const [rate, setRate] = useState(String(start.vatRateBp / 100));
   const [inclusive, setInclusive] = useState(start.pricesIncludeVat);
 
-  const rateBp = Math.round(Number(rate.trim().replace(',', '.')) * 100);
+  const rateBp = Math.round(Number(normaliseNumber(rate)) * 100);
   const trnOk = validTrn(country, trn);
   const ok = name.trim() !== '' && /^[A-Z]{3}$/.test(currency)
     && (!registered || (trnOk && rate.trim() !== '' && Number.isFinite(rateBp) && rateBp >= 0 && rateBp <= 10000));
@@ -89,7 +90,7 @@ function PracticeForm({ start, live, canEdit }: { start: PracticeProfile; live: 
         <ToggleRow first title={t('onboarding.tax.registered')} subtitle={t('onboarding.tax.registeredHint')} value={registered} onChange={setRegistered} />
         {registered ? (
           <>
-            <FieldRow label={t('onboarding.tax.trn')} value={trn} onChangeText={setTrn} keyboardType="number-pad" autoCapitalize="none" />
+            <FieldRow label={t('onboarding.tax.trn')} value={trn} onChangeText={(v) => setTrn(latinDigits(v))} keyboardType="number-pad" autoCapitalize="none" />
             <FieldRow label={t('onboarding.tax.rate')} value={rate} onChangeText={setRate} keyboardType="decimal-pad" suffix="%" />
           </>
         ) : null}

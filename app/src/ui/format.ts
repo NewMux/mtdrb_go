@@ -207,13 +207,21 @@ export function parseBodyFat(text: string): number | null {
  * spaces carry no value and are dropped.
  */
 export function normaliseNumber(text: string): string {
-  return text
+  return latinDigits(text)
     .trim()
-    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     .replace(/[\u066C\s]/g, '')
     .replace(/[\u066B,]/, '.')
     .replace(/^\u2212/, '-');
+}
+
+/**
+ * Arabic-Indic digits as ASCII ones, and nothing else changed: for numbers
+ * that are names (an IBAN, a tax number, a sign-in code), not amounts.
+ */
+export function latinDigits(text: string): string {
+  return text
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
 }
 
 /** Renders a circumference from millimetres: 825 becomes "82.5 cm". */

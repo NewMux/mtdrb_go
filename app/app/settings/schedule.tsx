@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
 
+import type { SettingsPatch } from '@/api/account';
 import type { PracticeProfile } from '@/features/settings';
 import { cleanHours, weekOrder, type Interval } from '@/features/working-hours';
 import { useT, type TKey } from '@/i18n';
@@ -27,8 +28,12 @@ function ScheduleForm({ start, canEdit }: { start: PracticeProfile; canEdit: boo
   const [buffer, setBuffer] = useState(start.bufferMinutes);
 
   const checked = cleanHours(hours);
-  const changed = weekStart !== start.weekStart || buffer !== start.bufferMinutes
-    || JSON.stringify(hours) !== JSON.stringify(start.workingHours);
+  // Only what changed, so two devices changing different things (one of them
+  // offline) do not undo each other.
+  const patch: SettingsPatch = {};
+  if (weekStart !== start.weekStart) patch.week_start = weekStart;
+  if (buffer !== start.bufferMinutes) patch.buffer_minutes = buffer;
+  if (checked.ok && JSON.stringify(hours) !== JSON.stringify(start.workingHours)) patch.working_hours = checked.hours;
 
   const setDay = (day: string, intervals: Interval[]) => {
     const next = { ...hours };
@@ -96,10 +101,7 @@ function ScheduleForm({ start, canEdit }: { start: PracticeProfile; canEdit: boo
         <Stepper label={t('business.buffer')} value={buffer} step={5} onChange={(v) => setBuffer(Math.min(v, MAX_BUFFER))} format={(v) => t('business.bufferValue', { count: v })} />
       </Section>
 
-      <SaveBar form={form} hidden={!canEdit} disabled={!checked.ok || !changed} onSave={() => {
-        if (!checked.ok) return;
-        void form.save({ week_start: weekStart, working_hours: checked.hours, buffer_minutes: buffer });
-      }} />
+      <SaveBar form={form} hidden={!canEdit} disabled={!checked.ok || Object.keys(patch).length === 0} onSave={() => { void form.save(patch); }} />
     </>
   );
 }

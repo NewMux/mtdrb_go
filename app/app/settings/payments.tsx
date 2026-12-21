@@ -11,6 +11,7 @@ import { useQuery } from '@/state/app';
 import { EmptyState, Field, FieldRow, IconTile, ListRow, Section, T, Tag } from '@/ui/components';
 import type { IconName } from '@/ui/icon';
 import { PracticePage, SaveBar, useSaveSettings } from '@/ui/settings';
+import { normaliseNumber } from '@/ui/format';
 import { space, type Hue } from '@/ui/theme';
 
 export default function PaymentsScreen() {
@@ -41,7 +42,7 @@ function PaymentsForm({ start, canEdit }: { start: PracticeProfile; canEdit: boo
 
   const [due, setDue] = useState(start.invoiceDueDays === null ? '' : String(start.invoiceDueDays));
   const [note, setNote] = useState(start.invoiceNote);
-  const dueText = due.trim();
+  const dueText = normaliseNumber(due);
   const dueDays = dueText === '' ? null : Number(dueText);
   const dueOk = dueDays === null || (/^\d{1,3}$/.test(dueText) && dueDays <= 365);
 

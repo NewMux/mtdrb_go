@@ -8,10 +8,10 @@ import { MemoryDatabase, memoryTokens, stubFetch } from './support';
 import { ApiClient } from '@/api/client';
 import { unsentCount } from '@/db/owner';
 import { nudges } from '@/features/insights';
-import { pendingSetup } from '@/features/onboarding';
+import { flushSetup, formatIban, pendingSetup, validIban } from '@/features/onboarding';
 import {
   allSessionTypes, archivePaymentMethod, archiveSessionType, lowBalanceThreshold, paymentMethods, practiceProfile,
-  savePaymentMethod, saveSessionType, saveSettings, sessionTypeNameTaken,
+  savePaymentMethod, saveSessionType, saveSettings, sessionTypeNameTaken, withPracticeCurrency,
 } from '@/features/settings';
 import { sessionTypes } from '@/features/scheduling';
 import { allZones, searchZones, zoneCity, zoneOffset } from '@/features/timezones';
@@ -96,6 +96,26 @@ describe('saving settings', () => {
     expect(await pendingSetup(db)).toEqual([]);
   });
 
+  it('keeps the amounts in the currency the practice really has', async () => {
+    // Changed offline: the device takes it at once, and the account with it.
+    const offline = client(() => { throw new TypeError('network'); });
+    await saveSettings(db, offline.api, { currency: 'AED' });
+    const account = { id: 'u1', currency: 'BHD' };
+    const changed = await withPracticeCurrency(db, account);
+    expect(changed).toEqual({ id: 'u1', currency: 'AED' });
+    expect(await withPracticeCurrency(db, changed!)).toBeNull();
+
+    // Refused later, by the background sync: the account must follow it back.
+    const online = client((_url, init) => (init?.method === 'PATCH'
+      ? { status: 409, body: { error: { code: 'currency_locked', message: 'fixed' } } }
+      : { status: 200, body: { currency: 'BHD' } }));
+    await flushSetup(db, online.api);
+    expect(await withPracticeCurrency(db, changed!)).toEqual({ id: 'u1', currency: 'BHD' });
+
+    await db.execute('DELETE FROM settings');
+    expect(await withPracticeCurrency(db, account)).toBeNull();
+  });
+
   it('clears the due days with null', async () => {
     await saveSettings(db, null, { invoice_due_days: 14 });
     await saveSettings(db, null, { invoice_due_days: null });
@@ -115,6 +135,12 @@ describe('payment methods', () => {
     expect(op.type).toBe('payment_method.save');
     expect(op.data).toMatchObject({ id: first, label: 'NBB', details: { iban: 'BH67BMAG00001299123456' }, is_default: true });
     expect(op.data.details).not.toHaveProperty('swift_bic');
+  });
+
+  it('takes an IBAN typed on an Arabic keyboard', () => {
+    const typed = formatIban('BH٦٧BMAG٠٠٠٠١٢٩٩١٢٣٤٥٦');
+    expect(typed).toBe('BH67 BMAG 0000 1299 1234 56');
+    expect(validIban(typed)).toBe(true);
   });
 
   it('edits in place, and really drops a cleared detail', async () => {

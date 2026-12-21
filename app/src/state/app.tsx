@@ -21,10 +21,11 @@ import { getMeta, setMeta, type Database } from '@/db/types';
 import { forgetWhenQuiet } from '@/db/forget';
 import { adoptDevice, checkNewPractice, claimDevice } from '@/db/owner';
 import { deviceTimeZone } from '@/lib/locale';
-import { secureTokens } from '@/auth/tokens';
+import { isWeb, secureTokens } from '@/auth/tokens';
 import { synchronise, type SyncReport } from '@/sync/engine';
 import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
 import { flushSetup, markSetupNeeded, pendingSetup } from '@/features/onboarding';
+import { withPracticeCurrency } from '@/features/settings';
 import * as outbox from '@/sync/outbox';
 
 /** How often a foregrounded app tries to drain the outbox. */
@@ -178,6 +179,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () => new ApiClient({
       baseUrl: baseUrl(),
       tokens: secureTokens,
+      // Without it a reload of the web build ends the session and leaves the
+      // practice's data in the browser with nobody signed in to clear it.
+      cookieTransport: isWeb,
       onSignedOut: () => signedOut.current(),
     }),
     [],
@@ -292,7 +296,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       error: report.error ?? null,
     });
     // Rows arrived, so anything on screen is now stale.
-    if (report.pulled > 0 || report.pushed > 0) touch();
+    if (report.pulled > 0 || report.pushed > 0 || setup?.refused.length) touch();
     return report;
   }, [db, account, api, touch]);
 
@@ -330,6 +334,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAccount(next);
     if (db) await setMeta(db, ACCOUNT_KEY, next ? JSON.stringify(next) : '');
   }, [db]);
+
+  // Money is written in the account's currency, so it follows the practice's.
+  useEffect(() => {
+    if (!db || !account || DEMO) return;
+    let cancelled = false;
+    void withPracticeCurrency(db, account).then((next) => {
+      if (next && !cancelled) void persistAccount(next);
+    });
+    return () => { cancelled = true; };
+  }, [db, account, revision, persistAccount]);
 
   /**
    * Makes this device the new account's before anything syncs (src/db/owner).

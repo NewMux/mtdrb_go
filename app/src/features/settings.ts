@@ -92,6 +92,18 @@ export async function practiceProfile(db: Database): Promise<PracticeProfile | n
   };
 }
 
+/**
+ * The account with the practice's currency, when the two have come apart;
+ * null when there is nothing to change. Amounts are written in the account's
+ * currency, which is copied at sign-in: the mirrored settings are newer when
+ * another device chose the currency, or when the server refused a change this
+ * device had already made while offline.
+ */
+export async function withPracticeCurrency<A extends { currency: string }>(db: Database, account: A): Promise<A | null> {
+  const row = await db.selectOne<{ currency: string | null }>('SELECT currency FROM settings LIMIT 1');
+  return row?.currency && row.currency !== account.currency ? { ...account, currency: row.currency } : null;
+}
+
 /** The threshold every "running low" on this device is measured against. */
 export async function lowBalanceThreshold(db: Database): Promise<number> {
   const row = await db.selectOne<{ n: number | null }>('SELECT low_balance_threshold AS n FROM settings LIMIT 1');

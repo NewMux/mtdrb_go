@@ -19,6 +19,7 @@
 import { ApiError, NetworkError, type ApiClient } from '@/api/client';
 import { getMeta, setMeta, type Database } from '@/db/types';
 import { newId } from '@/lib/id';
+import { latinDigits } from '@/ui/format';
 
 /** The wizard's pages, in order. Only `practice` cannot be skipped. */
 export const SETUP_STEPS = [
@@ -489,5 +490,5 @@ export function validIban(text: string): boolean {
 
 /** An IBAN in groups of four, the way a bank prints it. */
 export function formatIban(text: string): string {
-  return text.replace(/\s+/g, '').toUpperCase().replace(/(.{4})/g, '$1 ').trim();
+  return latinDigits(text).replace(/\s+/g, '').toUpperCase().replace(/(.{4})/g, '$1 ').trim();
 }

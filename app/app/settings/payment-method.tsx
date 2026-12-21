@@ -11,6 +11,7 @@ import {
 import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import { Banner, Body, Button, ChipBar, Field, FieldRow, Section, T, tap, ToggleRow } from '@/ui/components';
+import { latinDigits } from '@/ui/format';
 import { useIsOwner } from '@/ui/settings';
 import { ActionSheet } from '@/ui/sheet';
 import { space } from '@/ui/theme';
@@ -95,8 +96,8 @@ function MethodForm({ method, only }: { method?: PaymentMethodRow; only: boolean
               <FieldRow label={t('paymentMethods.bank')} value={d.bank_name ?? ''} onChangeText={(bank_name) => set({ bank_name })} autoCapitalize="words" placeholder={optional} />
               <FieldRow label={t('paymentMethods.iban')} compact value={d.iban ?? ''} onChangeText={(iban) => set({ iban: formatIban(iban) })} autoCapitalize="none" />
               <FieldRow label={t('paymentMethods.swift')} value={d.swift_bic ?? ''} onChangeText={(v) => set({ swift_bic: v.toUpperCase() })} autoCapitalize="none" placeholder={optional} />
-              <FieldRow label={t('paymentMethods.account')} value={d.account_number ?? ''} onChangeText={(account_number) => set({ account_number })} autoCapitalize="none" placeholder={optional} />
-              <FieldRow label={t('paymentMethods.routing')} value={d.routing_number ?? ''} onChangeText={(routing_number) => set({ routing_number })} autoCapitalize="none" placeholder={optional} />
+              <FieldRow label={t('paymentMethods.account')} value={d.account_number ?? ''} onChangeText={(account_number) => set({ account_number: latinDigits(account_number) })} autoCapitalize="none" placeholder={optional} />
+              <FieldRow label={t('paymentMethods.routing')} value={d.routing_number ?? ''} onChangeText={(routing_number) => set({ routing_number: latinDigits(routing_number) })} autoCapitalize="none" placeholder={optional} />
             </>
           ) : null}
           {kind === 'digital_wallet' ? (

@@ -21,6 +21,7 @@ import { DEMO, useApp, useQuery, useRemote } from '@/state/app';
 import {
   Banner, Body, Button, Card, EmptyState, Field, HStack, ListRow, Section, Segmented, T, Tag, tap, VStack,
 } from '@/ui/components';
+import { latinDigits } from '@/ui/format';
 import { QRCode } from '@/ui/qr';
 import { useIsOwner } from '@/ui/settings';
 import { ActionSheet } from '@/ui/sheet';
@@ -65,7 +66,7 @@ export default function SecurityScreen() {
     setCode('');
   });
   const enable = () => run(async () => {
-    const result = await api.post<{ recovery_codes: string[] }>('/v1/session/mfa/enable', { code: code.trim() });
+    const result = await api.post<{ recovery_codes: string[] }>('/v1/session/mfa/enable', { code: latinDigits(code).trim() });
     setSetup(null);
     setCopied(false);
     setRecovery(result.recovery_codes);

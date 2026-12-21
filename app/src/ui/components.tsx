@@ -498,6 +498,7 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: !!inactive, busy: !!busy }}
+      hitSlop={Math.max(0, (TOUCH - height) / 2)}
       disabled={inactive}
       onPress={() => { tap(variant === 'filled' ? 'medium' : 'light'); onPress(); }}
       style={({ pressed }) => [

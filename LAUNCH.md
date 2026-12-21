@@ -207,7 +207,7 @@ The icon is `app/assets/icon.svg`. Edit it and run
 | | App Store Connect | Play Console |
 |---|---|---|
 | Privacy policy URL | `https://app.example.com/legal/privacy` | same |
-| Account deletion | In the app: Settings → Delete account | Same, plus the web link Play asks for: the web build's `/settings/delete-account` |
+| Account deletion | In the app: Settings → Delete account | Same, plus the web link Play asks for: the web build, where signing in and opening Settings → Delete account does it |
 | Sign-in for review | A demo practice with a few clients (create one on production and put its login in the review notes) | same, under App access |
 | Payments | Nothing is sold: no paywall, no purchase inside the app and no link to one outside it (guideline 3.1.1). Say so in the review notes | No in-app products |
 | Encryption | Exempt (HTTPS only); already declared in the build | — |

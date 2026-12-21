@@ -17,17 +17,23 @@ import { ApiError, NetworkError } from '@/api/client';
 import type { Invoice, ShareLink } from '@/api/types';
 import { sellPackage } from '@/features/billing';
 import { markInvoiceShared } from '@/features/onboarding';
-import { useApp } from '@/state/app';
+import { paymentMethods } from '@/features/settings';
+import { useT } from '@/i18n';
+import { useApp, useQuery } from '@/state/app';
 import {
   Avatar, Banner, Body, Button, Card, FieldRow, HStack, IconBubble, Section, Segmented, T, VStack,
 } from '@/ui/components';
 import { currencyExponent, money, moneyInput, parseMoney, parseReps } from '@/ui/format';
+import { useIsOwner } from '@/ui/settings';
 import { space } from '@/ui/theme';
 
 export default function SellPackageScreen() {
   const { client, name } = useLocalSearchParams<{ client: string; name?: string }>();
   const { api, db, account, sync, syncNow, touch } = useApp();
   const router = useRouter();
+  const { t } = useT();
+  const owner = useIsOwner();
+  const methods = useQuery((d) => paymentMethods(d), []).data;
 
   const currency = account?.currency ?? 'EUR';
 
@@ -127,6 +133,10 @@ export default function SellPackageScreen() {
         </HStack>
         {sync.offline ? (
           <Banner tone="orange" icon="offline" message="No connection. Invoice numbers must be gap-free, so the server issues them — this one has to wait for signal." />
+        ) : null}
+        {owner && methods?.length === 0 ? (
+          <Banner tone="orange" title={t('paymentMethods.missing')} message={t('paymentMethods.missingBody')}
+            action={t('paymentMethods.add')} onAction={() => router.push('/settings/payment-method')} />
         ) : null}
         {error ? <Banner tone="red" message={error} /> : null}
       </View>

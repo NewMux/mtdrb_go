@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 
+import type { SettingsPatch } from '@/api/account';
 import type { PracticeProfile } from '@/features/settings';
 import { useT } from '@/i18n';
 import { Button, Field, Section, Spacer, Stepper, ToggleRow } from '@/ui/components';
@@ -23,8 +24,13 @@ function PoliciesForm({ start, canEdit }: { start: PracticeProfile; canEdit: boo
   const [noShow, setNoShow] = useState(start.noShowIsBillable);
   const [policy, setPolicy] = useState(start.cancellationPolicy);
 
-  const changed = threshold !== start.lowBalanceThreshold || overdraft !== start.allowOverdraft
-    || noShow !== start.noShowIsBillable || policy.trim() !== start.cancellationPolicy;
+  // Only what changed, so two devices changing different things (one of them
+  // offline) do not undo each other.
+  const patch: SettingsPatch = {};
+  if (threshold !== start.lowBalanceThreshold) patch.low_balance_threshold = threshold;
+  if (overdraft !== start.allowOverdraft) patch.allow_overdraft = overdraft;
+  if (noShow !== start.noShowIsBillable) patch.no_show_is_billable = noShow;
+  if (policy.trim() !== start.cancellationPolicy) patch.cancellation_policy = policy.trim();
 
   return (
     <>
@@ -47,12 +53,7 @@ function PoliciesForm({ start, canEdit }: { start: PracticeProfile; canEdit: boo
         ) : null}
       </Section>
 
-      <SaveBar form={form} hidden={!canEdit} disabled={!changed} onSave={() => {
-        void form.save({
-          low_balance_threshold: threshold, allow_overdraft: overdraft,
-          no_show_is_billable: noShow, cancellation_policy: policy.trim(),
-        });
-      }} />
+      <SaveBar form={form} hidden={!canEdit} disabled={Object.keys(patch).length === 0} onSave={() => { void form.save(patch); }} />
     </>
   );
 }

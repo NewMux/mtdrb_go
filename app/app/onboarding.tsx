@@ -43,6 +43,7 @@ import {
 import { currencyExponent, moneyInput, parseMoney, parseReps } from '@/ui/format';
 import { KindGrid } from '@/ui/goals';
 import type { IconName } from '@/ui/icon';
+import { latinDigits, normaliseNumber } from '@/ui/format';
 import { space, useTheme, type Hue } from '@/ui/theme';
 
 const PLACE_KINDS = ['studio', 'gym', 'outdoor', 'online'] as const;
@@ -128,7 +129,8 @@ export default function OnboardingScreen() {
     (async () => {
       const saved = await loadDraft<Draft>(db);
       const local = await practiceSettings(db);
-      const bank = (await paymentMethods(db)).find((m) => m.kind === 'bank_transfer');
+      const banks = (await paymentMethods(db)).filter((m) => m.kind === 'bank_transfer');
+      const bank = banks.find((m) => m.id === saved.methodId) ?? banks[0];
       const remote = DEMO ? null : await api.get<Settings>('/v1/settings').catch(() => null);
       const country = saved.country ?? remote?.country ?? local?.country ?? deviceCountry() ?? null;
       const weekStart = remote?.week_start ?? local?.week_start ?? defaultWeekStart(country);
@@ -151,18 +153,30 @@ export default function OnboardingScreen() {
         offerSessions: '10',
         offerPrice: '',
         offerDays: '90',
-        holder: bank?.details?.account_holder ?? name,
-        bank: bank?.details?.bank_name ?? '',
-        iban: formatIban(bank?.details?.iban ?? ''),
-        instructions: bank?.instructions ?? '',
-        ...(bank ? { methodId: bank.id, methodDetails: bank.details } : {}),
+        holder: name,
+        bank: '',
+        iban: '',
+        instructions: '',
         clientName: '',
         clientPhone: '',
         clientGoal: '',
       };
       if (cancelled) return;
       setLocked(remote?.currency_locked ?? false);
-      setDraftState({ ...fresh, ...saved });
+      // The bank details saved on this device win over a draft left half way
+      // through: Settings may have changed or removed them since, and the old
+      // answers must not go back over an IBAN that was corrected.
+      setDraftState({
+        ...fresh, ...saved,
+        methodId: bank?.id,
+        methodDetails: bank?.details,
+        ...(bank ? {
+          holder: bank.details?.account_holder ?? '',
+          bank: bank.details?.bank_name ?? '',
+          iban: formatIban(bank.details?.iban ?? ''),
+          instructions: bank.instructions,
+        } : {}),
+      });
       setStep(await savedStep(db));
     })();
     return () => { cancelled = true; };
@@ -257,7 +271,7 @@ export default function OnboardingScreen() {
     if (draft.country && !draft.registered) set({ rate: percent(defaultVatRate(draft.country)) });
   });
 
-  const rateBp = Math.round(Number(draft.rate.replace(',', '.')) * 100);
+  const rateBp = Math.round(Number(normaliseNumber(draft.rate)) * 100);
   const taxOk = !draft.registered || (validTrn(draft.country, draft.trn) && Number.isFinite(rateBp) && rateBp >= 0 && rateBp <= 10000);
   const saveTax = () => commit([{
     method: 'PATCH',
@@ -420,7 +434,7 @@ export default function OnboardingScreen() {
                 <ToggleRow first title={t('onboarding.tax.registered')} subtitle={t('onboarding.tax.registeredHint')} value={draft.registered} onChange={(registered) => set({ registered })} />
                 {draft.registered ? (
                   <>
-                    <FieldRow label={t('onboarding.tax.trn')} value={draft.trn} onChangeText={(trn) => set({ trn })} keyboardType="number-pad" autoCapitalize="none" placeholder="100…" />
+                    <FieldRow label={t('onboarding.tax.trn')} value={draft.trn} onChangeText={(trn) => set({ trn: latinDigits(trn) })} keyboardType="number-pad" autoCapitalize="none" placeholder="100…" />
                     <FieldRow label={t('onboarding.tax.rate')} value={draft.rate} onChangeText={(rate) => set({ rate })} keyboardType="decimal-pad" suffix="%" />
                   </>
                 ) : null}

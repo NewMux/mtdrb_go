@@ -18,6 +18,7 @@ import { useApp } from '@/state/app';
 import { AuthPage } from '@/ui/auth-page';
 import { Button, Field, Spacer, T, VStack } from '@/ui/components';
 import { ActionSheet } from '@/ui/sheet';
+import { latinDigits } from '@/ui/format';
 import { space } from '@/ui/theme';
 
 export default function SignInScreen() {
@@ -38,12 +39,16 @@ export default function SignInScreen() {
   // for the second half, sent back with the code.
   const [mfaToken, setMfaToken] = useState<string | null>(null);
   const [code, setCode] = useState('');
+  // Agreeing to drop the other practice's work happens between the password
+  // and the code when two-step is on, so the code has to carry it: without
+  // this the question came back after every code and nobody got in.
+  const [agreed, setAgreed] = useState(false);
 
-  const submit = async (discardUnsent = false) => {
+  const submit = async (discardUnsent = agreed) => {
     setBusy(true);
     setError(null);
     try {
-      if (mfaToken) await verifyMfa(mfaToken, code.trim(), { discardUnsent });
+      if (mfaToken) await verifyMfa(mfaToken, latinDigits(code).trim(), { discardUnsent });
       else await signIn(email.trim(), password, { discardUnsent });
     } catch (cause) {
       if (cause instanceof UnsentWorkError) {
@@ -75,9 +80,9 @@ export default function SignInScreen() {
             {/* Letters allowed: a recovery code goes in the same box. */}
             <Field label={t('signIn.code')} value={code} onChangeText={setCode} autoCapitalize="none" keyboardType="numbers-and-punctuation" autoFocus hint={t('signIn.mfaHint')} />
             <Spacer size={space.xl} />
-            <Button label={t('signIn.verify')} variant="filled" full busy={busy} disabled={code.trim().length < 6} onPress={() => { void submit(false); }} />
+            <Button label={t('signIn.verify')} variant="filled" full busy={busy} disabled={code.trim().length < 6} onPress={() => { void submit(); }} />
             <Spacer size={space.sm} />
-            <Button label={t('signIn.back')} variant="plain" full onPress={() => { setMfaToken(null); setError(null); }} />
+            <Button label={t('signIn.back')} variant="plain" full onPress={() => { setMfaToken(null); setAgreed(false); setError(null); }} />
           </>
         ) : (
           <>
@@ -85,7 +90,7 @@ export default function SignInScreen() {
               <Field
                 label={t('signIn.email')}
                 value={email}
-                onChangeText={setEmail}
+                onChangeText={(v) => { setEmail(v); setAgreed(false); }}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 placeholder={t('signIn.emailPlaceholder')}
@@ -93,7 +98,7 @@ export default function SignInScreen() {
               <Field label={t('signIn.password')} value={password} onChangeText={setPassword} secure autoCapitalize="none" />
             </VStack>
             <Spacer size={space.xl} />
-            <Button label={t('signIn.signIn')} variant="filled" full onPress={() => { void submit(false); }} disabled={!canSubmit} busy={busy} />
+            <Button label={t('signIn.signIn')} variant="filled" full onPress={() => { void submit(); }} disabled={!canSubmit} busy={busy} />
             <Spacer size={space.sm} />
             <Button label={t('signIn.forgot')} variant="plain" full
               onPress={() => router.push({ pathname: '/forgot-password', params: email.trim() ? { email: email.trim() } : {} })} />
@@ -117,7 +122,7 @@ export default function SignInScreen() {
             label: t('signIn.discardAndContinue'),
             icon: 'trash',
             destructive: true,
-            onPress: () => { setUnsent(null); void submit(true); },
+            onPress: () => { setUnsent(null); setAgreed(true); void submit(true); },
           },
           {
             label: t('signIn.keepChanges'),

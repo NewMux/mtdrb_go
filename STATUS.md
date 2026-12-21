@@ -43,7 +43,7 @@ leaves:
 | | |
 |---|---|
 | Server tests | 322 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 286 offline (the day tests in two time zones), plus 12 against a live server |
+| Client tests | 290 offline (the day tests in two time zones), plus 12 against a live server |
 | Production Go | ~23,700 lines |
 | Test Go | ~14,100 lines |
 | Migrations | 21, each verified to roll back and reapply |
@@ -103,6 +103,9 @@ signing out left the practice's clients on the phone.
 - **Signing out clears the device.** Anything unsent is sent first; if some of
   it cannot go, the trainer chooses to keep it here or discard it. A sync still
   running cannot write the practice back (`forgetWhenQuiet`).
+- **The web build stays signed in over a reload**, from its httpOnly refresh
+  cookie. Before, a reload ended the session and left the practice's data in
+  the browser with nobody signed in to clear it.
 - **Delete account** says what goes and when, takes the password and a last
   yes, then clears the device. The server's 30-day grace period applies.
 - **Server.** Migration `20261026090000_practice_policies.sql`; operations

@@ -56,7 +56,7 @@ export default function ClientsScreen() {
     low: all.filter((c) => isLow(c, lowBalance)).length,
     quiet: all.filter(isQuiet).length,
     noplan: all.filter((c) => !c.programName).length,
-  }), [all]);
+  }), [all, lowBalance]);
 
   const tagged = (c: RosterClient) => activeTag === 'any' || parseTagIds(c.tagIds).includes(activeTag);
   const rows = (filter === 'archived' ? archived : all.filter((c) =>
