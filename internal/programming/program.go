@@ -426,6 +426,10 @@ type Assignment struct {
 	Status      string     `json:"status"`
 	Notes       string     `json:"notes"`
 	ServerSeq   int64      `json:"server_seq"`
+	// Warnings are the programme's prescriptions that the client's current
+	// injuries say to avoid. Only Assign fills them in: it is the moment a
+	// trainer is choosing a plan for this person.
+	Warnings []Contraindication `json:"warnings,omitempty"`
 }
 
 // AssignInput describes assigning a programme.
@@ -465,7 +469,7 @@ func (s *Service) Assign(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Ass
 	// closing it and failing to insert it again.
 	if in.ID != nil {
 		if existing, err := s.assignmentByID(ctx, tx, id); err == nil {
-			return existing, nil
+			return s.withWarnings(ctx, tx, existing)
 		}
 	}
 
@@ -495,6 +499,16 @@ func (s *Service) Assign(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Ass
 		}
 		return Assignment{}, errs.Internal(err, "assign programme")
 	}
+	return s.withWarnings(ctx, tx, a)
+}
+
+// withWarnings attaches the contraindications for the assignment's client.
+func (s *Service) withWarnings(ctx context.Context, tx pgx.Tx, a Assignment) (Assignment, error) {
+	warnings, err := s.Contraindications(ctx, tx, a.ProgramID, a.ClientID)
+	if err != nil {
+		return Assignment{}, err
+	}
+	a.Warnings = warnings
 	return a, nil
 }
 

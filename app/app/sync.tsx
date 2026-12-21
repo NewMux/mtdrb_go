@@ -140,6 +140,15 @@ function describeOperation(entry: OutboxEntry): string {
     case 'goal.status':
       return entry.data.status === 'achieved' ? 'Marking a goal achieved'
         : entry.data.status === 'abandoned' ? 'Abandoning a goal' : 'Reopening a goal';
+    case 'note.save': return 'Saving a coach note';
+    case 'note.delete': return 'Deleting a coach note';
+    case 'injury.save':
+      return entry.data.deleted
+        ? `Deleting the injury "${String(entry.data.title ?? '')}"`
+        : `Saving the injury "${String(entry.data.title ?? '')}"`;
+    case 'injury.status':
+      return entry.data.status === 'resolved' ? 'Marking an injury resolved'
+        : entry.data.status === 'recovering' ? 'Marking an injury recovering' : 'Marking an injury active again';
     case 'parq.submit': return 'Recording a PAR-Q';
     case 'parq.clear': return 'Recording medical clearance';
     case 'waiver.publish': return `Publishing the waiver "${String(entry.data.title ?? '')}"`;

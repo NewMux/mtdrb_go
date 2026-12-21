@@ -15,6 +15,11 @@
  * counted as performed would put lifts in a client's history that never
  * happened, which is the one thing a training log must never do. Planned rows
  * follow the same rule: nothing is logged until it is ticked.
+ *
+ * An exercise that a current injury says to avoid — its movement pattern or
+ * the exercise by name — is flagged in the strip, warned about on its card
+ * and marked in the exercise picker. Flagged, never blocked: the trainer may
+ * have a lighter variation cleared, and is the one who decides.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -23,6 +28,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { cloneLastSession, completeWorkout, logSet } from '@/features/actions';
 import { isPersonalRecord } from '@/features/insights';
+import { contraindications, currentInjuries, exerciseWarnings } from '@/features/notes';
 import { workoutPlan, type Prescription } from '@/features/programs';
 import { previousSets, searchExercises, workoutSets, type LoggedSet } from '@/features/queries';
 import { fromUnits, plates, suggest, toUnits, increment, warmups } from '@/features/training';
@@ -32,7 +38,9 @@ import {
   Spacer, Stepper, T, Tag, tap, VStack,
 } from '@/ui/components';
 import { Icon } from '@/ui/icon';
+import { InjuryWarning } from '@/ui/notes';
 import { RestTimer } from '@/ui/rest-timer';
+import { useT } from '@/i18n';
 import { ActionSheet } from '@/ui/sheet';
 import { load as formatLoad, repRange, rest as formatRest, rpe as formatRpe } from '@/ui/format';
 import { makeStyles, radius, space, useTheme, wash } from '@/ui/theme';
@@ -104,6 +112,16 @@ export default function WorkoutScreen() {
     }
     return out;
   }, [plan.data, all, extra]);
+
+  const injuries = useQuery((d) => (clientId ? currentInjuries(d, clientId) : Promise.resolve([])), [clientId]);
+  const slotIds = slots.map((x) => x.exerciseId).join(',');
+  const warnings = useQuery((d) => exerciseWarnings(d, clientId, slotIds ? slotIds.split(',') : []),
+    [clientId, slotIds, injuries.data]);
+  const pickerWarnings = useMemo(
+    () => contraindications(injuries.data ?? [], (results.data ?? []).map((e) => ({ id: e.id, category: e.category || null }))),
+    [injuries.data, results.data],
+  );
+  const { t } = useT();
 
   const active = slots.find((x) => x.exerciseId === current) ?? slots.find((x) => {
     const done = all.filter((st) => st.exerciseId === x.exerciseId && st.completed === 1 && st.isWarmup !== 1).length;
@@ -267,6 +285,7 @@ export default function WorkoutScreen() {
                   onPress={() => { tap('select'); setCurrent(x.exerciseId); setPicking(false); }}
                   style={[s.chip, on && s.chipOn]}>
                   {complete ? <Icon name="checkCircle" size={14} color={on ? '#FFF' : c.green} /> : null}
+                  {warnings.data?.has(x.exerciseId) ? <Icon name="bandage" size={14} color={on ? '#FFF' : c.red} /> : null}
                   {x.label ? <T variant="caption" weight="700" style={on ? s.onText : { color: c.purple }}>{x.label}</T> : null}
                   <T variant="subhead" weight="600" style={on ? s.onText : undefined} lines={1}>{x.name}</T>
                   {target > 0 ? <T variant="caption" style={on ? s.onTextDim : undefined} tone={on ? undefined : 'label2'}>{done}/{target}</T> : null}
@@ -288,7 +307,8 @@ export default function WorkoutScreen() {
               </View>
               {(results.data ?? []).map((e) => (
                 <ListRow key={e.id} title={e.name} subtitle={[e.category.replace(/_/g, ' '), e.equipment].filter(Boolean).join(' · ')}
-                  onPress={() => pick(e.id, e.name)} accessory="none" />
+                  onPress={() => pick(e.id, e.name)} accessory="none"
+                  trailing={pickerWarnings.has(e.id) ? <Tag label={t('injuries.flagged')} hue="red" icon="bandage" /> : undefined} />
               ))}
             </Card>
           </Section>
@@ -300,6 +320,9 @@ export default function WorkoutScreen() {
           </Section>
         ) : (
           <Section plain>
+            {warnings.data?.get(active.exerciseId) ? (
+              <InjuryWarning exercise={active.name} hits={warnings.data.get(active.exerciseId)!} style={{ marginBottom: space.md }} />
+            ) : null}
             <Card>
               <HStack justify="space-between" align="flex-start">
                 <VStack gap={2} style={{ flex: 1 }}>

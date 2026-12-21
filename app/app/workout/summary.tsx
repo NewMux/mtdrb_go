@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { e1rm } from '@/features/insights';
 import { workoutSets } from '@/features/queries';
+import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import { Body, Button, Card, HStack, IconBubble, ListRow, Section, T, VStack } from '@/ui/components';
 import { load as formatLoad } from '@/ui/format';
@@ -24,7 +25,9 @@ export default function SummaryScreen() {
   const insets = useSafeAreaInsets();
   const units = prefs.units;
 
+  const { t } = useT();
   const sets = useQuery((d) => workoutSets(d, id), [id]);
+  const client = useQuery((d) => d.selectOne<{ client_id: string }>(`SELECT client_id FROM workout_sessions WHERE id = ?`, [id]), [id]);
   const records = useQuery(async (d) => {
     // Lifts where today's best estimated max beats every earlier session.
     const today = (await workoutSets(d, id)).filter((x) => x.completed === 1 && x.isWarmup !== 1 && x.reps && x.loadGrams);
@@ -110,7 +113,16 @@ export default function SummaryScreen() {
         {lifts.size === 0 ? <ListRow first title="No working sets were ticked" titleTone="label2" accessory="none" /> : null}
       </Section>
 
-      <HStack gap={space.sm} style={{ paddingHorizontal: space.lg, marginTop: space.xl }}>
+      {client.data ? (
+        <View style={{ paddingHorizontal: space.lg, marginTop: space.xl }}>
+          <Button
+            label={t('notes.addAfterWorkout')} icon="note" variant="gray" full
+            onPress={() => router.push({ pathname: '/client/note', params: { client: client.data!.client_id, workout: id } })}
+          />
+        </View>
+      ) : null}
+
+      <HStack gap={space.sm} style={{ paddingHorizontal: space.lg, marginTop: space.md }}>
         <Button label="Send to Client" icon="share" variant="tinted" style={{ flex: 1 }} full onPress={() => { void share(); }} />
         <Button label="Done" variant="filled" style={{ flex: 1 }} full onPress={() => router.back()} />
       </HStack>

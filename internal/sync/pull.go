@@ -70,6 +70,18 @@ var collections = []collection{
 		current_value, current_on, starts_on, target_date, status, achieved_at, notes,
 		created_at, updated_at, deleted_at`},
 
+	// The coach's timeline of notes on each client. Trainer-private by
+	// policy, so a portal session pulls none.
+	{"client_notes", "client_notes", `id, client_id, kind, body, pinned, session_id,
+		workout_id, author_id, noted_at, created_at, updated_at, deleted_at`},
+
+	// The injury log, structured so a device can warn offline when an
+	// exercise loads an injured area (ADR 0007). Diagnoses stay in the
+	// encrypted medical notes, which no projection carries.
+	{"client_injuries", "client_injuries", `id, client_id, body_area, side, title, description,
+		severity, status, avoid_categories, avoid_exercise_ids, onset_on, resolved_on,
+		created_at, updated_at, deleted_at`},
+
 	// The answers without their follow-up detail: that is medical free text,
 	// which stays off devices like the encrypted medical notes (ADR 0003).
 	{"parq_responses", "parq_responses", `id, client_id,

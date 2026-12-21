@@ -1581,7 +1581,8 @@ export interface paths {
          *     drops it locally.
          *
          *     Collections: settings, tags, clients (with `tag_ids`), biometric_entries,
-         *     client_goals, parq_responses (answers without their follow-up detail),
+         *     client_goals, client_notes, client_injuries (structured, ADR 0007),
+         *     parq_responses (answers without their follow-up detail),
          *     waivers (every version, with its text), waiver_signatures (with
          *     `drawn`, never the strokes, the signed text or the address), packages,
          *     credit_transactions, session_types, locations, package_offers,
@@ -2163,6 +2164,322 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Goal"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A client's coach notes
+         * @description The trainer's timeline on this client: pinned notes first, then the
+         *     newest first. Trainer-private; a portal session never reads them.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Notes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            notes?: components["schemas"]["Note"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/notes/{noteID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                noteID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Write or replace a note
+         * @description An upsert at the id the device minted: the whole note, last write
+         *     wins (ADR 0004). A note already removed stays removed and is
+         *     returned as it was. `session_id` must be a session the client is
+         *     booked on and `workout_id` one of the client's workouts.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    noteID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NoteInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Note"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        /**
+         * Remove a note
+         * @description A soft delete, so devices hear about it on their next pull.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    noteID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/injuries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A client's injury log
+         * @description Active and recovering injuries first, the most severe first, then the
+         *     resolved ones as history. Trainer-private.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Injuries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            injuries?: components["schemas"]["Injury"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/injuries/{injuryID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                injuryID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record or replace an injury
+         * @description An upsert at the id the device minted: the whole injury, last write
+         *     wins. `status` and `resolved_on` apply only when the injury is new;
+         *     afterwards status moves through the status endpoint, so a stale edit
+         *     can neither reopen a resolved injury nor close one that flared up.
+         *     `avoid_categories` and `avoid_exercise_ids` are stored sorted and
+         *     without duplicates. Diagnoses and history belong in the encrypted
+         *     medical notes: `description` is a short coaching note (ADR 0007).
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    injuryID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["InjuryInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Injury"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        /**
+         * Remove an injury entered by mistake
+         * @description A soft delete. A healed injury is resolved instead and stays as history.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    injuryID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/injuries/{injuryID}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                injuryID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark an injury active, recovering or resolved
+         * @description Resolving keeps the first `resolved_on` if it was already resolved;
+         *     any other status clears it. A day after today is today, and a day
+         *     before the injury started is the day it started.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    injuryID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        status: components["schemas"]["InjuryStatus"];
+                        /**
+                         * Format: date
+                         * @description Defaults to today.
+                         */
+                        resolved_on?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Injury"];
                     };
                 };
                 404: components["responses"]["NotFound"];
@@ -5605,6 +5922,19 @@ export interface components {
          *     `deleted: true`, or any goal.save of a goal already removed, only
          *     removes it: a removed goal never comes back.
          *
+         *     note.save carries a whole note (`NoteInput`) with its device-minted
+         *     `id` and `client_id`, as PUT /v1/clients/{clientID}/notes/{noteID};
+         *     without `noted_at` it is dated at the operation's `queued_at`, and a
+         *     moment ahead of the server's clock is now. The author is the trainer
+         *     who pushed it. note.delete takes `note_id` and is idempotent.
+         *
+         *     injury.save carries a whole injury (`InjuryInput`) with its
+         *     device-minted `id` and `client_id`, as
+         *     PUT /v1/clients/{clientID}/injuries/{injuryID}; with `deleted: true`,
+         *     or for an injury already removed, it only removes it. injury.status
+         *     takes `injury_id`, `status` and an optional `resolved_on` (default:
+         *     the day of `queued_at`).
+         *
          *     client.create takes the device-minted `id`, `full_name` and any of
          *     `email`, `phone`, `date_of_birth`, `status`, `emergency_contact_name`,
          *     `emergency_contact_phone`, `allow_overdraft`, `default_rate_minor`,
@@ -5639,7 +5969,7 @@ export interface components {
          *     `client_id` and the whole set of `tag_ids`.
          * @enum {string}
          */
-        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "program.save" | "program.assign";
+        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "program.save" | "program.assign";
         PushResult: {
             applied?: number;
             /**
@@ -5795,6 +6125,132 @@ export interface components {
             updated_at?: string;
             /** Format: int64 */
             server_seq?: number;
+        };
+        /** @enum {string} */
+        NoteKind: "note" | "check_in" | "session";
+        NoteInput: {
+            kind?: components["schemas"]["NoteKind"];
+            body: string;
+            pinned?: boolean;
+            /** Format: uuid */
+            session_id?: string | null;
+            /** Format: uuid */
+            workout_id?: string | null;
+            /**
+             * Format: date-time
+             * @description When the trainer wrote it; defaults to now, and a moment in the future is now.
+             */
+            noted_at?: string | null;
+        };
+        Note: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            client_id?: string;
+            kind?: components["schemas"]["NoteKind"];
+            body?: string;
+            pinned?: boolean;
+            /** Format: uuid */
+            session_id?: string | null;
+            /** Format: uuid */
+            workout_id?: string | null;
+            /** Format: uuid */
+            author_id?: string | null;
+            /** Format: date-time */
+            noted_at?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        /** @enum {string} */
+        InjuryStatus: "active" | "recovering" | "resolved";
+        /** @enum {string} */
+        BodyArea: "neck" | "shoulder" | "upper_back" | "lower_back" | "chest" | "elbow" | "wrist_hand" | "abdomen" | "hip" | "groin" | "hamstring" | "quadriceps" | "knee" | "calf" | "ankle_foot" | "other";
+        InjuryInput: {
+            body_area: components["schemas"]["BodyArea"];
+            /**
+             * @default none
+             * @enum {string}
+             */
+            side: "left" | "right" | "both" | "none";
+            title: string;
+            /** @description A short coaching note. Diagnoses and history belong in the encrypted medical notes. */
+            description?: string;
+            /**
+             * @description 1 mild
+             * @default 1
+             */
+            severity: number;
+            status?: components["schemas"]["InjuryStatus"];
+            /** @description Movement patterns to keep away from. */
+            avoid_categories?: components["schemas"]["ExerciseCategory"][];
+            /** @description Named exercises to avoid, from the practice's library. */
+            avoid_exercise_ids?: string[];
+            /**
+             * Format: date
+             * @description Not after today.
+             */
+            onset_on?: string | null;
+            /**
+             * Format: date
+             * @description For a new injury entered as resolved.
+             */
+            resolved_on?: string | null;
+            /** @description Removes the injury (a soft delete). */
+            deleted?: boolean;
+        };
+        Injury: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            client_id?: string;
+            body_area?: components["schemas"]["BodyArea"];
+            /** @enum {string} */
+            side?: "left" | "right" | "both" | "none";
+            title?: string;
+            description?: string;
+            severity?: number;
+            status?: components["schemas"]["InjuryStatus"];
+            avoid_categories?: components["schemas"]["ExerciseCategory"][];
+            avoid_exercise_ids?: string[];
+            /** Format: date */
+            onset_on?: string | null;
+            /** Format: date */
+            resolved_on?: string | null;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        /**
+         * @description A prescription that a client's active or recovering injury says to
+         *     avoid. A warning, never a refusal.
+         */
+        Contraindication: {
+            /** Format: uuid */
+            prescription_id?: string;
+            /** Format: uuid */
+            exercise_id?: string;
+            exercise_name?: string;
+            category?: components["schemas"]["ExerciseCategory"];
+            /** Format: uuid */
+            day_id?: string;
+            day_name?: string;
+            /** Format: uuid */
+            injury_id?: string;
+            injury_title?: string;
+            body_area?: components["schemas"]["BodyArea"];
+            severity?: number;
+            /**
+             * @description exercise when the injury names it, else pattern.
+             * @enum {string}
+             */
+            reason?: "pattern" | "exercise";
         };
         BiometricEntry: {
             /** Format: uuid */
@@ -6417,6 +6873,11 @@ export interface components {
             notes?: string;
             /** Format: int64 */
             server_seq?: number;
+            /**
+             * @description Returned by an assignment: the programme's prescriptions that the
+             *     client's current injuries say to avoid.
+             */
+            warnings?: components["schemas"]["Contraindication"][];
         };
         PreviousPerformance: {
             /** Format: uuid */

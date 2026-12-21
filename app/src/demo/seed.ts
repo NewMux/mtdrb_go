@@ -102,6 +102,7 @@ export async function seedDemo(db: Database): Promise<void> {
     // A browser seeded before goals or intake existed gains them too.
     await seedGoals(db);
     await seedIntake(db);
+    await seedCoaching(db);
     return;
   }
 
@@ -336,6 +337,7 @@ export async function seedDemo(db: Database): Promise<void> {
 
   await seedGoals(db);
   await seedIntake(db);
+  await seedCoaching(db);
 }
 
 /** The practice's liability waiver, as a trainer in Ireland might word it. */
@@ -462,6 +464,113 @@ export async function seedGoals(db: Database): Promise<void> {
           day(g.starts), g.due === null || g.due === undefined ? null : day(g.due), g.status ?? 'active',
           g.achieved !== undefined ? stamp(g.achieved) : null, g.notes ?? '', stamp(g.starts), stamp(g.starts),
         ],
+      );
+    }
+  });
+}
+
+/**
+ * Coaching records for the demo practice: the practice's tags, Morgan's
+ * knee (active, no squats or lunges, so the logger flags today's Foundations
+ * squat), Jamal's hamstring on the mend, Sofia's resolved hip, and a few
+ * weeks of dated notes — a check-in, session notes linked to real workouts,
+ * one pinned reminder — so the timeline and Today's prep card have true
+ * things to say.
+ *
+ * Idempotent: does nothing once any note or injury exists.
+ */
+export async function seedCoaching(db: Database): Promise<void> {
+  const any = await db.selectOne('SELECT 1 FROM client_notes UNION ALL SELECT 1 FROM client_injuries LIMIT 1');
+  if (any) return;
+  const clients = new Map((await db.select<{ id: string; full_name: string }>('SELECT id, full_name FROM clients'))
+    .map((c) => [c.full_name, c.id]));
+  if (clients.size === 0) return;
+  const now = new Date();
+  const day = (offset: number) => localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset));
+  const stamp = (offset: number, hour = 10) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, hour, 15);
+    return d.toISOString();
+  };
+  const exercise = async (name: string) => (await db.selectOne<{ id: string }>(`SELECT id FROM exercises WHERE name = ?`, [name]))?.id ?? null;
+  const lastWorkout = async (clientId: string) => (await db.selectOne<{ id: string; performed_on: string }>(
+    `SELECT id, performed_on FROM workout_sessions WHERE client_id = ? AND status = 'completed'
+      ORDER BY performed_on DESC LIMIT 1`, [clientId]));
+
+  await db.transaction(async () => {
+    // Tags: tiers and needs a trainer groups people by.
+    const existingTags = await db.selectOne('SELECT 1 FROM tags LIMIT 1');
+    if (!existingTags) {
+      const tags = [
+        { name: 'VIP', colour: 'yellow', people: ['Dana Rivers', 'Leo Martins'] },
+        { name: 'Rehab', colour: 'red', people: ['Morgan Hale', 'Jamal Wright'] },
+        { name: 'Semi-private', colour: 'purple', people: ['Aisha Kone', 'Sofia Lindqvist'] },
+        { name: 'Runner', colour: 'teal', people: ['Priya Raman', 'Sofia Lindqvist'] },
+      ];
+      const byClient = new Map<string, string[]>();
+      for (const tag of tags) {
+        const id = newId();
+        await db.execute(`INSERT INTO tags (id, name, colour, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+          [id, tag.name, tag.colour, stamp(-90), stamp(-90)]);
+        for (const person of tag.people) {
+          const clientId = clients.get(person);
+          if (clientId) byClient.set(clientId, [...(byClient.get(clientId) ?? []), id]);
+        }
+      }
+      for (const [clientId, ids] of byClient) {
+        await db.execute(`UPDATE clients SET tag_ids = ? WHERE id = ?`, [JSON.stringify([...ids].sort()), clientId]);
+      }
+    }
+
+    const injuries: {
+      client: string; area: string; side: string; title: string; description: string; severity: number;
+      status: string; avoid: string[]; avoidExercises?: string[]; onset: number; resolved?: number;
+    }[] = [
+      { client: 'Morgan Hale', area: 'knee', side: 'left', title: 'Patellar tendon pain',
+        description: 'Sore below the kneecap on deep flexion and stairs. Box squats to parallel are fine; no lunges.',
+        severity: 2, status: 'active', avoid: ['lunge', 'squat'], avoidExercises: ['Bulgarian Split Squat'], onset: -21 },
+      { client: 'Jamal Wright', area: 'hamstring', side: 'right', title: 'Hamstring strain',
+        description: 'Grade 1 from a match. Physio says no heavy hinging until he is sprinting again.',
+        severity: 1, status: 'recovering', avoid: ['hinge'], onset: -12 },
+      { client: 'Sofia Lindqvist', area: 'hip', side: 'both', title: 'Tight hip flexors',
+        description: 'Desk posture. Cleared after six weeks of mobility work.',
+        severity: 1, status: 'resolved', avoid: ['lunge'], onset: -80, resolved: -30 },
+    ];
+    for (const i of injuries) {
+      const clientId = clients.get(i.client);
+      if (!clientId) continue;
+      const named = (await Promise.all((i.avoidExercises ?? []).map(exercise))).filter((x): x is string => x !== null);
+      await db.execute(
+        `INSERT INTO client_injuries
+           (id, client_id, body_area, side, title, description, severity, status, avoid_categories,
+            avoid_exercise_ids, onset_on, resolved_on, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          newId(), clientId, i.area, i.side, i.title, i.description, i.severity, i.status,
+          JSON.stringify([...i.avoid].sort()), JSON.stringify(named.sort()), day(i.onset),
+          i.resolved !== undefined ? day(i.resolved) : null, stamp(i.onset), stamp(i.resolved ?? i.onset),
+        ],
+      );
+    }
+
+    const notes: { client: string; kind: string; body: string; offset: number; pinned?: boolean; workout?: boolean }[] = [
+      { client: 'Morgan Hale', kind: 'note', body: 'Wedding is in ten days. Keep sessions short and upbeat; no new exercises this week.', offset: -4, pinned: true },
+      { client: 'Morgan Hale', kind: 'check_in', body: 'Knee felt better after the weekend. Stairs still a 3/10.', offset: -3 },
+      { client: 'Morgan Hale', kind: 'session', body: 'Box squats to parallel pain-free. Kept the lunges out. Good energy.', offset: -3, workout: true },
+      { client: 'Dana Rivers', kind: 'session', body: 'Squat moved fast at 85 kg. Ready for 87.5 next time. Bracing is much better.', offset: -2, workout: true },
+      { client: 'Dana Rivers', kind: 'check_in', body: 'Sleeping well, eating to plan. Meet registration is done.', offset: -9 },
+      { client: 'Jamal Wright', kind: 'check_in', body: 'Hamstring tight after Saturday’s match but no pain walking. Physio again Thursday.', offset: -6 },
+      { client: 'Priya Raman', kind: 'note', body: 'Marathon block starts next month: drop to one strength day from then.', offset: -10 },
+      { client: "Tom O'Brien", kind: 'note', body: 'Away for work most of the month. Suggested the hotel-gym program; check in on the 20th.', offset: -20 },
+    ];
+    for (const n of notes) {
+      const clientId = clients.get(n.client);
+      if (!clientId) continue;
+      const workout = n.workout ? await lastWorkout(clientId) : null;
+      const at = workout ? new Date(`${workout.performed_on}T18:30:00`).toISOString() : stamp(n.offset, 18);
+      await db.execute(
+        `INSERT INTO client_notes (id, client_id, kind, body, pinned, session_id, workout_id, noted_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+        [newId(), clientId, n.kind, n.body, n.pinned ? 1 : 0, workout?.id ?? null, at, at, at],
       );
     }
   });

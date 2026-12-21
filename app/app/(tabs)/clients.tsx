@@ -6,13 +6,17 @@
  * Filterable because the questions a trainer asks of the whole roster are few
  * and fixed: who is running low, who has gone quiet, who has no plan. People
  * who have left are archived, not deleted: hidden from every view but their
- * own, where they can be found and brought back.
+ * own, where they can be found and brought back. The practice's own groupings
+ * (VIP, Semi-private, Rehab) are tags, and a second row of chips filters by
+ * them on top of whichever question is being asked.
  */
 
 import React, { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
+import { parseTagIds } from '@/features/actions';
+import { listTags, tagHue } from '@/features/notes';
 import { rosterOverview, type RosterClient } from '@/features/queries';
 import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
@@ -34,9 +38,14 @@ export default function ClientsScreen() {
   const { t } = useT();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>(params.filter ?? 'all');
+  const [tag, setTag] = useState<string>('any');
 
   const clients = useQuery((db) => rosterOverview(db, search, { includeArchived: true }), [search]);
-  useFocusEffect(useCallback(() => { clients.reload(); }, [clients.reload]));
+  const tags = useQuery((db) => listTags(db), []);
+  useFocusEffect(useCallback(() => { clients.reload(); tags.reload(); }, [clients.reload, tags.reload]));
+  const tagById = useMemo(() => new Map((tags.data ?? []).map((x) => [x.id, x])), [tags.data]);
+  // A tag removed on another device stops filtering rather than emptying the list.
+  const activeTag = tag !== 'any' && tagById.has(tag) ? tag : 'any';
 
   const everyone = clients.data ?? [];
   const all = useMemo(() => everyone.filter((c) => c.status !== 'archived'), [everyone]);
@@ -47,8 +56,10 @@ export default function ClientsScreen() {
     noplan: all.filter((c) => !c.programName).length,
   }), [all]);
 
-  const rows = filter === 'archived' ? archived : all.filter((c) =>
-    filter === 'low' ? isLow(c) : filter === 'quiet' ? isQuiet(c) : filter === 'noplan' ? !c.programName : true);
+  const tagged = (c: RosterClient) => activeTag === 'any' || parseTagIds(c.tagIds).includes(activeTag);
+  const rows = (filter === 'archived' ? archived : all.filter((c) =>
+    filter === 'low' ? isLow(c) : filter === 'quiet' ? isQuiet(c) : filter === 'noplan' ? !c.programName : true))
+    .filter(tagged);
 
   return (
     <Page
@@ -58,6 +69,7 @@ export default function ClientsScreen() {
       trailing={
         <>
           <SyncBadge />
+          <IconButton icon="tag" label={t('tags.manageTitle')} onPress={() => router.push('/client/tags')} />
           <IconButton icon="personAdd" label="Add client" onPress={() => router.push('/client/new')} />
         </>
       }
@@ -79,6 +91,22 @@ export default function ClientsScreen() {
             : []),
         ]}
       />
+      {(tags.data ?? []).length > 0 ? (
+        <>
+          <Spacer size={space.sm} />
+          <ChipBar
+            value={activeTag}
+            onChange={setTag}
+            options={[
+              { value: 'any', label: t('tags.title') },
+              ...(tags.data ?? []).map((x) => ({
+                value: x.id, label: x.name,
+                count: (filter === 'archived' ? archived : all).filter((c) => parseTagIds(c.tagIds).includes(x.id)).length,
+              })),
+            ]}
+          />
+        </>
+      ) : null}
 
       {rows.length === 0 ? (
         <Section plain>
@@ -103,7 +131,14 @@ export default function ClientsScreen() {
               leading={<Avatar name={client.fullName} size={40} />}
               title={client.fullName}
               subtitle={client.status === 'paused' ? `${t('editClient.statuses.paused')} · ${describe(client)}` : describe(client)}
-              trailing={client.status === 'archived' ? undefined : <CreditTag credits={client.creditsRemaining} />}
+              trailing={client.status === 'archived' ? undefined : (
+                <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
+                  {parseTagIds(client.tagIds).map((id) => tagById.get(id)).filter((x) => x !== undefined).slice(0, 2).map((x) => (
+                    <Tag key={x.id} label={x.name} hue={tagHue(x.colour)} />
+                  ))}
+                  <CreditTag credits={client.creditsRemaining} />
+                </View>
+              )}
               onPress={() => router.push({ pathname: '/client/[id]', params: { id: client.id } })}
             />
           ))}

@@ -4,8 +4,9 @@
  * The first screen, and the one the product is really about: who is in front
  * of me, what are we doing, and what happens when this session ends.
  *
- * Three layers, top to bottom. The day at a glance (a ring that fills as the
- * roster is marked). The nudges — the few things worth acting on today, each
+ * Four layers, top to bottom. The day at a glance (a ring that fills as the
+ * roster is marked). Session prep for whoever is next: what hurts, what was
+ * said last time, what they are working towards. The nudges — the few things worth acting on today, each
  * one tap from its fix. And the schedule, where tapping a session opens its
  * outcome buttons in place: marking attendance happens between sets, and a
  * navigation animation for a two-second decision is time the trainer stands
@@ -19,6 +20,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { markAttendance } from '@/features/actions';
 import { nudges, weekGlance, type Nudge } from '@/features/insights';
 import { dismissChecklist, setupChecklist, type ChecklistKey } from '@/features/onboarding';
+import { hasPrep, sessionPrep, type SessionPrep } from '@/features/notes';
 import { nextSession } from '@/features/programs';
 import { todaysRoster, type RosterEntry } from '@/features/queries';
 import { openOrStartWorkout } from '@/features/workflow';
@@ -31,6 +33,7 @@ import {
   Spacer, Stat, StatGrid, T, Tag, tap, VStack,
 } from '@/ui/components';
 import { Icon } from '@/ui/icon';
+import { InjuryFlags, PrepDetails, TagChips } from '@/ui/notes';
 import { ActionSheet } from '@/ui/sheet';
 import { SyncBadge } from '@/ui/sync-badge';
 import { clockTime } from '@/ui/format';
@@ -46,12 +49,14 @@ const OUTCOMES: { status: AttendanceStatus; label: string; icon: IconName; hue: 
 
 interface Entry extends RosterEntry {
   plan: string | null;
+  prep: SessionPrep;
 }
 
 export default function TodayScreen() {
   const { db, account, touch, syncNow, sync } = useApp();
   const router = useRouter();
   const s = useStyles();
+  const { t, time } = useT();
   const [open, setOpen] = useState<string | null>(null);
   const [allTips, setAllTips] = useState(false);
   /** The client being marked attended with nothing left on their pack. */
@@ -61,7 +66,7 @@ export default function TodayScreen() {
     const rows = await todaysRoster(database);
     return Promise.all(rows.map(async (r) => {
       const next = await nextSession(database, r.clientId);
-      return { ...r, plan: next ? `${next.day.name} · Week ${next.week}` : null };
+      return { ...r, plan: next ? `${next.day.name} · Week ${next.week}` : null, prep: await sessionPrep(database, r.clientId) };
     }));
   }, []);
   const tips = useQuery((database) => nudges(database), []);
@@ -153,6 +158,37 @@ export default function TodayScreen() {
         </HStack>
       </Card>
 
+      {next ? (
+        <Section title={t('prep.title')} plain>
+          <Card accessibilityLabel={t('prep.for', { name: next.clientName, time: time(next.startsAt) })}>
+            <HStack gap={space.md}>
+              <Avatar name={next.clientName} size={44} />
+              <VStack gap={0} style={{ flex: 1 }}>
+                <T variant="headline" lines={1}>{t('prep.for', { name: next.clientName, time: time(next.startsAt) })}</T>
+                <T variant="footnote" tone="label2" lines={1}>
+                  {next.plan ?? ([next.sessionTypeName, next.location].filter(Boolean).join(' · ') || t('common.session'))}
+                </T>
+              </VStack>
+            </HStack>
+            {next.prep.tags.length > 0 ? (
+              <HStack gap={6} wrap style={{ marginTop: space.sm }}>
+                <TagChips tags={next.prep.tags} />
+              </HStack>
+            ) : null}
+            <Spacer size={space.md} />
+            {hasPrep(next.prep)
+              ? <PrepDetails prep={next.prep} />
+              : <T variant="subhead" tone="label2">{t('prep.nothing')}</T>}
+            <Spacer size={space.md} />
+            <HStack gap={space.sm}>
+              <Button label="Start Workout" icon="play" variant="filled" style={{ flex: 1 }} full onPress={() => { void train(next); }} />
+              <Button label={t('prep.open')} icon="person" variant="gray"
+                onPress={() => router.push({ pathname: '/client/[id]', params: { id: next.clientId } })} />
+            </HStack>
+          </Card>
+        </Section>
+      ) : null}
+
       <SetupCard />
 
       {(tips.data ?? []).length > 0 ? (
@@ -211,8 +247,9 @@ export default function TodayScreen() {
                       <T variant="footnote" tone="label2" lines={1}>
                         {entry.plan ?? ([entry.sessionTypeName, entry.location].filter(Boolean).join(' · ') || 'Session')}
                       </T>
-                      <HStack gap={6}>
+                      <HStack gap={6} wrap>
                         <StatusTag status={entry.status} />
+                        <InjuryFlags injuries={entry.prep.injuries} />
                         <Tag
                           label={entry.creditsRemaining <= 0 ? (entry.creditsRemaining < 0 ? `${entry.creditsRemaining} owed` : 'No sessions left') : `${entry.creditsRemaining} left`}
                           hue={entry.creditsRemaining <= 0 ? 'red' : entry.creditsRemaining <= 2 ? 'orange' : 'gray'}
@@ -223,6 +260,7 @@ export default function TodayScreen() {
 
                   {expanded ? (
                     <View style={s.drawer}>
+                      {entry !== next && hasPrep(entry.prep) ? <PrepDetails prep={entry.prep} /> : null}
                       <View style={s.outcomes}>
                         {OUTCOMES.map((o) => (
                           <Outcome

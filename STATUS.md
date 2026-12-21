@@ -42,13 +42,13 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 310 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 246 offline (the day tests in two time zones), plus 10 against a live server |
-| Production Go | ~22,600 lines |
-| Test Go | ~13,700 lines |
-| Migrations | 19, each verified to roll back and reapply |
-| Tables | 41, every one under forced row-level security |
-| Client routes | 30, on Expo SDK 54 |
+| Server tests | 316 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 261 offline (the day tests in two time zones), plus 11 against a live server |
+| Production Go | ~23,700 lines |
+| Test Go | ~14,100 lines |
+| Migrations | 20, each verified to roll back and reapply |
+| Tables | 43, every one under forced row-level security |
+| Client routes | 33, on Expo SDK 54 |
 
 ### What the merge leaves open
 
@@ -69,6 +69,91 @@ Each of these is scheduled; none is new, but the merge makes them matter.
 5. **`session.book` from the device carries no location.** The server
    accepts `location_id` on the REST route; the sync operation does not pass
    it yet.
+
+---
+
+## Coach notes, injury log, tags and session prep (2026-12-21)
+
+Coach notes were one text field the profile overwrote, so last week's "left
+knee sore after lunges" vanished when this week's note was typed, and nothing
+anywhere knew a client was injured. Notes are a dated timeline now, injuries
+are structured records the logger warns from, tags have screens, and Today
+shows what to know before the next client walks in.
+
+- **Notes** (`app/app/client/note.tsx`, the profile's new *Notes* tab). A
+  note is a plain note, a check-in or a session note; it is dated when it was
+  written (offline included) and keeps that date when edited; it can be
+  pinned to the top; a session note written from the workout summary is
+  linked to that workout. The old single field stays as *Background*, for
+  what does not date ("works nights"). The Overview shows the latest note.
+- **Injury log** (`app/app/client/injury.tsx`). Where (sixteen body areas),
+  side, severity (mild, moderate, severe), status (active, recovering,
+  resolved), when it started and ended, and what to avoid: movement patterns
+  (the exercise categories; picking an area ticks the usual ones, a knee
+  squats and lunges) and named exercises. Status moves from the profile
+  (recovering, resolved, flared up again); a stale edit can neither reopen a
+  resolved injury nor close one. Current injuries are red or orange flags in
+  the profile header and on Today's schedule cards.
+- **Warnings, never blocks.** The logger flags every exercise a current
+  injury rules out, by pattern or by name, in the exercise strip, with a
+  banner on its card saying which injury and why, and in the exercise
+  picker. Assign Program lists the flagged exercises before the plan is
+  chosen, and the server returns the same contraindications on the
+  assignment (`programming.Contraindications`), so both sides agree.
+- **Tags** (`app/app/client/tags.tsx`). Chips under the client's name open
+  the tag sheet: tick tags on and off (saved as the whole set), create one in
+  place with a colour from the system palette, recolour or delete. The roster
+  has a tag manager button, the client's tags on each row and a second row of
+  chips that filters by tag on top of the existing filters.
+- **Session prep** on Today: for the next session, the client, the
+  programmed day, their tags, current injuries with what to avoid, the
+  latest note, the active goal and the last workout, with Start Workout and
+  Open Profile. Other sessions show the same details when opened.
+- **Server and sync** (`internal/crm/notes.go`, `internal/crm/injuries.go`,
+  `internal/db/migrations/20261019090000_notes_and_injuries.sql`). Tables
+  `client_notes` and `client_injuries`, both trainer-private (the policy
+  admits no portal session), sequenced with the bump trigger, soft deleted.
+  REST: `GET /v1/clients/{id}/notes`, `PUT`/`DELETE …/notes/{noteID}`,
+  `GET …/injuries`, `PUT`/`DELETE …/injuries/{injuryID}`, `POST
+  …/injuries/{injuryID}/status`. Push operations `note.save`,
+  `note.delete`, `injury.save` (with `deleted`) and `injury.status`, under
+  device-minted ids; a note is dated at the moment the device sent, else
+  when it queued it, never past the server's clock, and its author is the
+  trainer who pushed it. Pull collections `client_notes` and
+  `client_injuries`. The device schema is v8, with a resync of both.
+- **Health data on devices** ([ADR 0007](docs/adr/0007-injury-log-syncs-in-plaintext.md)).
+  The injury fields sync in plaintext because session prep and the logger
+  run without signal; the coaching note is held to 1000 characters and the
+  form says diagnoses and history belong in the encrypted medical notes,
+  which still never leave the server.
+- **Tests.** `internal/sync/notes_injuries_integration_test.go`: notes
+  written offline reach another device with the device's moment, edits and
+  a final removal; refusals (empty, another client's workout, unknown kind,
+  no id); an injury's sorted avoid lists, a stale edit not reopening it,
+  resolving twice keeping the first day, a flare-up, a final removal;
+  refusals; isolation from another practice and from a portal session; and
+  the assignment's warnings by pattern and by name, gone once both heal.
+  `app/src/__tests__/notes.test.ts`: what each action queues and shows,
+  pinning, edits keeping their date, deletes holding, pulled rows, the
+  contraindication rules, the logger's and Assign Program's warnings, tags
+  and the roster filter, session prep and the demo. A live-server case
+  pushes a note, an injury and a tag and a second device warns the same way.
+
+Decisions taken without asking, as the owner asked:
+- Injuries are structured and synced rather than free text kept on the
+  server (ADR 0007): a warning in the logger needs data, and the logger works
+  offline.
+- A recovering injury still warns, because that is when loading it too soon
+  sets it back; only resolved injuries stop warning.
+- Warnings never block an exercise: a physio may have cleared a lighter
+  variation, and the trainer decides.
+- The suggested patterns per area are a starting point the trainer edits;
+  the stored list is theirs.
+- The old notes field is kept as *Background* rather than migrated into the
+  timeline: it holds standing facts with no date, and splitting it into a
+  dated note would invent a date.
+- Tag colours are system palette names (blue, green, ...) rather than hex,
+  so they follow light and dark mode.
 
 ---
 

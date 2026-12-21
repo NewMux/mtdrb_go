@@ -64,6 +64,15 @@ func (h *Handler) Routes() http.Handler {
 		c.Put("/goals/{goalID}", h.saveGoal)
 		c.Post("/goals/{goalID}/status", h.setGoalStatus)
 		c.Delete("/goals/{goalID}", h.deleteGoal)
+
+		c.Get("/notes", h.listNotes)
+		c.Put("/notes/{noteID}", h.saveNote)
+		c.Delete("/notes/{noteID}", h.deleteNote)
+
+		c.Get("/injuries", h.listInjuries)
+		c.Put("/injuries/{injuryID}", h.saveInjury)
+		c.Post("/injuries/{injuryID}/status", h.setInjuryStatus)
+		c.Delete("/injuries/{injuryID}", h.deleteInjury)
 	})
 
 	return r
@@ -709,6 +718,265 @@ func (h *Handler) deleteGoal(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if err := h.svc.DeleteGoal(r.Context(), tx, goal.ID); err != nil {
+			return err
+		}
+		httpx.NoContent(w, r)
+		return nil
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Notes
+// ---------------------------------------------------------------------------
+
+// noteRequest is a note as a device sends it, over REST and over sync
+// (note.save) alike.
+type noteRequest struct {
+	Kind      NoteKind   `json:"kind"`
+	Body      string     `json:"body"`
+	Pinned    bool       `json:"pinned"`
+	SessionID *ids.ID    `json:"session_id"`
+	WorkoutID *ids.ID    `json:"workout_id"`
+	NotedAt   *time.Time `json:"noted_at"`
+}
+
+// NotePayload is the note.save operation's data: a note request plus the
+// ids a REST call carries in its path.
+type NotePayload struct {
+	ID       ids.ID `json:"id"`
+	ClientID ids.ID `json:"client_id"`
+	noteRequest
+}
+
+// Input converts a payload to what SaveNote takes.
+func (p NotePayload) Input(author *ids.ID) NoteInput {
+	id := p.ID
+	return p.input(&id, p.ClientID, author)
+}
+
+func (r noteRequest) input(id *ids.ID, clientID ids.ID, author *ids.ID) NoteInput {
+	in := NoteInput{
+		ID: id, ClientID: clientID, Kind: r.Kind, Body: r.Body, Pinned: r.Pinned,
+		SessionID: r.SessionID, WorkoutID: r.WorkoutID, AuthorID: author,
+	}
+	if r.NotedAt != nil {
+		in.NotedAt = *r.NotedAt
+	}
+	return in
+}
+
+func (h *Handler) listNotes(w http.ResponseWriter, r *http.Request) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	limit := atoiOr(r.URL.Query().Get("limit"), 100)
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		notes, err := h.svc.NotesFor(r.Context(), tx, clientID, limit)
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, map[string]any{"notes": notes})
+		return nil
+	})
+}
+
+// saveNote is a PUT to the note's own id, so the same request sent twice is
+// one note.
+func (h *Handler) saveNote(w http.ResponseWriter, r *http.Request) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	noteID, err := pathID(r, "noteID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	var req noteRequest
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	principal, err := tenancy.RequireTrainer(r.Context())
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	author := principal.SubjectID
+	h.withTenant(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+		note, err := h.svc.SaveNote(r.Context(), tx, tenantID, req.input(&noteID, clientID, &author))
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, note)
+		return nil
+	})
+}
+
+func (h *Handler) deleteNote(w http.ResponseWriter, r *http.Request) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	noteID, err := pathID(r, "noteID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		note, err := h.svc.GetNote(r.Context(), tx, noteID)
+		if err != nil {
+			return err
+		}
+		if note.ClientID != clientID {
+			return errs.NotFound("note")
+		}
+		if _, err := h.svc.DeleteNote(r.Context(), tx, noteID); err != nil {
+			return err
+		}
+		httpx.NoContent(w, r)
+		return nil
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Injuries
+// ---------------------------------------------------------------------------
+
+// injuryRequest is an injury as a device sends it, over REST and over sync
+// (injury.save) alike.
+type injuryRequest struct {
+	BodyArea         string       `json:"body_area"`
+	Side             string       `json:"side"`
+	Title            string       `json:"title"`
+	Description      string       `json:"description"`
+	Severity         int16        `json:"severity"`
+	Status           InjuryStatus `json:"status"`
+	AvoidCategories  []string     `json:"avoid_categories"`
+	AvoidExerciseIDs []ids.ID     `json:"avoid_exercise_ids"`
+	OnsetOn          *dates.Date  `json:"onset_on"`
+	ResolvedOn       *dates.Date  `json:"resolved_on"`
+	Deleted          bool         `json:"deleted"`
+}
+
+// InjuryPayload is the injury.save operation's data.
+type InjuryPayload struct {
+	ID       ids.ID `json:"id"`
+	ClientID ids.ID `json:"client_id"`
+	injuryRequest
+}
+
+// Input converts a payload to what SaveInjury takes.
+func (p InjuryPayload) Input() InjuryInput {
+	id := p.ID
+	return p.input(&id, p.ClientID)
+}
+
+func (r injuryRequest) input(id *ids.ID, clientID ids.ID) InjuryInput {
+	return InjuryInput{
+		ID: id, ClientID: clientID, BodyArea: r.BodyArea, Side: r.Side, Title: r.Title,
+		Description: r.Description, Severity: r.Severity, Status: r.Status,
+		AvoidCategories: r.AvoidCategories, AvoidExerciseIDs: r.AvoidExerciseIDs,
+		OnsetOn: r.OnsetOn.TimePtr(), ResolvedOn: r.ResolvedOn.TimePtr(), Deleted: r.Deleted,
+	}
+}
+
+func (h *Handler) listInjuries(w http.ResponseWriter, r *http.Request) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		injuries, err := h.svc.InjuriesFor(r.Context(), tx, clientID)
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, map[string]any{"injuries": injuries})
+		return nil
+	})
+}
+
+func (h *Handler) saveInjury(w http.ResponseWriter, r *http.Request) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	injuryID, err := pathID(r, "injuryID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	var req injuryRequest
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+		injury, err := h.svc.SaveInjury(r.Context(), tx, tenantID, req.input(&injuryID, clientID))
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, injury)
+		return nil
+	})
+}
+
+// clientInjury reads an injury and checks it is the path's client's.
+func (h *Handler) clientInjury(r *http.Request, tx pgx.Tx) (Injury, error) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		return Injury{}, err
+	}
+	injuryID, err := pathID(r, "injuryID")
+	if err != nil {
+		return Injury{}, err
+	}
+	injury, err := h.svc.GetInjury(r.Context(), tx, injuryID)
+	if err != nil {
+		return Injury{}, err
+	}
+	if injury.ClientID != clientID {
+		return Injury{}, errs.NotFound("injury")
+	}
+	return injury, nil
+}
+
+func (h *Handler) setInjuryStatus(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Status     InjuryStatus `json:"status"`
+		ResolvedOn *dates.Date  `json:"resolved_on"`
+	}
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		injury, err := h.clientInjury(r, tx)
+		if err != nil {
+			return err
+		}
+		updated, err := h.svc.SetInjuryStatus(r.Context(), tx, injury.ID, req.Status, req.ResolvedOn.TimePtr())
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, updated)
+		return nil
+	})
+}
+
+func (h *Handler) deleteInjury(w http.ResponseWriter, r *http.Request) {
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		injury, err := h.clientInjury(r, tx)
+		if err != nil {
+			return err
+		}
+		if err := h.svc.DeleteInjury(r.Context(), tx, injury.ID); err != nil {
 			return err
 		}
 		httpx.NoContent(w, r)

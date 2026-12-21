@@ -362,6 +362,8 @@ export async function searchExercises(db: Database, search = '', limit = 50) {
 }
 
 export interface RosterClient extends ClientSummary {
+  /** The client's tag ids as stored (JSON); read them with parseTagIds. */
+  tagIds: string | null;
   programName: string | null;
   lastTrained: string | null;
   nextSession: string | null;
@@ -377,7 +379,7 @@ export async function rosterOverview(
   const term = search.trim();
   const now = new Date().toISOString();
   return db.select<RosterClient>(
-    `SELECT c.id, c.full_name AS fullName, c.status, c.email, c.phone,
+    `SELECT c.id, c.full_name AS fullName, c.status, c.email, c.phone, c.tag_ids AS tagIds,
             coalesce((SELECT sum(p.credits_remaining) FROM packages p
                        WHERE p.client_id = c.id AND p.status IN ('active','exhausted')), 0) AS creditsRemaining,
             (SELECT pr.name FROM program_assignments a JOIN programs pr ON pr.id = a.program_id

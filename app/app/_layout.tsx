@@ -135,6 +135,9 @@ function Shell() {
         <Stack.Screen name="client/edit" options={{ title: 'Edit Client', ...sheet }} />
         <Stack.Screen name="client/parq" options={{ title: 'PAR-Q', ...sheet }} />
         <Stack.Screen name="client/waiver" options={{ title: 'Waiver', ...sheet }} />
+        <Stack.Screen name="client/note" options={{ title: 'Note', ...sheet }} />
+        <Stack.Screen name="client/injury" options={{ title: 'Injury', ...sheet }} />
+        <Stack.Screen name="client/tags" options={{ title: 'Tags', ...sheet }} />
         <Stack.Screen name="workout/[id]" options={{ title: 'Workout' }} />
         <Stack.Screen name="workout/summary" options={{ title: 'Summary', ...sheet, headerShown: false }} />
         <Stack.Screen name="sell-package" options={{ title: 'Sell a Package', ...sheet }} />

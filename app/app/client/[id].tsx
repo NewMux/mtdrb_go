@@ -6,7 +6,8 @@
  *
  * Overview is what a trainer checks before the client walks in: sessions
  * left, where they are in their programme, anything flagged, what is booked.
- * Training is the lifting record; Progress is the body; Billing is the money.
+ * Training is the lifting record; Progress is the body; Notes is the coach's
+ * timeline and the injury log; Billing is the money.
  */
 
 import React, { useCallback, useMemo, useState } from 'react';
@@ -27,6 +28,10 @@ import {
 } from '@/features/queries';
 import { upcomingFor } from '@/features/scheduling';
 import { openOrStartWorkout } from '@/features/workflow';
+import {
+  clientTags, currentInjuries, deleteInjury, latestNote, listInjuries, listNotes, setInjuryStatus,
+  type Injury, type InjuryStatus,
+} from '@/features/notes';
 import { useT, type TKey } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import { LineChart, Ring, Sparkline } from '@/ui/charts';
@@ -35,6 +40,7 @@ import {
   ProgressBar, Section, Segmented, Spacer, T, Tag, tap, VStack,
 } from '@/ui/components';
 import { GoalCard } from '@/ui/goals';
+import { InjuryFlags, NoteBody, TagChips, severityHue, useInjuryLine } from '@/ui/notes';
 import { Icon, type IconName } from '@/ui/icon';
 import { ActionSheet } from '@/ui/sheet';
 import {
@@ -42,7 +48,7 @@ import {
 } from '@/ui/format';
 import { makeStyles, radius, space, useTheme, wash, type Hue } from '@/ui/theme';
 
-type Tab = 'overview' | 'training' | 'progress' | 'billing';
+type Tab = 'overview' | 'training' | 'progress' | 'notes' | 'billing';
 
 export default function ClientScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -68,11 +74,15 @@ export default function ClientScreen() {
   const goals = useQuery((d) => goalsWithProgress(d, id), [id]);
   const intake = useQuery((d) => intakeProgress(d, id), [id]);
   const parq = useQuery((d) => latestParq(d, id), [id]);
+  const injuries = useQuery((d) => currentInjuries(d, id), [id]);
+  const tags = useQuery((d) => clientTags(d, id), [id]);
+  const lastNote = useQuery((d) => latestNote(d, id), [id]);
 
   const reload = useCallback(() => {
     client.reload(); plan.reload(); upcoming.reload(); flags.reload(); stick.reload(); packs.reload(); invoices.reload(); goals.reload();
-    intake.reload(); parq.reload();
-  }, [client.reload, plan.reload, upcoming.reload, flags.reload, stick.reload, packs.reload, invoices.reload, goals.reload, intake.reload, parq.reload]);
+    intake.reload(); parq.reload(); injuries.reload(); tags.reload(); lastNote.reload();
+  }, [client.reload, plan.reload, upcoming.reload, flags.reload, stick.reload, packs.reload, invoices.reload, goals.reload, intake.reload, parq.reload,
+    injuries.reload, tags.reload, lastNote.reload]);
   useFocusEffect(useCallback(() => { reload(); }, [reload]));
 
   const profile = client.data;
@@ -155,11 +165,21 @@ export default function ClientScreen() {
           <T variant="subhead" tone="label2" align="center">
             {[profile.phone, profile.email].filter(Boolean).join(' · ') || 'No contact details'}
           </T>
-          {(flags.data ?? []).length > 0 ? (
+          {(flags.data ?? []).length > 0 || (injuries.data ?? []).length > 0 ? (
             <HStack gap={6} style={{ marginTop: space.sm }} wrap justify="center">
+              <InjuryFlags injuries={injuries.data ?? []} />
               {(flags.data ?? []).map((f) => <Tag key={f.key} label={f.label} hue={f.hue} icon="warning" />)}
             </HStack>
           ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={(tags.data ?? []).length ? `${t('tags.edit')}: ${(tags.data ?? []).map((x) => x.name).join(', ')}` : t('tags.edit')}
+            onPress={() => { tap(); router.push({ pathname: '/client/tags', params: { client: profile.id } }); }}
+            style={({ pressed }) => [{ minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.6 }]}
+          >
+            <TagChips tags={tags.data ?? []} />
+            {(tags.data ?? []).length === 0 ? <Tag label={t('tags.title')} hue="gray" icon="plus" /> : null}
+          </Pressable>
         </VStack>
 
         {profile.status === 'archived' || profile.status === 'paused' ? (
@@ -189,6 +209,7 @@ export default function ClientScreen() {
               { value: 'overview', label: 'Overview' },
               { value: 'training', label: 'Training' },
               { value: 'progress', label: 'Progress' },
+              { value: 'notes', label: t('notes.tab') },
               { value: 'billing', label: 'Billing' },
             ] as const}
             value={tab}
@@ -359,8 +380,24 @@ export default function ClientScreen() {
               </Section>
             ) : null}
 
-            <Notes clientId={profile.id} initial={profile.notes} onSaved={() => { touch(); void syncNow(); }} />
+            <Section title={t('notes.title')} action={lastNote.data ? t('notes.tab') : t('notes.add')}
+              onAction={() => (lastNote.data ? setTab('notes') : router.push({ pathname: '/client/note', params: { client: profile.id } }))} plain>
+              {lastNote.data ? (
+                <Card onPress={() => setTab('notes')} accessibilityLabel={t('notes.tab')}>
+                  <NoteBody note={lastNote.data} lines={4} />
+                </Card>
+              ) : (
+                <Card onPress={() => router.push({ pathname: '/client/note', params: { client: profile.id } })}>
+                  <T variant="body" tone="label3">{t('notes.emptyTitle')}</T>
+                </Card>
+              )}
+            </Section>
           </>
+        ) : null}
+
+        {tab === 'notes' ? (
+          <NotesTab clientId={profile.id} firstName={firstName} background={profile.notes}
+            onChanged={() => { touch(); reload(); void syncNow(); }} />
         ) : null}
 
         {tab === 'training' ? <TrainingTab clientId={profile.id} units={prefs.units} /> : null}
@@ -468,27 +505,134 @@ function QuickAction({ icon, label, onPress }: { icon: IconName; label: string; 
   );
 }
 
-function Notes({ clientId, initial, onSaved }: { clientId: string; initial: string; onSaved: () => void }) {
+/**
+ * The injury log, the client's standing background, and the timeline of
+ * dated notes. Background is the old single notes field, kept for what does
+ * not date ("works nights"); everything that happened goes in a note.
+ */
+function NotesTab({ clientId, firstName, background, onChanged }: {
+  clientId: string; firstName: string; background: string; onChanged: () => void;
+}) {
   const { db } = useApp();
-  const [text, setText] = useState(initial);
+  const router = useRouter();
+  const { t } = useT();
+  const { c } = useTheme();
+  const line = useInjuryLine();
+  const injuries = useQuery((d) => listInjuries(d, clientId), [clientId]);
+  const notes = useQuery((d) => listNotes(d, clientId), [clientId]);
+  useFocusEffect(useCallback(() => { injuries.reload(); notes.reload(); }, [injuries.reload, notes.reload]));
+  const [menu, setMenu] = useState<Injury | null>(null);
+  const [deleting, setDeleting] = useState<Injury | null>(null);
+  const [text, setText] = useState(background);
   const [editing, setEditing] = useState(false);
-  const save = async () => {
+
+  const current = (injuries.data ?? []).filter((i) => i.status !== 'resolved');
+  const resolved = (injuries.data ?? []).filter((i) => i.status === 'resolved');
+  const openInjury = (injury?: Injury) => router.push({
+    pathname: '/client/injury', params: injury ? { client: clientId, injury: injury.id } : { client: clientId },
+  });
+  const move = async (injury: Injury, status: InjuryStatus) => {
+    if (!db) return;
+    await setInjuryStatus(db, injury.id, status);
+    tap(status === 'resolved' ? 'success' : 'light');
+    injuries.reload(); onChanged();
+  };
+  const saveBackground = async () => {
     if (!db) return;
     await updateClient(db, clientId, { notes: text });
     setEditing(false);
-    onSaved();
+    onChanged();
   };
+
+  const injuryRow = (i: Injury, first: boolean) => (
+    <ListRow
+      key={i.id}
+      first={first}
+      icon="bandage"
+      hue={i.status === 'resolved' ? 'gray' : severityHue(i.severity)}
+      title={i.title}
+      subtitle={line(i)}
+      value={t(`injuries.statuses.${i.status}` as TKey)}
+      valueTone={i.status === 'active' ? 'red' : i.status === 'recovering' ? 'orange' : 'label2'}
+      onPress={() => setMenu(i)}
+    />
+  );
+
   return (
-    <Section title="Coach Notes" action={editing ? 'Save' : 'Edit'} onAction={() => { if (editing) void save(); else setEditing(true); }} plain
-      footer="Goals, injuries, preferences — anything you want in front of you before a session.">
-      {editing ? (
-        <Field value={text} onChangeText={setText} multiline autoFocus placeholder="e.g. Left knee — avoid deep lunges. Goal: 100 kg squat by March." />
-      ) : (
-        <Card onPress={() => setEditing(true)}>
-          <T variant="body" tone={text ? 'label' : 'label3'}>{text || 'No notes yet. Tap to add.'}</T>
-        </Card>
-      )}
-    </Section>
+    <>
+      <Section title={t('injuries.title')} action={t('injuries.add')} onAction={() => openInjury()}>
+        {current.length === 0 ? (
+          <EmptyState icon="bandage" hue="green" title={t('injuries.emptyTitle')} message={t('injuries.emptyMessage')} />
+        ) : current.map((i, n) => injuryRow(i, n === 0))}
+      </Section>
+      {resolved.length > 0 ? (
+        <Section title={t('injuries.history')}>
+          {resolved.map((i, n) => injuryRow(i, n === 0))}
+        </Section>
+      ) : null}
+
+      <Section title={t('notes.background')} action={editing ? t('common.save') : t('common.edit')}
+        onAction={() => { if (editing) void saveBackground(); else setEditing(true); }} plain
+        footer={t('notes.backgroundFooter', { name: firstName })}>
+        {editing ? (
+          <Field value={text} onChangeText={setText} multiline autoFocus placeholder={t('notes.backgroundPlaceholder')} />
+        ) : (
+          <Card onPress={() => setEditing(true)}>
+            <T variant="body" tone={text ? 'label' : 'label3'}>{text || t('notes.backgroundEmpty')}</T>
+          </Card>
+        )}
+      </Section>
+
+      <Section title={t('notes.title')} action={t('notes.add')} onAction={() => router.push({ pathname: '/client/note', params: { client: clientId } })} plain>
+        {(notes.data ?? []).length === 0 ? (
+          <Card>
+            <EmptyState icon="note" hue="indigo" title={t('notes.emptyTitle')} message={t('notes.emptyMessage', { name: firstName })}
+              action={t('notes.add')} onAction={() => router.push({ pathname: '/client/note', params: { client: clientId } })} />
+          </Card>
+        ) : (
+          <Card padded={false}>
+            {(notes.data ?? []).map((n, i) => (
+              <Pressable
+                key={n.id}
+                accessibilityRole="button"
+                accessibilityHint={t('notes.editNote')}
+                onPress={() => { tap(); router.push({ pathname: '/client/note', params: { client: clientId, note: n.id } }); }}
+                style={({ pressed }) => [{ padding: space.lg }, i > 0 && { borderTopWidth: 0.5, borderTopColor: c.separator }, pressed && { backgroundColor: c.fill2 }]}
+              >
+                <NoteBody note={n} />
+              </Pressable>
+            ))}
+          </Card>
+        )}
+      </Section>
+
+      <ActionSheet
+        visible={menu !== null}
+        title={menu?.title}
+        message={menu ? line(menu) : undefined}
+        onClose={() => setMenu(null)}
+        actions={menu ? [
+          ...(menu.status === 'active' ? [{ label: t('injuries.actions.recovering'), icon: 'heartPulse' as IconName, hue: 'orange' as Hue, onPress: () => { void move(menu, 'recovering'); } }] : []),
+          ...(menu.status !== 'resolved' ? [{ label: t('injuries.actions.resolved'), icon: 'checkCircle' as IconName, hue: 'green' as Hue, onPress: () => { void move(menu, 'resolved'); } }] : []),
+          ...(menu.status !== 'active' ? [{ label: t('injuries.actions.flareUp'), icon: 'warning' as IconName, hue: 'red' as Hue, onPress: () => { void move(menu, 'active'); } }] : []),
+          { label: t('injuries.actions.edit'), icon: 'edit' as IconName, onPress: () => openInjury(menu) },
+          { label: t('injuries.actions.delete'), icon: 'trash' as IconName, destructive: true, onPress: () => setTimeout(() => setDeleting(menu), 250) },
+        ] : []}
+      />
+      <ActionSheet
+        visible={deleting !== null}
+        title={t('injuries.actions.delete')}
+        message={t('injuries.deleteHint')}
+        onClose={() => setDeleting(null)}
+        actions={deleting ? [
+          ...(deleting.status !== 'resolved' ? [{ label: t('injuries.actions.resolved'), icon: 'checkCircle' as IconName, hue: 'green' as Hue, onPress: () => { void move(deleting, 'resolved'); } }] : []),
+          { label: t('injuries.actions.delete'), icon: 'trash' as IconName, destructive: true, onPress: () => {
+            if (!db) return;
+            void deleteInjury(db, deleting).then(() => { injuries.reload(); onChanged(); });
+          } },
+        ] : []}
+      />
+    </>
   );
 }
 

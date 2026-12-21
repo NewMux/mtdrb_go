@@ -744,7 +744,8 @@ paths:
         drops it locally.
 
         Collections: settings, tags, clients (with `tag_ids`), biometric_entries,
-        client_goals, parq_responses (answers without their follow-up detail),
+        client_goals, client_notes, client_injuries (structured, ADR 0007),
+        parq_responses (answers without their follow-up detail),
         waivers (every version, with its text), waiver_signatures (with
         `drawn`, never the strokes, the signed text or the address), packages,
         credit_transactions, session_types, locations, package_offers,
@@ -1052,6 +1053,150 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Goal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/notes:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Clients]
+      summary: A client's coach notes
+      description: |
+        The trainer's timeline on this client: pinned notes first, then the
+        newest first. Trainer-private; a portal session never reads them.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: Notes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notes:
+                    type: array
+                    items: { $ref: "#/components/schemas/Note" }
+
+  /v1/clients/{clientID}/notes/{noteID}:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: noteID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Clients]
+      summary: Write or replace a note
+      description: |
+        An upsert at the id the device minted: the whole note, last write
+        wins (ADR 0004). A note already removed stays removed and is
+        returned as it was. `session_id` must be a session the client is
+        booked on and `workout_id` one of the client's workouts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NoteInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Clients]
+      summary: Remove a note
+      description: A soft delete, so devices hear about it on their next pull.
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/injuries:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Clients]
+      summary: A client's injury log
+      description: |
+        Active and recovering injuries first, the most severe first, then the
+        resolved ones as history. Trainer-private.
+      responses:
+        "200":
+          description: Injuries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  injuries:
+                    type: array
+                    items: { $ref: "#/components/schemas/Injury" }
+
+  /v1/clients/{clientID}/injuries/{injuryID}:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: injuryID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Clients]
+      summary: Record or replace an injury
+      description: |
+        An upsert at the id the device minted: the whole injury, last write
+        wins. `status` and `resolved_on` apply only when the injury is new;
+        afterwards status moves through the status endpoint, so a stale edit
+        can neither reopen a resolved injury nor close one that flared up.
+        `avoid_categories` and `avoid_exercise_ids` are stored sorted and
+        without duplicates. Diagnoses and history belong in the encrypted
+        medical notes: `description` is a short coaching note (ADR 0007).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InjuryInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Injury" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Clients]
+      summary: Remove an injury entered by mistake
+      description: A soft delete. A healed injury is resolved instead and stays as history.
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/injuries/{injuryID}/status:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: injuryID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Clients]
+      summary: Mark an injury active, recovering or resolved
+      description: |
+        Resolving keeps the first `resolved_on` if it was already resolved;
+        any other status clears it. A day after today is today, and a day
+        before the injury started is the day it started.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: "#/components/schemas/InjuryStatus" }
+                resolved_on: { type: string, format: date, nullable: true, description: Defaults to today. }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Injury" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /v1/sessions:
@@ -2891,6 +3036,10 @@ components:
         - biometrics.record
         - goal.save
         - goal.status
+        - note.save
+        - note.delete
+        - injury.save
+        - injury.status
         - parq.submit
         - parq.clear
         - waiver.publish
@@ -2946,6 +3095,19 @@ components:
         operation's `queued_at`, when the trainer marked it. A goal.save with
         `deleted: true`, or any goal.save of a goal already removed, only
         removes it: a removed goal never comes back.
+
+        note.save carries a whole note (`NoteInput`) with its device-minted
+        `id` and `client_id`, as PUT /v1/clients/{clientID}/notes/{noteID};
+        without `noted_at` it is dated at the operation's `queued_at`, and a
+        moment ahead of the server's clock is now. The author is the trainer
+        who pushed it. note.delete takes `note_id` and is idempotent.
+
+        injury.save carries a whole injury (`InjuryInput`) with its
+        device-minted `id` and `client_id`, as
+        PUT /v1/clients/{clientID}/injuries/{injuryID}; with `deleted: true`,
+        or for an injury already removed, it only removes it. injury.status
+        takes `injury_id`, `status` and an optional `resolved_on` (default:
+        the day of `queued_at`).
 
         client.create takes the device-minted `id`, `full_name` and any of
         `email`, `phone`, `date_of_birth`, `status`, `emergency_contact_name`,
@@ -3133,6 +3295,113 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         server_seq: { type: integer, format: int64 }
+
+    NoteKind:
+      type: string
+      enum: [note, check_in, session]
+
+    NoteInput:
+      type: object
+      required: [body]
+      properties:
+        kind: { $ref: "#/components/schemas/NoteKind" }
+        body: { type: string, maxLength: 10000 }
+        pinned: { type: boolean }
+        session_id: { type: string, format: uuid, nullable: true }
+        workout_id: { type: string, format: uuid, nullable: true }
+        noted_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the trainer wrote it; defaults to now, and a moment in the future is now.
+
+    Note:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/NoteKind" }
+        body: { type: string }
+        pinned: { type: boolean }
+        session_id: { type: string, format: uuid, nullable: true }
+        workout_id: { type: string, format: uuid, nullable: true }
+        author_id: { type: string, format: uuid, nullable: true }
+        noted_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        server_seq: { type: integer, format: int64 }
+
+    InjuryStatus:
+      type: string
+      enum: [active, recovering, resolved]
+
+    BodyArea:
+      type: string
+      enum: [neck, shoulder, upper_back, lower_back, chest, elbow, wrist_hand, abdomen,
+             hip, groin, hamstring, quadriceps, knee, calf, ankle_foot, other]
+
+    InjuryInput:
+      type: object
+      required: [body_area, title]
+      properties:
+        body_area: { $ref: "#/components/schemas/BodyArea" }
+        side: { type: string, enum: [left, right, both, none], default: none }
+        title: { type: string, maxLength: 120 }
+        description:
+          type: string
+          maxLength: 1000
+          description: A short coaching note. Diagnoses and history belong in the encrypted medical notes.
+        severity: { type: integer, minimum: 1, maximum: 3, default: 1, description: 1 mild, 2 moderate, 3 severe. }
+        status: { $ref: "#/components/schemas/InjuryStatus" }
+        avoid_categories:
+          type: array
+          items: { $ref: "#/components/schemas/ExerciseCategory" }
+          description: Movement patterns to keep away from.
+        avoid_exercise_ids:
+          type: array
+          items: { type: string, format: uuid }
+          maxItems: 100
+          description: Named exercises to avoid, from the practice's library.
+        onset_on: { type: string, format: date, nullable: true, description: Not after today. }
+        resolved_on: { type: string, format: date, nullable: true, description: For a new injury entered as resolved. }
+        deleted: { type: boolean, description: Removes the injury (a soft delete). }
+
+    Injury:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        body_area: { $ref: "#/components/schemas/BodyArea" }
+        side: { type: string, enum: [left, right, both, none] }
+        title: { type: string }
+        description: { type: string }
+        severity: { type: integer }
+        status: { $ref: "#/components/schemas/InjuryStatus" }
+        avoid_categories: { type: array, items: { $ref: "#/components/schemas/ExerciseCategory" } }
+        avoid_exercise_ids: { type: array, items: { type: string, format: uuid } }
+        onset_on: { type: string, format: date, nullable: true }
+        resolved_on: { type: string, format: date, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        server_seq: { type: integer, format: int64 }
+
+    Contraindication:
+      type: object
+      description: |
+        A prescription that a client's active or recovering injury says to
+        avoid. A warning, never a refusal.
+      properties:
+        prescription_id: { type: string, format: uuid }
+        exercise_id: { type: string, format: uuid }
+        exercise_name: { type: string }
+        category: { $ref: "#/components/schemas/ExerciseCategory" }
+        day_id: { type: string, format: uuid }
+        day_name: { type: string }
+        injury_id: { type: string, format: uuid }
+        injury_title: { type: string }
+        body_area: { $ref: "#/components/schemas/BodyArea" }
+        severity: { type: integer }
+        reason: { type: string, enum: [pattern, exercise], description: "exercise when the injury names it, else pattern." }
 
     BiometricEntry:
       type: object
@@ -3798,6 +4067,12 @@ components:
         status: { type: string }
         notes: { type: string }
         server_seq: { type: integer, format: int64 }
+        warnings:
+          type: array
+          description: |
+            Returned by an assignment: the programme's prescriptions that the
+            client's current injuries say to avoid.
+          items: { $ref: "#/components/schemas/Contraindication" }
 
     PreviousPerformance:
       type: object

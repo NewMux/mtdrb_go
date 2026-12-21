@@ -14,7 +14,8 @@
 import { ApiClient } from '@/api/client';
 import type { Invoice } from '@/api/types';
 import {
-  completeWorkout, createClient, logSet, markAttendance, recordPayment, setClientArchived, startWorkout, updateClient,
+  completeWorkout, createClient, logSet, markAttendance, recordPayment, saveTag, setClientArchived, setClientTags,
+  startWorkout, updateClient,
 } from '@/features/actions';
 import {
   activeWaiver, clearParq, hasSigned, latestParq, PARQ_QUESTIONS, publishWaiver, signWaiver, submitParq,
@@ -23,6 +24,9 @@ import {
 import { sellPackage } from '@/features/billing';
 import { goalById, goalProgress, saveGoal, setGoalStatus } from '@/features/goals';
 import { TEMPLATES } from '@/features/library';
+import {
+  clientTags, currentInjuries, exerciseWarnings, latestNote, saveInjury, saveNote, setInjuryStatus,
+} from '@/features/notes';
 import { assignProgram, copyTemplate, getProgram, nextSession, saveProgram } from '@/features/programs';
 import { clientDetail, outstandingInvoices, todaysRoster, workoutSets } from '@/features/queries';
 import { bookSession, sessionsBetween } from '@/features/scheduling';
@@ -339,6 +343,40 @@ describeLive('against a live server', () => {
       expect((await activeWaiver(other))?.body).toBeDefined();
       const theirs = await clientDetail(other, newcomer);
       expect(theirs).toMatchObject({ phone: '+973 3600 1234', dateOfBirth: null, emergencyContactName: 'Omar Haddad', status: 'archived' });
+    } finally {
+      other.close();
+    }
+  });
+
+  it('keeps notes, injuries and tags offline, and another device warns the same way', async () => {
+    const squat = await db.selectOne<{ id: string }>(`SELECT id FROM exercises WHERE name = 'Back Squat'`);
+    if (!squat) throw new Error('the library did not sync');
+    const noteId = await saveNote(db, { clientId, kind: 'check_in', body: 'Knee sore after the weekend' });
+    const injuryId = await saveInjury(db, {
+      clientId, bodyArea: 'knee', side: 'left', title: 'Patellar tendon pain', description: 'Stairs hurt',
+      severity: 2, avoidCategories: ['squat', 'lunge'], avoidExerciseIds: [], onsetOn: null,
+    });
+    await setInjuryStatus(db, injuryId, 'recovering');
+    const tagId = await saveTag(db, { name: `Rehab ${clientId.slice(-4)}`, colour: 'red' });
+    await setClientTags(db, clientId, [tagId]);
+
+    const queued = await outbox.pending(db);
+    const result = await api.push(queued.map((e) => ({ id: e.id, type: e.type, queued_at: e.queued_at, data: e.data })));
+    const refused = result.results.filter((r) => r.status !== 'applied');
+    if (refused.length > 0) {
+      throw new Error(refused.map((r) => `  ${r.type}: [${r.code}] ${r.message}`).join('\n'));
+    }
+    await outbox.markSent(db, queued.map((e) => e.id));
+
+    const other = new MemoryDatabase();
+    try {
+      await pull(other, api);
+      expect(await latestNote(other, clientId)).toMatchObject({ id: noteId, kind: 'check_in' });
+      expect(await currentInjuries(other, clientId)).toEqual([expect.objectContaining({
+        id: injuryId, status: 'recovering', avoidCategories: ['lunge', 'squat'],
+      })]);
+      expect((await exerciseWarnings(other, clientId, [squat.id])).size).toBe(1);
+      expect((await clientTags(other, clientId)).map((t) => t.id)).toEqual([tagId]);
     } finally {
       other.close();
     }

@@ -73,6 +73,14 @@ const (
 	OpSaveGoal      OperationType = "goal.save"
 	OpSetGoalStatus OperationType = "goal.status"
 
+	// Coach notes and the injury log, last-write-wins like goals (ADR 0004).
+	// An injury's status moves separately, so a stale edit can neither
+	// reopen a resolved injury nor close one that flared up again.
+	OpSaveNote        OperationType = "note.save"
+	OpDeleteNote      OperationType = "note.delete"
+	OpSaveInjury      OperationType = "injury.save"
+	OpSetInjuryStatus OperationType = "injury.status"
+
 	// The calendar. Booking carries the session and attendee ids the device
 	// minted, so a session booked offline can be marked offline. Each is a
 	// strict intent, not last-write-wins: the overlap constraint decides
@@ -635,6 +643,64 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 			at = &queued
 		}
 		out, err := deps.CRM.SetGoalStatus(ctx, tx, in.GoalID, in.Status, at)
+		return encode(out, err)
+
+	case OpSaveNote:
+		var in crm.NotePayload
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == ids.Nil {
+			return nil, errs.Invalid(errs.CodeValidation, "a note needs the id the device minted").
+				WithField("id", "is required")
+		}
+		// Written when the trainer wrote it, not when the device found
+		// signal: the moment it sent, else when it queued the operation.
+		if in.NotedAt == nil && !op.QueuedAt.IsZero() {
+			queued := op.QueuedAt
+			in.NotedAt = &queued
+		}
+		out, err := deps.CRM.SaveNote(ctx, tx, tenantID, in.Input(actor))
+		return encode(out, err)
+
+	case OpDeleteNote:
+		var in struct {
+			NoteID ids.ID `json:"note_id"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		out, err := deps.CRM.DeleteNote(ctx, tx, in.NoteID)
+		return encode(out, err)
+
+	case OpSaveInjury:
+		var in crm.InjuryPayload
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == ids.Nil {
+			return nil, errs.Invalid(errs.CodeValidation, "an injury needs the id the device minted").
+				WithField("id", "is required")
+		}
+		out, err := deps.CRM.SaveInjury(ctx, tx, tenantID, in.Input())
+		return encode(out, err)
+
+	case OpSetInjuryStatus:
+		var in struct {
+			InjuryID   ids.ID           `json:"injury_id"`
+			Status     crm.InjuryStatus `json:"status"`
+			ResolvedOn *dates.Date      `json:"resolved_on"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		// The day the trainer named, else the day the device queued it.
+		on := in.ResolvedOn.TimePtr()
+		if on == nil && !op.QueuedAt.IsZero() {
+			queued := op.QueuedAt
+			on = &queued
+		}
+		out, err := deps.CRM.SetInjuryStatus(ctx, tx, in.InjuryID, in.Status, on)
 		return encode(out, err)
 
 	case OpBookSession:

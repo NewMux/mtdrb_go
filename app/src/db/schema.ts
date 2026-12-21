@@ -17,6 +17,8 @@ export const SYNC_TABLES = [
   'clients',
   'biometric_entries',
   'client_goals',
+  'client_notes',
+  'client_injuries',
   'parq_responses',
   'waivers',
   'waiver_signatures',
@@ -348,6 +350,36 @@ export const UPGRADES: SchemaUpgrade[] = [
       `CREATE INDEX IF NOT EXISTS signatures_client_idx ON waiver_signatures (client_id)`,
     ],
     resync: ['clients', 'parq_responses', 'waivers', 'waiver_signatures', 'tags'],
+  },
+  {
+    // The coach's timeline of notes and the injury log. Injuries are
+    // structured (area, side, severity, status, what to avoid) so the
+    // logger can warn offline; the avoid lists arrive as JSON arrays and are
+    // kept as JSON text (ADR 0007).
+    //
+    // An older app pulled both collections before it had the tables, dropped
+    // every row and moved its cursor past them.
+    version: 8,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS client_notes (
+         id TEXT PRIMARY KEY NOT NULL, client_id TEXT NOT NULL,
+         kind TEXT NOT NULL DEFAULT 'note', body TEXT NOT NULL,
+         pinned INTEGER NOT NULL DEFAULT 0, session_id TEXT, workout_id TEXT, author_id TEXT,
+         noted_at TEXT NOT NULL, created_at TEXT, updated_at TEXT, deleted_at TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS client_notes_client_idx ON client_notes (client_id, noted_at DESC)`,
+      `CREATE TABLE IF NOT EXISTS client_injuries (
+         id TEXT PRIMARY KEY NOT NULL, client_id TEXT NOT NULL,
+         body_area TEXT NOT NULL, side TEXT NOT NULL DEFAULT 'none',
+         title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+         severity INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'active',
+         avoid_categories TEXT, avoid_exercise_ids TEXT,
+         onset_on TEXT, resolved_on TEXT,
+         created_at TEXT, updated_at TEXT, deleted_at TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS client_injuries_client_idx ON client_injuries (client_id, status)`,
+    ],
+    resync: ['client_notes', 'client_injuries'],
   },
 ];
 

@@ -17,11 +17,12 @@ import { View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { listGoals, suggestedTemplates } from '@/features/goals';
+import { programWarnings } from '@/features/notes';
 import { assignProgram, copyTemplate, listPrograms } from '@/features/programs';
 import { useT } from '@/i18n';
 import { rosterOverview } from '@/features/queries';
 import { useApp, useQuery } from '@/state/app';
-import { Avatar, Body, Button, EmptyState, ListRow, Section, Segmented, T, tap } from '@/ui/components';
+import { Avatar, Banner, Body, Button, EmptyState, ListRow, Section, Segmented, T, tap } from '@/ui/components';
 import { space } from '@/ui/theme';
 
 function nextMonday(): Date {
@@ -49,6 +50,8 @@ export default function AssignScreen() {
   const suggestions = params.program ? [] : suggestedTemplates(activeGoals.map((g) => g.kind)).slice(0, 3);
   const template = suggestions.find((x) => x.key === templateKey);
 
+  // Warned, never blocked: what in this plan the client's injuries rule out.
+  const flagged = useQuery((d) => (clientId && programId ? programWarnings(d, clientId, programId) : Promise.resolve([])), [clientId, programId]);
   const program = (programs.data ?? []).find((p) => p.id === programId);
   const client = (clients.data ?? []).find((c) => c.id === clientId);
 
@@ -109,6 +112,16 @@ export default function AssignScreen() {
         <Section title="Starting" plain>
           <Segmented options={[{ value: 'today', label: 'Today' }, { value: 'monday', label: 'Next Monday' }] as const} value={start} onChange={setStart} />
         </Section>
+
+        {(flagged.data ?? []).length > 0 ? (
+          <Banner
+            style={{ marginHorizontal: space.lg, marginTop: space.lg }}
+            tone="red"
+            icon="bandage"
+            title={t('injuries.planWarning', { count: (flagged.data ?? []).length })}
+            message={`${(flagged.data ?? []).join(', ')}. ${t('injuries.swapHint')}`}
+          />
+        ) : null}
 
         <View style={{ paddingHorizontal: space.lg, marginTop: space.xl, gap: space.sm }}>
           {(program || template) && client ? (

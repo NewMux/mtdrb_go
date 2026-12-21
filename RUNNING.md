@@ -159,6 +159,14 @@ Roughly ten minutes, and it exercises the ledger end to end.
    required; they exist the instant you tap Continue, with or without signal,
    and the profile's *Intake* card picks up whatever you skipped. The pencil
    on the profile edits their details, pauses or archives them.
+
+   On the profile's *Notes* tab, *Log Injury*: pick *Knee*, *Left*,
+   *Moderate*; squats and lunges are ticked to avoid. Open a workout for them
+   and any squat or lunge in the plan is flagged with the injury. Notes you
+   add there (a check-in, how a session went) are dated, and the latest one
+   shows on Today's *Session Prep* card before their next session. Tap the
+   tag chip under their name to tag them (VIP, Rehab); the roster filters by
+   tag.
 3. **Sell them a package.** Open the client → *Sell a package*. Ten sessions at
    50.00 issues an invoice and grants 10 credits. The credits appear on the
    profile.
