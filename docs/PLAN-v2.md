@@ -1,6 +1,6 @@
 # CoachPulse v2: plan for sign-off
 
-**Status:** in progress — slices 1–4 shipped, 5 mostly · **Date:** 2026-10-19
+**Status:** in progress — slices 1–4 shipped, 5 mostly; origin/main's server merged in · **Date:** 2026-12-21
 
 ## Decisions already made
 
@@ -248,7 +248,11 @@ Each could be a later tier. Teams in particular is the natural "$40 Studio plan"
 | 3 | Calendar and booking | **Done** — day/agenda views, book/repeat/reschedule/cancel offline, server ops + tests |
 | 4 | Programme builder + templates | **Done** — builder, 9 templates, assign, pull carries structure, server ops + tests |
 | 5 | Logger v2 | **Mostly** — programmed day, progression suggestions, rest timer, plates, warm-ups, PRs, summary. Swap-exercise not yet |
-| 6–10 | Business reports, intake/goals, share links, worker, insights | Not started (Business tab shows device-side figures and the server's earned revenue) |
+| 6 | Business | **Server partly** — main's price list (package offers) and locations are on the server and in sync pulls; reports, expenses, CSV and the screens not started. The Business tab shows device-side figures and the server's earned revenue |
+| 7 | Intake, goals, notes, injuries, tags | Not started |
+| 8 | Share links | Not started |
+| 9 | Worker | **Partly** — main's worker merged: leader lock, idempotent claims, pack expiry at each practice's midnight, housekeeping, account purge. Recurring invoices and insights not yet |
+| 10 | Insights, templates, settings, ICS | **Server partly** — main's settings, security (two-step sign-in, devices, password reset) and account deletion endpoints merged; the iOS 27 screens for them, insights and the ICS feed not started |
 
 ## 8. Open questions (answered)
 

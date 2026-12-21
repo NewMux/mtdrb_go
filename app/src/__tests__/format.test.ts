@@ -1,7 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import {
-  money, load, rpe, bodyFat, rest, repRange, dueLabel,
+  money, load, rpe, bodyFat, rest, repRange, dueLabel, currencyExponent,
   parseLoad, parseMoney, parseRpe, parseReps, parseBodyFat,
 } from '@/ui/format';
+
+/** The vectors the Go formatter is held to, so a receipt and the app agree. */
+const vectors = JSON.parse(
+  readFileSync(join(__dirname, '../../../internal/platform/money/testdata/format_vectors.json'), 'utf8'),
+) as { format: { minor: number; currency: string; want: string }[] };
 
 describe('formatting', () => {
   it('renders money from minor units without floating point', () => {
@@ -13,6 +21,18 @@ describe('formatting', () => {
     expect(money(123456789, 'EUR', 'en-US')).toBe('€1,234,567.89');
     // A code Intl refuses must not throw into a render.
     expect(money(50000, 'EURO', 'en-US')).toBe('500.00 EURO');
+  });
+
+  it('knows each currency\'s precision, as the server does', () => {
+    expect(vectors.format.length).toBeGreaterThan(0);
+    for (const v of vectors.format) {
+      // "12.500 KWD" has three places, "3000 JPY" none.
+      const amount = v.want.slice(0, v.want.lastIndexOf(' '));
+      const places = amount.includes('.') ? amount.length - amount.indexOf('.') - 1 : 0;
+      expect([v.currency, currencyExponent(v.currency)]).toEqual([v.currency, places]);
+    }
+    expect(currencyExponent('KWD')).toBe(3);
+    expect(currencyExponent(' aed ')).toBe(2);
   });
 
   it('converts loads only at the edge', () => {

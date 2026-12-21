@@ -8,6 +8,25 @@
  */
 
 /**
+ * ISO-4217 currencies whose minor unit is not a hundredth.
+ *
+ * Most of the Gulf counts in hundredths, but Kuwait, Bahrain and Oman count in
+ * fils — thousandths — so a dinar rendered with two places would be off by a
+ * factor of ten. Mirrors the table in internal/platform/money, and both are
+ * held to the same vectors file.
+ */
+const EXPONENTS: Record<string, number> = {
+  BHD: 3, IQD: 3, JOD: 3, KWD: 3, LYD: 3, OMR: 3, TND: 3,
+  BIF: 0, CLP: 0, DJF: 0, GNF: 0, ISK: 0, JPY: 0, KMF: 0, KRW: 0, PYG: 0,
+  RWF: 0, UGX: 0, VND: 0, VUV: 0, XAF: 0, XOF: 0, XPF: 0,
+};
+
+/** Decimal places in the currency's minor unit. */
+export function currencyExponent(currency: string): number {
+  return EXPONENTS[currency.trim().toUpperCase()] ?? 2;
+}
+
+/**
  * Renders minor units as the device's own currency format: 50000 EUR is
  * "€500.00" in en-US and "500,00 €" in Dublin or Paris.
  *
