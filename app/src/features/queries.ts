@@ -56,6 +56,25 @@ export interface ClientSummary {
 }
 
 /**
+ * Whether another client on this device already uses this email.
+ *
+ * The server keeps one client per email in a practice (archived ones
+ * included), and refuses a second. Offline, that refusal arrives only at the
+ * next sync, and a new client's whole intake (goal, PAR-Q, waiver, first
+ * measurement) is queued behind it, so it is caught here, before anything is
+ * written.
+ */
+export async function emailInUse(db: Database, email: string | null | undefined, exceptId?: string | null): Promise<boolean> {
+  const value = (email ?? '').trim().toLowerCase();
+  if (value === '') return false;
+  const row = await db.selectOne(
+    `SELECT 1 FROM clients WHERE deleted_at IS NULL AND lower(email) = ? AND id <> ? LIMIT 1`,
+    [value, exceptId ?? ''],
+  );
+  return row !== null;
+}
+
+/**
  * The client roster, searchable — the people a session can be booked for.
  *
  * Archived clients are left out unless asked for: they keep their history,

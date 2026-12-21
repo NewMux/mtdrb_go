@@ -16,9 +16,9 @@ import React, { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
-import { updateClient, type ClientPatch } from '@/features/actions';
+import { setClientArchived, updateClient, type ClientPatch } from '@/features/actions';
 import { birthInput, parseBirthDate } from '@/features/intake';
-import { clientDetail, type ClientDetail } from '@/features/queries';
+import { clientDetail, emailInUse, type ClientDetail } from '@/features/queries';
 import { useT } from '@/i18n';
 import { useApp } from '@/state/app';
 import { Banner, Body, Button, FieldRow, Section, Segmented, Spacer, T } from '@/ui/components';
@@ -57,6 +57,7 @@ export default function EditClientScreen() {
   const [form, setForm] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!db || !id) return;
@@ -91,9 +92,14 @@ export default function EditClientScreen() {
     return p;
   };
 
-  const save = async (f: Form = form) => {
+  const save = async () => {
     if (!db || !valid) return;
-    const patch = patchOf(f);
+    const patch = patchOf(form);
+    setError(null);
+    if (patch.email && await emailInUse(db, patch.email, id)) {
+      setError(t('editClient.emailTaken'));
+      return;
+    }
     setBusy(true);
     if (Object.keys(patch).length > 0) {
       await updateClient(db, id, patch);
@@ -101,6 +107,17 @@ export default function EditClientScreen() {
       void syncNow();
     }
     setBusy(false);
+    router.back();
+  };
+
+  // Archiving and bringing back change the status alone: a half-typed field
+  // elsewhere on the form must neither block it nor ride along with it.
+  const setArchived = async (archived: boolean) => {
+    if (!db) return;
+    setConfirmArchive(false);
+    await setClientArchived(db, id, archived);
+    touch();
+    void syncNow();
     router.back();
   };
 
@@ -135,6 +152,8 @@ export default function EditClientScreen() {
         <Segmented options={overdrafts} value={form.overdraft} onChange={(overdraft) => set({ overdraft })} />
       </Section>
 
+      {error ? <Banner style={{ marginHorizontal: space.lg, marginTop: space.xl }} tone="red" message={error} /> : null}
+
       {original.status === 'archived' ? (
         <Banner style={{ marginHorizontal: space.lg, marginTop: space.xl }} tone="gray" icon="lock" message={t('editClient.archivedBanner')} />
       ) : null}
@@ -144,7 +163,7 @@ export default function EditClientScreen() {
         {original.status !== 'archived' ? (
           <Button label={t('editClient.archive')} variant="plain" hue="red" full onPress={() => setConfirmArchive(true)} />
         ) : (
-          <Button label={t('editClient.unarchive')} variant="gray" full onPress={() => { void save({ ...form, status: 'active' }); }} />
+          <Button label={t('editClient.unarchive')} variant="gray" full onPress={() => { void setArchived(false); }} />
         )}
       </View>
       <Spacer />
@@ -154,7 +173,7 @@ export default function EditClientScreen() {
         title={t('editClient.archiveTitle', { name: original.fullName })}
         message={t('editClient.archiveBody')}
         onClose={() => setConfirmArchive(false)}
-        actions={[{ label: t('editClient.archive'), icon: 'archive', destructive: true, onPress: () => { void save({ ...form, status: 'archived' }); } }]}
+        actions={[{ label: t('editClient.archive'), icon: 'archive', destructive: true, onPress: () => { void setArchived(true); } }]}
       />
     </Body>
   );

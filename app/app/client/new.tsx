@@ -22,7 +22,7 @@ import {
   activeWaiver, birthInput, clearParq, INTAKE_STEPS, intakeProgress, parqComplete, parseBirthDate, publishWaiver,
   signWaiver, submitParq, type IntakeStep, type ParqAnswers,
 } from '@/features/intake';
-import { clientDetail } from '@/features/queries';
+import { clientDetail, emailInUse } from '@/features/queries';
 import { useT, type TKey } from '@/i18n';
 import { useApp } from '@/state/app';
 import {
@@ -151,6 +151,7 @@ export default function IntakeScreen() {
   const birth = parseBirthDate(contact.birth);
   const saveContact = () => run(async () => {
     if (birth === null) throw new Error(t('intake.contact.birthInvalid'));
+    if (await emailInUse(db!, contact.email, clientId)) throw new Error(t('editClient.emailTaken'));
     if (!clientId) {
       const id = await createClient(db!, contact.fullName.trim(), {
         phone: contact.phone, email: contact.email, dateOfBirth: birth,

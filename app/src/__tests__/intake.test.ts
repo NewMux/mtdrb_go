@@ -17,7 +17,7 @@ import {
   type ParqAnswers,
 } from '@/features/intake';
 import { clientFlags, nudges } from '@/features/insights';
-import { listClients, rosterOverview } from '@/features/queries';
+import { emailInUse, listClients, rosterOverview } from '@/features/queries';
 import { saveGoal } from '@/features/goals';
 import { pull } from '@/sync/engine';
 import * as outbox from '@/sync/outbox';
@@ -64,6 +64,19 @@ describe('PAR-Q', () => {
     expect((await lastOp()).data).toMatchObject({ response_id: id, client_id: clientId, cleared_at: '2026-05-03T10:00:00.000Z' });
     expect((await latestParq(db, clientId))?.clearedAt).toBe('2026-05-03T10:00:00.000Z');
     expect((await clientFlags(db, clientId)).map((f) => f.key)).not.toContain('clearance');
+  });
+
+  it('nudges for clearance from the latest questionnaire only', async () => {
+    const clientId = await createClient(db, 'Dana');
+    await submitParq(db, clientId, { ...allNo(), heart_condition: true }, new Date('2026-05-01T08:00:00Z'));
+    const flagged = (await nudges(db)).filter((n) => n.clientId === clientId && n.kind === 'clearance');
+    expect(flagged).toHaveLength(1);
+
+    // Answered again later with nothing to clear: the profile stops flagging
+    // them, and so must Today, or the old screen nags for good.
+    await submitParq(db, clientId, allNo(), new Date('2026-06-01T08:00:00Z'));
+    expect((await clientFlags(db, clientId)).map((f) => f.key)).not.toContain('clearance');
+    expect((await nudges(db)).filter((n) => n.clientId === clientId && n.kind === 'clearance')).toEqual([]);
   });
 
   it('refuses a partial questionnaire before anything is written', async () => {
@@ -229,6 +242,20 @@ describe('editing a client', () => {
 
     await setClientArchived(db, id, false);
     expect((await listClients(db)).map((c) => c.fullName)).toEqual(['Leaving Lee', 'Staying Sam']);
+  });
+});
+
+describe('an email already on the roster', () => {
+  it('is caught on the device, case and spaces aside, archived clients included', async () => {
+    const dana = await createClient(db, 'Dana', { email: 'Dana@Example.com' });
+    expect(await emailInUse(db, ' dana@example.COM ')).toBe(true);
+    // Their own email is not someone else's.
+    expect(await emailInUse(db, 'dana@example.com', dana)).toBe(false);
+    expect(await emailInUse(db, '')).toBe(false);
+    expect(await emailInUse(db, 'sam@example.com')).toBe(false);
+    // The server keeps archived clients' emails, so a second one would be refused.
+    await setClientArchived(db, dana, true);
+    expect(await emailInUse(db, 'dana@example.com')).toBe(true);
   });
 });
 

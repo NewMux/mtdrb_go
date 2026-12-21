@@ -1050,6 +1050,7 @@ export const en = {
     overdraftOptions: { default: 'Practice setting', allow: 'Allow', deny: 'Don’t allow' },
     save: 'Save',
     nameRequired: 'A client needs a name.',
+    emailTaken: 'Another client already uses that email.',
     rateInvalid: 'That is not an amount.',
     archive: 'Archive Client',
     unarchive: 'Unarchive',

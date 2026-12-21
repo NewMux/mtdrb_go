@@ -93,8 +93,11 @@ export async function nudges(db: Database, threshold = 2, now = new Date()): Pro
   const clearance = await db.select<{ id: string; fullName: string }>(
     `SELECT c.id, c.full_name AS fullName FROM clients c
       WHERE c.deleted_at IS NULL AND c.status = 'active'
-        AND EXISTS (SELECT 1 FROM parq_responses q WHERE q.client_id = c.id
-                     AND q.requires_clearance = 1 AND q.cleared_at IS NULL)`,
+        -- The latest questionnaire only, as the profile's flag reads it: a
+        -- later PAR-Q with nothing to clear replaces an old flagged one.
+        AND (SELECT CASE WHEN q.requires_clearance = 1 AND q.cleared_at IS NULL THEN 1 ELSE 0 END
+               FROM parq_responses q WHERE q.client_id = c.id
+              ORDER BY q.completed_at DESC, q.id DESC LIMIT 1) = 1`,
   );
   for (const c of clearance.slice(0, 2)) {
     out.push({

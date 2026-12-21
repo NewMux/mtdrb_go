@@ -175,7 +175,10 @@ export default function ClientScreen() {
 
         <View style={s.actions}>
           <QuickAction icon="message" label="Message" onPress={() => setMessaging('pick')} />
-          <QuickAction icon="calendar" label="Book" onPress={() => router.push({ pathname: '/session/new', params: { client: profile.id } })} />
+          {/* Nobody books a session for someone who has left: unarchive first. */}
+          {profile.status !== 'archived' ? (
+            <QuickAction icon="calendar" label="Book" onPress={() => router.push({ pathname: '/session/new', params: { client: profile.id } })} />
+          ) : null}
           <QuickAction icon="play" label="Train" onPress={() => { void train(); }} />
           <QuickAction icon="cart" label="Sell" onPress={() => router.push({ pathname: '/sell-package', params: { client: profile.id, name: profile.fullName } })} />
         </View>

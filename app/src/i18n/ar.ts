@@ -1204,6 +1204,7 @@ export const ar: Widen<EnglishMessages> = {
     overdraftOptions: { default: 'إعداد النشاط', allow: 'السماح', deny: 'عدم السماح' },
     save: 'حفظ',
     nameRequired: 'العميل يحتاج إلى اسم.',
+    emailTaken: 'عميل آخر يستخدم هذا البريد الإلكتروني بالفعل.',
     rateInvalid: 'هذا ليس مبلغًا.',
     archive: 'أرشفة العميل',
     unarchive: 'إلغاء الأرشفة',
