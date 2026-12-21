@@ -190,18 +190,28 @@ export default function OnboardingScreen() {
     setBusy(true);
     setError(null);
     try {
-      for (const request of requests) await queueSetup(db, request);
+      const keys = new Set<string>();
+      for (const request of requests) keys.add(await queueSetup(db, request));
+      let earlier: string | null = null;
       if (!DEMO) {
         const result = await flushSetup(db, api);
-        if (result.refused.length > 0) {
-          setError(result.refused[0]!.error.message);
+        // This page's own answer refused: stay, so it can be answered again.
+        const own = result.refused.find((r) => keys.has(r.request.key));
+        if (own) {
+          setError(own.error.message);
+          touch();
           return;
         }
-        if (result.offline) setQueued(true);
+        // An answer from an earlier page, queued without signal, refused
+        // now: this page's answer went through, so move on (answering it
+        // again would send it twice) and say what the server would not take.
+        earlier = result.refused[0]?.error.message ?? null;
+        setQueued(result.offline);
       }
       if (after) await after();
       touch();
       await advance();
+      if (earlier) setError(t('onboarding.earlierRefused', { reason: earlier }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('common.somethingWrong'));
     } finally {

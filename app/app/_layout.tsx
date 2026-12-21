@@ -15,9 +15,9 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
-import { gateRoute, needsSetup } from '@/features/onboarding';
+import { routeFor } from '@/features/onboarding';
 import { I18nProvider, i18nFor } from '@/i18n';
-import { AppProvider, useApp, useQuery } from '@/state/app';
+import { AppProvider, useApp } from '@/state/app';
 import { EmptyState, IconButton } from '@/ui/components';
 import { ThemeProvider, useTheme } from '@/ui/theme';
 
@@ -33,21 +33,22 @@ import { ThemeProvider, useTheme } from '@/ui/theme';
  * to the wizard.
  */
 function AuthGate() {
-  const { ready, account } = useApp();
+  const { ready, db, account, revision } = useApp();
   const segments = useSegments();
   const router = useRouter();
-  const setup = useQuery(
-    async (database) => ({ user: account?.user_id ?? null, needed: await needsSetup(database, account) }),
-    [account],
-  );
+  const segment = segments[0];
 
   useEffect(() => {
-    if (!ready) return;
-    const known = setup.data !== null && setup.data.user === (account?.user_id ?? null);
-    if (account && !known) return;
-    const target = gateRoute({ account, needsSetup: known && setup.data!.needed, segment: segments[0] });
-    if (target) router.replace(target);
-  }, [ready, account, setup.data, segments, router]);
+    if (!ready || !db) return;
+    // Decided from the database as it is now, never from a remembered answer
+    // (routeFor says why). Until it answers nobody is moved, so a trainer who
+    // has just signed up stays on the sign-up page rather than seeing Today.
+    let cancelled = false;
+    void routeFor(db, account, segment).then((target) => {
+      if (!cancelled && target) router.replace(target);
+    });
+    return () => { cancelled = true; };
+  }, [ready, db, account, revision, segment, router]);
 
   return null;
 }

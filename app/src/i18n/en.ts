@@ -666,6 +666,7 @@ export const en = {
     back: 'Back',
     required: 'Required',
     queued: 'Saved on this device. It is sent to your account as soon as there is a connection.',
+    earlierRefused: 'An earlier answer was not saved: {reason}. Go back to that page to change it.',
     placeDefault: 'My studio',
     offerDefault: '10 sessions',
     rerun: 'Practice Set-Up',

@@ -161,7 +161,7 @@ export default function SignUpScreen() {
               onPress={() => { void create(false); }}
             />
             <Button label={t('common.back')} variant="plain" full onPress={() => { setError(null); setStage('account'); }} />
-            <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL(api.url('/legal/terms')); }}>
+            <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL(api.url('/legal/terms')); }} style={{ minHeight: 44, justifyContent: 'center' }}>
               <T variant="footnote" tone="label2" align="center">
                 {t('legal.agree')} <T variant="footnote" tone="tint">{t('legal.terms')}</T>
               </T>

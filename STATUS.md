@@ -96,15 +96,19 @@ that carry no bank details.
   first price-list offer; the bank details and note printed on invoices
   (IBAN checked with its mod-97 digits); kg or lb; and the first client.
   Finishing posts `/v1/settings/onboarded` and syncs. The root gate
-  (`gateRoute`, `needsSetup` in `app/src/features/onboarding.ts`) keeps an
+  (`routeFor`, read fresh from the database on every change, in
+  `app/src/features/onboarding.ts`) keeps an
   owner on it while their practice is not set up — known at once on the
   device that signed up, and from the mirrored `settings.onboarded_at`
   elsewhere — and Settings → Practice Set-Up opens it again.
 - **Works offline after sign-up.** Each answer is queued on the device and
   sent at once with signal, otherwise by the next sync (`flushSetup`, run
-  before every sync). Settings answers fold into one patch and reach the
-  mirrored settings row immediately; the server's refusals (a TRN it will
-  not take, a locked currency) are shown on the page they belong to. The
+  before every sync). Each answer is its own request, sent in order, and
+  reaches the mirrored settings row immediately; the server's refusals (a TRN
+  it will not take, a locked currency) are shown on the page they belong to,
+  or after the page turns when an earlier page's queued answer is the one
+  refused, and a refused settings answer puts the mirror back to the
+  server's settings (`restoreMirror`). The
   first client is an ordinary offline `client.create`. The queue and the
   wizard's answers belong to the practice: `forgetPractice` clears them.
 - **Retry-safe set-up endpoints.** `POST /v1/payment-methods`,

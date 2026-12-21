@@ -91,6 +91,21 @@ export async function needsSetup(db: Database, account: { role: string } | null)
   return row !== null && !row.onboarded_at;
 }
 
+/**
+ * The gate's whole decision, read fresh from the database each time it is
+ * asked. The root gate must not decide from a cached answer: finishing the
+ * wizard writes "done" and then navigates to Today in the same tick, and a
+ * gate still holding the earlier "needs set-up" would send the trainer
+ * straight back to an emptied wizard.
+ */
+export async function routeFor(
+  db: Database,
+  account: { role: string } | null,
+  segment: string | undefined,
+): Promise<ReturnType<typeof gateRoute>> {
+  return gateRoute({ account, needsSetup: await needsSetup(db, account), segment });
+}
+
 /** Called once the server has made the practice from this device. */
 export async function markSetupNeeded(db: Database): Promise<void> {
   await setMeta(db, SETUP_META.needed, '1');
@@ -158,46 +173,102 @@ async function writeQueue(db: Database, queue: SetupRequest[]): Promise<void> {
   else await setMeta(db, SETUP_META.queue, JSON.stringify(queue));
 }
 
+/**
+ * Changes the stored queue under a lock. Reading and writing it are separate
+ * awaits, so an answer queued while a send crossed one off between them would
+ * otherwise be overwritten and never sent.
+ */
+function changeQueue(db: Database, change: (queue: SetupRequest[]) => SetupRequest[]): Promise<SetupRequest[]> {
+  const run = queueLock.then(async () => {
+    const next = change(await readQueue(db));
+    await writeQueue(db, next);
+    return next;
+  });
+  queueLock = run.catch(() => undefined);
+  return run;
+}
+
+let queueLock: Promise<unknown> = Promise.resolve();
+
 /** The columns of the mirrored settings row a settings patch can change at once. */
 const LOCAL_SETTINGS = [
   'business_name', 'currency', 'timezone', 'country', 'working_hours',
-  'vat_registered', 'trn', 'vat_rate_bp', 'prices_include_vat',
+  'vat_registered', 'trn', 'vat_rate_bp', 'prices_include_vat', 'week_start',
 ] as const;
 
 /**
- * Queues one answer.
+ * Queues one answer and returns the key it will be sent under.
  *
- * Settings patches fold into one waiting patch, later fields winning: the
- * server applies the fields of one PATCH together (a country's VAT rate
- * defers to a rate named in the same change), so the folded patch means what
- * the answers meant in order. The mirrored settings row takes the change at
- * once, as any local write does, so the rest of the app reads it offline.
+ * Every answer is its own request, sent in the order given. Folding settings
+ * answers into one waiting patch looked tidy but was wrong twice over: a page
+ * answered while that patch was already on its way was folded into a request
+ * the server had been sent without it, and lost when it was crossed off; and
+ * one refused field (a TRN, a currency already used) took every other answer
+ * folded in with it. In order, the server reaches the same settings: it fills
+ * the VAT rate and week from a country only when the country changes, so a
+ * rate answered on a later page still wins.
+ *
+ * The mirrored settings row takes the change at once, as any local write
+ * does, so the rest of the app reads it offline.
  */
-export async function queueSetup(db: Database, request: Omit<SetupRequest, 'key'>): Promise<void> {
-  const queue = await readQueue(db);
-  const isSettings = request.method === 'PATCH' && request.path === '/v1/settings';
-  const waiting = isSettings ? queue.find((q) => q.method === 'PATCH' && q.path === '/v1/settings') : undefined;
-  if (waiting) waiting.body = { ...waiting.body, ...request.body };
-  else queue.push({ ...request, key: `setup-${newId()}` });
-  await writeQueue(db, queue);
+export async function queueSetup(db: Database, request: Omit<SetupRequest, 'key'>): Promise<string> {
+  // No transaction of its own: finishSetup queues inside one.
+  const key = `setup-${newId()}`;
+  await changeQueue(db, (queue) => [...queue, { ...request, key }]);
+  if (isSettingsPatch(request)) await applyToMirror(db, request.body);
+  return key;
+}
 
-  if (isSettings) {
-    // The server fills these in from a country unless the same change names
-    // them; the mirror does the same, so the next page shows the right rate.
-    const body = { ...request.body };
-    if (typeof body.country === 'string') {
+function isSettingsPatch(request: Pick<SetupRequest, 'method' | 'path'>): boolean {
+  return request.method === 'PATCH' && request.path === '/v1/settings';
+}
+
+/** Writes a settings patch into the mirrored row, as the server will apply it. */
+async function applyToMirror(db: Database, patch: Record<string, unknown>): Promise<void> {
+  const body = { ...patch };
+  if (typeof body.country === 'string') {
+    // The server fills these in from a country only when the country changes
+    // and the same change does not name them; the mirror does the same, so
+    // the next page shows the right rate.
+    const current = await db.selectOne<{ country: string | null }>('SELECT country FROM settings LIMIT 1');
+    if ((current?.country ?? '').toUpperCase() !== body.country.toUpperCase()) {
       if (!('vat_rate_bp' in body)) body.vat_rate_bp = defaultVatRate(body.country);
-      if (!('week_start' in body)) await db.execute('UPDATE settings SET week_start = ?', [defaultWeekStart(body.country)]);
-    }
-    request = { ...request, body };
-    for (const column of LOCAL_SETTINGS) {
-      if (!(column in request.body)) continue;
-      const value = request.body[column];
-      const stored = typeof value === 'boolean' ? (value ? 1 : 0)
-        : value !== null && typeof value === 'object' ? JSON.stringify(value) : value ?? null;
-      await db.execute(`UPDATE settings SET ${column} = ?`, [stored]);
+      if (!('week_start' in body)) body.week_start = defaultWeekStart(body.country);
     }
   }
+  for (const column of LOCAL_SETTINGS) {
+    if (!(column in body)) continue;
+    const value = body[column];
+    const stored = typeof value === 'boolean' ? (value ? 1 : 0)
+      : value !== null && typeof value === 'object' ? JSON.stringify(value) : value ?? null;
+    await db.execute(`UPDATE settings SET ${column} = ?`, [stored]);
+  }
+}
+
+/**
+ * Puts the mirror back to what the server holds after it refused a settings
+ * answer the mirror had already taken, then lays the answers still waiting
+ * on top. A refused patch changes nothing on the server, so no pull would
+ * ever bring the row back: without this the device would go on showing a TRN
+ * or a currency the practice does not have.
+ */
+async function restoreMirror(db: Database, api: ApiClient): Promise<void> {
+  let server: Record<string, unknown>;
+  try {
+    server = await api.request<Record<string, unknown>>('/v1/settings');
+  } catch {
+    return;
+  }
+  await applyToMirror(db, pick(server, LOCAL_SETTINGS));
+  for (const waiting of await readQueue(db)) {
+    if (isSettingsPatch(waiting)) await applyToMirror(db, waiting.body);
+  }
+}
+
+function pick(from: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of keys) if (key in from) out[key] = from[key];
+  return out;
 }
 
 /** Requests still waiting to be sent. */
@@ -252,9 +323,9 @@ async function sendQueue(db: Database, api: ApiClient): Promise<FlushResult> {
       }
     }
     // Re-read: a step answered while this request was in flight queued more.
-    queue = (await readQueue(db)).filter((q) => q.key !== request.key);
-    await writeQueue(db, queue);
+    queue = await changeQueue(db, (current) => current.filter((q) => q.key !== request.key));
   }
+  if (result.refused.some((r) => isSettingsPatch(r.request))) await restoreMirror(db, api);
   return result;
 }
 

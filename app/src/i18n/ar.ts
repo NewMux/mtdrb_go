@@ -792,6 +792,7 @@ export const ar: Widen<EnglishMessages> = {
     back: 'رجوع',
     required: 'مطلوب',
     queued: 'حُفظ على هذا الجهاز، ويُرسل إلى حسابك فور توفّر الاتصال.',
+    earlierRefused: 'لم تُحفظ إجابة سابقة: {reason}. ارجع إلى تلك الصفحة لتغييرها.',
     placeDefault: 'الاستوديو الخاص بي',
     offerDefault: '10 جلسات',
     rerun: 'إعداد النشاط',
