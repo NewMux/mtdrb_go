@@ -12,9 +12,11 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { markAttendance } from '@/features/actions';
 import { listClients } from '@/features/queries';
+import { practiceProfile } from '@/features/settings';
 import { cancelSession, clashes, rescheduleSession, sessionById } from '@/features/scheduling';
 import { openOrStartWorkout } from '@/features/workflow';
 import type { AttendanceStatus } from '@/api/types';
+import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import {
   Avatar, Banner, Body, Button, Card, HStack, IconTile, ListRow, Section, Segmented, Spacer, T, Tag, tap, VStack,
@@ -39,7 +41,9 @@ export default function SessionScreen() {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [overdraft, setOverdraft] = useState<{ name: string; go: () => void } | null>(null);
 
+  const { t } = useT();
   const session = useQuery((d) => sessionById(d, id), [id]);
+  const policy = useQuery((d) => practiceProfile(d), []).data?.cancellationPolicy ?? '';
   const credits = useQuery((d) => listClients(d, '', { includeArchived: true }), []);
   useFocusEffect(useCallback(() => { session.reload(); credits.reload(); }, [session.reload, credits.reload]));
 
@@ -158,6 +162,12 @@ export default function SessionScreen() {
               <Card><T variant="subhead" tone="label2">Clients keep their place — only the time changes.</T></Card>
             )}
           </Section>
+
+          {policy ? (
+            <Section title={t('business.cancellation')} plain>
+              <Card><T variant="subhead" tone="label2">{policy}</T></Card>
+            </Section>
+          ) : null}
 
           <Section footer="Cancelling here means you called it off — nobody is charged. A client cancelling late is an outcome above, and does use a credit.">
             <ListRow first title="Cancel Session" destructive accessory="none" onPress={() => setConfirmCancel(true)} />

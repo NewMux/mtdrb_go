@@ -335,9 +335,25 @@ func (s *Service) Issue(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Issu
 	}
 	issueDate = truncateToDay(issueDate)
 
+	// What the practice says on every invoice: how long the client has, a note
+	// under the payment details, and its cancellation policy.
+	var (
+		dueDays      *int
+		note, policy string
+	)
+	if err := tx.QueryRow(ctx,
+		`SELECT invoice_due_days, invoice_note, cancellation_policy FROM tenants WHERE id = $1`, tenantID,
+	).Scan(&dueDays, &note, &policy); err != nil {
+		return Invoice{}, errs.Internal(err, "load invoice terms")
+	}
+
 	dueDate := in.DueDate
 	if dueDate == nil {
 		dueDate = invoice.DueDate
+	}
+	if dueDate == nil && dueDays != nil {
+		d := issueDate.AddDate(0, 0, *dueDays)
+		dueDate = &d
 	}
 	if dueDate != nil {
 		d := truncateToDay(*dueDate)
@@ -358,6 +374,7 @@ func (s *Service) Issue(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Issu
 	if err != nil {
 		return Invoice{}, err
 	}
+	instructions.Note, instructions.CancellationPolicy = note, policy
 	snapshot, err := json.Marshal(instructions)
 	if err != nil {
 		return Invoice{}, errs.Internal(err, "encode payment instructions")

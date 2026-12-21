@@ -28,6 +28,7 @@ import {
 } from '@/ui/components';
 import { SyncBadge } from '@/ui/sync-badge';
 import { dueLabel, money, shortDate } from '@/ui/format';
+import { useLowBalance } from '@/ui/settings';
 import { space } from '@/ui/theme';
 
 const INSTRUMENT_LABEL: Record<string, string> = {
@@ -46,7 +47,8 @@ export default function BusinessScreen() {
   const months = useQuery((db) => collectedByMonth(db, 6), []);
   const stats = useQuery((db) => practiceStats(db), []);
   const payments = useQuery((db) => recentPayments(db, 6), []);
-  const renewals = useQuery((db) => lowBalanceClients(db, summary?.low_balance_threshold ?? 2), [summary?.low_balance_threshold]);
+  const lowBalance = useLowBalance();
+  const renewals = useQuery((db) => lowBalanceClients(db, lowBalance), [lowBalance]);
 
   const load = useCallback(async () => {
     if (DEMO) return;

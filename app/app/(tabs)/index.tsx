@@ -38,6 +38,7 @@ import { ActionSheet } from '@/ui/sheet';
 import { SyncBadge } from '@/ui/sync-badge';
 import { clockTime } from '@/ui/format';
 import type { IconName } from '@/ui/icon';
+import { useLowBalance } from '@/ui/settings';
 import { makeStyles, radius, space, useTheme, type Hue } from '@/ui/theme';
 
 const OUTCOMES: { status: AttendanceStatus; label: string; icon: IconName; hue: Hue }[] = [
@@ -69,6 +70,7 @@ export default function TodayScreen() {
       return { ...r, plan: next ? `${next.day.name} · Week ${next.week}` : null, prep: await sessionPrep(database, r.clientId) };
     }));
   }, []);
+  const lowBalance = useLowBalance();
   const tips = useQuery((database) => nudges(database), []);
   const week = useQuery((database) => weekGlance(database), []);
 
@@ -252,7 +254,7 @@ export default function TodayScreen() {
                         <InjuryFlags injuries={entry.prep.injuries} />
                         <Tag
                           label={entry.creditsRemaining <= 0 ? (entry.creditsRemaining < 0 ? `${entry.creditsRemaining} owed` : 'No sessions left') : `${entry.creditsRemaining} left`}
-                          hue={entry.creditsRemaining <= 0 ? 'red' : entry.creditsRemaining <= 2 ? 'orange' : 'gray'}
+                          hue={entry.creditsRemaining <= 0 ? 'red' : entry.creditsRemaining <= lowBalance ? 'orange' : 'gray'}
                         />
                       </HStack>
                     </VStack>

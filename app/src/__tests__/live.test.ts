@@ -29,6 +29,9 @@ import {
 } from '@/features/notes';
 import { assignProgram, copyTemplate, getProgram, nextSession, saveProgram } from '@/features/programs';
 import { clientDetail, outstandingInvoices, todaysRoster, workoutSets } from '@/features/queries';
+import {
+  allSessionTypes, archiveSessionType, paymentMethods, practiceProfile, savePaymentMethod, saveSessionType, saveSettings,
+} from '@/features/settings';
 import { bookSession, sessionsBetween } from '@/features/scheduling';
 import { openOrStartWorkout } from '@/features/workflow';
 import { pull, synchronise } from '@/sync/engine';
@@ -377,6 +380,31 @@ describeLive('against a live server', () => {
       })]);
       expect((await exerciseWarnings(other, clientId, [squat.id])).size).toBe(1);
       expect((await clientTags(other, clientId)).map((t) => t.id)).toEqual([tagId]);
+    } finally {
+      other.close();
+    }
+  });
+
+  it('keeps practice settings, payment details and session types in step with a second device', async () => {
+    expect(await saveSettings(db, api, { cancellation_policy: '24 hours', invoice_due_days: 7, low_balance_threshold: 3 }))
+      .toEqual({ status: 'saved' });
+    const methodId = await savePaymentMethod(db, {
+      kind: 'bank_transfer', label: 'NBB', details: { iban: 'BH67 BMAG 0000 1299 1234 56' }, instructions: '', isDefault: true,
+    });
+    const typeId = await saveSessionType(db, { name: 'Small group', durationMinutes: 45, capacity: 4, creditCost: 1, colour: '#FF9500' });
+    const report = await synchronise(db, api);
+    expect(report).toMatchObject({ rejected: 0, conflicts: 0 });
+
+    const other = new MemoryDatabase();
+    try {
+      await pull(other, api);
+      expect(await practiceProfile(other)).toMatchObject({ cancellationPolicy: '24 hours', invoiceDueDays: 7, lowBalanceThreshold: 3 });
+      expect(await paymentMethods(other)).toEqual([expect.objectContaining({ id: methodId, isDefault: true })]);
+      expect((await allSessionTypes(other)).find((x) => x.id === typeId)).toMatchObject({ name: 'Small group', capacity: 4, archived: false });
+      await archiveSessionType(db, typeId, true);
+      await synchronise(db, api);
+      await pull(other, api);
+      expect((await allSessionTypes(other)).find((x) => x.id === typeId)?.archived).toBe(true);
     } finally {
       other.close();
     }

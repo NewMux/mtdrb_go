@@ -25,6 +25,7 @@ import {
 } from '@/ui/components';
 import { SyncBadge } from '@/ui/sync-badge';
 import { shortDate } from '@/ui/format';
+import { useLowBalance } from '@/ui/settings';
 import { space } from '@/ui/theme';
 
 type Filter = 'all' | 'low' | 'quiet' | 'noplan' | 'archived';
@@ -40,6 +41,7 @@ export default function ClientsScreen() {
   const [filter, setFilter] = useState<Filter>(params.filter ?? 'all');
   const [tag, setTag] = useState<string>('any');
 
+  const lowBalance = useLowBalance();
   const clients = useQuery((db) => rosterOverview(db, search, { includeArchived: true }), [search]);
   const tags = useQuery((db) => listTags(db), []);
   useFocusEffect(useCallback(() => { clients.reload(); tags.reload(); }, [clients.reload, tags.reload]));
@@ -51,14 +53,14 @@ export default function ClientsScreen() {
   const all = useMemo(() => everyone.filter((c) => c.status !== 'archived'), [everyone]);
   const archived = useMemo(() => everyone.filter((c) => c.status === 'archived'), [everyone]);
   const counts = useMemo(() => ({
-    low: all.filter(isLow).length,
+    low: all.filter((c) => isLow(c, lowBalance)).length,
     quiet: all.filter(isQuiet).length,
     noplan: all.filter((c) => !c.programName).length,
   }), [all]);
 
   const tagged = (c: RosterClient) => activeTag === 'any' || parseTagIds(c.tagIds).includes(activeTag);
   const rows = (filter === 'archived' ? archived : all.filter((c) =>
-    filter === 'low' ? isLow(c) : filter === 'quiet' ? isQuiet(c) : filter === 'noplan' ? !c.programName : true))
+    filter === 'low' ? isLow(c, lowBalance) : filter === 'quiet' ? isQuiet(c) : filter === 'noplan' ? !c.programName : true))
     .filter(tagged);
 
   return (
@@ -137,7 +139,7 @@ export default function ClientsScreen() {
                   {parseTagIds(client.tagIds).map((id) => tagById.get(id)).filter((x) => x !== undefined).slice(0, 2).map((x) => (
                     <Tag key={x.id} label={x.name} hue={tagHue(x.colour)} />
                   ))}
-                  <CreditTag credits={client.creditsRemaining} />
+                  <CreditTag credits={client.creditsRemaining} low={lowBalance} />
                 </View>
               )}
               onPress={() => router.push({ pathname: '/client/[id]', params: { id: client.id } })}
@@ -155,7 +157,7 @@ export default function ClientsScreen() {
   );
 }
 
-function isLow(c: RosterClient) { return c.creditsRemaining <= 2; }
+function isLow(c: RosterClient, threshold: number) { return c.creditsRemaining <= threshold; }
 
 function isQuiet(c: RosterClient) {
   if (c.nextSession) return false;
@@ -172,9 +174,9 @@ function describe(c: RosterClient): string {
 }
 
 /** A negative balance is a real state — an overdrawn client — and is shown as one. */
-function CreditTag({ credits }: { credits: number }) {
+function CreditTag({ credits, low }: { credits: number; low: number }) {
   if (credits < 0) return <Tag label={`${credits}`} hue="red" />;
   if (credits === 0) return <Tag label="0" hue="red" />;
-  if (credits <= 2) return <Tag label={String(credits)} hue="orange" />;
+  if (credits <= low) return <Tag label={String(credits)} hue="orange" />;
   return <Tag label={String(credits)} hue="gray" />;
 }

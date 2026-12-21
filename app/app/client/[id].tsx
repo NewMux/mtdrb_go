@@ -46,6 +46,7 @@ import { ActionSheet } from '@/ui/sheet';
 import {
   bodyFat as formatBodyFat, clockTime, dueLabel, load as formatLoad, money, parseBodyFat, parseLoad, shortDate,
 } from '@/ui/format';
+import { useLowBalance } from '@/ui/settings';
 import { makeStyles, radius, space, useTheme, wash, type Hue } from '@/ui/theme';
 
 type Tab = 'overview' | 'training' | 'progress' | 'notes' | 'billing';
@@ -64,6 +65,7 @@ export default function ClientScreen() {
   const [deleting, setDeleting] = useState<GoalWithProgress | null>(null);
   const [clearing, setClearing] = useState(false);
 
+  const lowBalance = useLowBalance();
   const client = useQuery((d) => clientDetail(d, id), [id]);
   const plan = useQuery((d) => nextSession(d, id), [id]);
   const upcoming = useQuery((d) => upcomingFor(d, id, 4), [id]);
@@ -224,7 +226,7 @@ export default function ClientScreen() {
                 <HStack gap={space.md}>
                   <Ring
                     value={activePack && activePack.creditsTotal > 0 ? Math.max(0, profile.creditsRemaining) / activePack.creditsTotal : 0}
-                    hue={profile.creditsRemaining <= 0 ? 'red' : profile.creditsRemaining <= 2 ? 'orange' : 'green'}
+                    hue={profile.creditsRemaining <= 0 ? 'red' : profile.creditsRemaining <= lowBalance ? 'orange' : 'green'}
                     size={58} stroke={6}
                   >
                     <T variant="headline">{profile.creditsRemaining}</T>
@@ -250,7 +252,7 @@ export default function ClientScreen() {
               </Card>
             </View>
 
-            {profile.creditsRemaining <= 2 && profile.status !== 'archived' ? (
+            {profile.creditsRemaining <= lowBalance && profile.status !== 'archived' ? (
               <Banner
                 style={{ marginHorizontal: space.lg, marginTop: space.md }}
                 tone={profile.creditsRemaining <= 0 ? 'red' : 'orange'}
@@ -799,6 +801,7 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
 
 function BillingTab({ clientId, currency, onSell, onPay }: { clientId: string; currency: string; onSell: () => void; onPay: (invoiceId: string) => void }) {
   const { c } = useTheme();
+  const lowBalance = useLowBalance();
   const packs = useQuery((d) => clientPackages(d, clientId), [clientId]);
   const invoices = useQuery((d) => outstandingInvoices(d, clientId), [clientId]);
   const payments = useQuery((d) => clientPayments(d, clientId), [clientId]);
@@ -825,7 +828,7 @@ function BillingTab({ clientId, currency, onSell, onPay }: { clientId: string; c
               <T variant="body" weight="600" lines={1} style={{ flex: 1 }}>{p.name}</T>
               <Tag label={p.status === 'active' ? 'Active' : p.status === 'exhausted' ? 'Used up' : p.status} hue={p.status === 'active' ? 'green' : 'gray'} />
             </HStack>
-            <ProgressBar value={p.creditsTotal > 0 ? (p.creditsTotal - p.creditsRemaining) / p.creditsTotal : 0} hue={p.creditsRemaining <= 2 ? 'orange' : 'tint'} />
+            <ProgressBar value={p.creditsTotal > 0 ? (p.creditsTotal - p.creditsRemaining) / p.creditsTotal : 0} hue={p.creditsRemaining <= lowBalance ? 'orange' : 'tint'} />
             <T variant="footnote" tone="label2">
               {p.creditsRemaining} of {p.creditsTotal} left · {money(p.unitPriceMinor, p.currency || currency)} each
               {p.expiresAt ? ` · expires ${shortDate(p.expiresAt)}` : ''}

@@ -127,6 +127,8 @@ function Shell() {
         <Stack.Screen name="welcome" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="sign-in" options={{ headerShown: false }} />
         <Stack.Screen name="sign-up" options={{ headerShown: false }} />
+        <Stack.Screen name="forgot-password" options={{ headerShown: false }} />
+        <Stack.Screen name="reset-password" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="client/[id]" options={{ title: '' }} />
         <Stack.Screen name="client/new" options={{ title: 'New Client', ...sheet }} />
@@ -152,10 +154,22 @@ function Shell() {
           title: 'Create', ...sheet, headerShown: false,
           ...(Platform.OS === 'ios' ? { sheetAllowedDetents: [0.52, 0.9] } : {}),
         }} />
-        <Stack.Screen name="settings" options={{
+        <Stack.Screen name="settings/index" options={{
           title: 'Settings',
           ...(Platform.OS === 'ios' ? { headerLargeTitle: true, headerLargeTitleShadowVisible: false, headerLargeStyle: { backgroundColor: c.bg } } : {}),
         }} />
+        <Stack.Screen name="settings/profile" options={{ title: 'Profile' }} />
+        <Stack.Screen name="settings/practice" options={{ title: 'Practice Profile' }} />
+        <Stack.Screen name="settings/timezone" options={{ title: 'Time Zone', ...sheet }} />
+        <Stack.Screen name="settings/payments" options={{ title: 'Payment Details' }} />
+        <Stack.Screen name="settings/payment-method" options={{ title: 'Way to Pay', ...sheet }} />
+        <Stack.Screen name="settings/session-types" options={{ title: 'Session Types' }} />
+        <Stack.Screen name="settings/session-type" options={{ title: 'Session Type', ...sheet }} />
+        <Stack.Screen name="settings/schedule" options={{ title: 'Working Hours' }} />
+        <Stack.Screen name="settings/policies" options={{ title: 'Policies' }} />
+        <Stack.Screen name="settings/preferences" options={{ title: 'Appearance and Units' }} />
+        <Stack.Screen name="settings/security" options={{ title: 'Security' }} />
+        <Stack.Screen name="settings/delete-account" options={{ title: 'Delete Account' }} />
         <Stack.Screen name="sync" options={{ title: 'Sync', ...sheet }} />
       </Stack>
     </>

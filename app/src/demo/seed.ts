@@ -35,6 +35,33 @@ export const DEMO_ACCOUNT: Account = {
   currency: 'EUR',
 };
 
+/**
+ * How the sample practice is paid and what it says about cancelling. Only
+ * where nothing has been said yet, so what the person changed stays changed.
+ */
+async function seedPractice(db: Database): Promise<void> {
+  await db.execute(
+    `UPDATE settings SET invoice_due_days = 14, invoice_note = ?, cancellation_policy = ?
+      WHERE cancellation_policy IS NULL`,
+    [
+      'Please use your name as the transfer reference.',
+      'Please give at least 24 hours\u2019 notice to cancel or move a session. Later cancellations and missed sessions use one session from your package.',
+    ],
+  );
+  // The bank's own published example IBAN: it passes its check digits and
+  // belongs to nobody.
+  await db.execute(
+    `INSERT INTO payment_methods (id, kind, label, details, instructions, is_default, sort_order, updated_at)
+     SELECT ?, 'bank_transfer', 'Bank transfer', ?, '', 1, 0, ?
+      WHERE NOT EXISTS (SELECT 1 FROM payment_methods)`,
+    [
+      newId(),
+      JSON.stringify({ account_holder: DEMO_ACCOUNT.display_name, bank_name: 'AIB', iban: 'IE29AIBK93115212345678' }),
+      new Date().toISOString(),
+    ],
+  );
+}
+
 interface Person {
   name: string;
   phone: string;
@@ -96,6 +123,8 @@ export async function seedDemo(db: Database): Promise<void> {
       new Date(Date.now() - 60 * 86_400_000).toISOString(), new Date().toISOString(),
     ],
   );
+
+  await seedPractice(db);
 
   const existing = await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM clients');
   if ((existing?.n ?? 0) > 0) {

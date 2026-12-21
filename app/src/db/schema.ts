@@ -37,6 +37,7 @@ export const SYNC_TABLES = [
   'settings',
   'locations',
   'package_offers',
+  'payment_methods',
 ] as const;
 
 export type SyncTable = (typeof SYNC_TABLES)[number];
@@ -380,6 +381,22 @@ export const UPGRADES: SchemaUpgrade[] = [
       `CREATE INDEX IF NOT EXISTS client_injuries_client_idx ON client_injuries (client_id, status)`,
     ],
     resync: ['client_notes', 'client_injuries'],
+  },
+  {
+    // What the practice says about paying and cancelling, and how clients pay
+    // it: the settings screens edit both offline, so the device holds them.
+    version: 9,
+    statements: [
+      `ALTER TABLE settings ADD COLUMN invoice_due_days INTEGER`,
+      `ALTER TABLE settings ADD COLUMN invoice_note TEXT`,
+      `ALTER TABLE settings ADD COLUMN cancellation_policy TEXT`,
+      `CREATE TABLE IF NOT EXISTS payment_methods (
+         id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL,
+         details TEXT, instructions TEXT, is_default INTEGER NOT NULL DEFAULT 0,
+         sort_order INTEGER NOT NULL DEFAULT 0, archived_at TEXT, updated_at TEXT
+       )`,
+    ],
+    resync: ['settings', 'payment_methods'],
   },
 ];
 

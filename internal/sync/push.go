@@ -17,6 +17,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/platform/money"
 	"github.com/NewMux/mtdrb_go/internal/programming"
 	"github.com/NewMux/mtdrb_go/internal/scheduling"
+	"github.com/NewMux/mtdrb_go/internal/tenancy"
 )
 
 // Push carries operations, not rows.
@@ -88,6 +89,13 @@ const (
 	OpBookSession       OperationType = "session.book"
 	OpRescheduleSession OperationType = "session.reschedule"
 	OpCancelSession     OperationType = "session.cancel"
+
+	// What the practice sells and how it is paid, edited in settings. Each is
+	// saved whole and last-write-wins, and archived rather than deleted.
+	OpSaveSessionType      OperationType = "session_type.save"
+	OpArchiveSessionType   OperationType = "session_type.archive"
+	OpSavePaymentMethod    OperationType = "payment_method.save"
+	OpArchivePaymentMethod OperationType = "payment_method.archive"
 
 	// Programming. A programme is saved whole and last-write-wins (ADR 0004):
 	// a plan is recoverable in a way money is not.
@@ -268,6 +276,33 @@ func (s *Service) applyOnce(ctx context.Context, tx pgx.Tx, tenantID ids.ID, dep
 		return nil, errs.Internal(err, "remember sync operation")
 	}
 	return payload, nil
+}
+
+// errNeedsID refuses a document saved without the id its device minted.
+func errNeedsID(what string) error {
+	return errs.Invalid(errs.CodeValidation, "%s needs the id the device minted", what).
+		WithField("id", "is required")
+}
+
+// ownerOnly holds the outbox to the rule the endpoints keep: only the owner
+// changes where the practice's money goes. A call with no principal is the
+// server's own.
+func ownerOnly(ctx context.Context) error {
+	if _, ok := tenancy.FromContext(ctx); !ok {
+		return nil
+	}
+	_, err := tenancy.RequireOwner(ctx)
+	return err
+}
+
+// trainerOnly keeps a portal session, which may sync, away from what the
+// practice sells.
+func trainerOnly(ctx context.Context) error {
+	if _, ok := tenancy.FromContext(ctx); !ok {
+		return nil
+	}
+	_, err := tenancy.RequireTrainer(ctx)
+	return err
 }
 
 // apply dispatches one operation to the service that owns it.
@@ -750,6 +785,84 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 		}
 		out, err := deps.Scheduling.Get(ctx, tx, in.SessionID)
 		return encode(out, err)
+
+	case OpSaveSessionType:
+		var in struct {
+			ID              ids.ID  `json:"id"`
+			Name            string  `json:"name"`
+			DurationMinutes int     `json:"duration_minutes"`
+			Capacity        int     `json:"capacity"`
+			CreditCost      int     `json:"credit_cost"`
+			Colour          *string `json:"colour"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == ids.Nil {
+			return nil, errNeedsID("a session type")
+		}
+		if err := trainerOnly(ctx); err != nil {
+			return nil, err
+		}
+		out, err := deps.Scheduling.SaveSessionType(ctx, tx, tenantID, &in.ID, scheduling.CreateSessionTypeInput{
+			Name: in.Name, DurationMinutes: in.DurationMinutes, Capacity: in.Capacity,
+			CreditCost: in.CreditCost, Colour: in.Colour,
+		})
+		return encode(out, err)
+
+	case OpArchiveSessionType:
+		var in struct {
+			SessionTypeID ids.ID `json:"session_type_id"`
+			Archived      bool   `json:"archived"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if err := trainerOnly(ctx); err != nil {
+			return nil, err
+		}
+		out, err := deps.Scheduling.ArchiveSessionType(ctx, tx, in.SessionTypeID, in.Archived)
+		return encode(out, err)
+
+	case OpSavePaymentMethod:
+		var in struct {
+			ID           ids.ID                `json:"id"`
+			Kind         billing.MethodKind    `json:"kind"`
+			Label        string                `json:"label"`
+			Details      billing.MethodDetails `json:"details"`
+			Instructions string                `json:"instructions"`
+			IsDefault    bool                  `json:"is_default"`
+			SortOrder    int                   `json:"sort_order"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == ids.Nil {
+			return nil, errNeedsID("a payment method")
+		}
+		if err := ownerOnly(ctx); err != nil {
+			return nil, err
+		}
+		out, err := deps.Billing.SavePaymentMethod(ctx, tx, tenantID, &in.ID, billing.CreateMethodInput{
+			Kind: in.Kind, Label: in.Label, Details: in.Details, Instructions: in.Instructions,
+			IsDefault: in.IsDefault, SortOrder: in.SortOrder,
+		})
+		return encode(out, err)
+
+	case OpArchivePaymentMethod:
+		var in struct {
+			PaymentMethodID ids.ID `json:"payment_method_id"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if err := ownerOnly(ctx); err != nil {
+			return nil, err
+		}
+		if err := deps.Billing.RemovePaymentMethod(ctx, tx, in.PaymentMethodID); err != nil {
+			return nil, err
+		}
+		return encode(map[string]any{"id": in.PaymentMethodID, "archived": true}, nil)
 
 	case OpSaveProgram:
 		var in programPayload

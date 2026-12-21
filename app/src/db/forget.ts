@@ -23,3 +23,24 @@ export async function forgetPractice(db: Database): Promise<void> {
     );
   });
 }
+
+/**
+ * Forgets the practice around a sync that may still be running.
+ *
+ * It waits for the sync first, because a page of rows written after the
+ * clearing would put the practice's clients back. The wait is bounded: on a
+ * dead network a request can hang for a minute, and signing out must not. A
+ * sync that outlives it is cleaned up after when it lands, unless someone has
+ * signed in by then and the rows are theirs.
+ */
+export async function forgetWhenQuiet(
+  db: Database, running: Promise<unknown>, signedIn: () => boolean, waitMs = 3000,
+): Promise<void> {
+  let settled = false;
+  const landed = running.then(() => undefined, () => undefined).then(() => { settled = true; });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([landed, new Promise<void>((resolve) => { timer = setTimeout(resolve, waitMs); })]);
+  clearTimeout(timer);
+  await forgetPractice(db);
+  if (!settled) void landed.then(() => (signedIn() ? undefined : forgetPractice(db)));
+}

@@ -57,6 +57,7 @@ func (h *Handler) PaymentMethodRoutes() http.Handler {
 	r := chi.NewRouter()
 	r.Get("/", h.listPaymentMethods)
 	r.Post("/", h.createPaymentMethod)
+	r.Put("/{methodID}", h.savePaymentMethod)
 	r.Delete("/{methodID}", h.archivePaymentMethod)
 	return r
 }
@@ -509,25 +510,60 @@ func (h *Handler) receivables(w http.ResponseWriter, r *http.Request) {
 // Payment methods
 // ---------------------------------------------------------------------------
 
-func (h *Handler) createPaymentMethod(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Kind         MethodKind    `json:"kind"`
-		Label        string        `json:"label"`
-		Details      MethodDetails `json:"details"`
-		Instructions string        `json:"instructions"`
-		IsDefault    bool          `json:"is_default"`
-		SortOrder    int           `json:"sort_order"`
+// methodRequest is a settlement method as the API takes it.
+type methodRequest struct {
+	Kind         MethodKind    `json:"kind"`
+	Label        string        `json:"label"`
+	Details      MethodDetails `json:"details"`
+	Instructions string        `json:"instructions"`
+	IsDefault    bool          `json:"is_default"`
+	SortOrder    int           `json:"sort_order"`
+}
+
+// withOwner is withTenant for what only the practice's owner may change:
+// where the money goes. A member who could swap the IBAN could redirect every
+// payment the practice is owed.
+func (h *Handler) withOwner(w http.ResponseWriter, r *http.Request, fn func(tx pgx.Tx, tenantID ids.ID) error) {
+	if _, err := tenancy.RequireOwner(r.Context()); err != nil {
+		httpx.Error(w, r, err)
+		return
 	}
+	h.withTenant(w, r, fn)
+}
+
+func (h *Handler) createPaymentMethod(w http.ResponseWriter, r *http.Request) {
+	var req methodRequest
 	if err := httpx.Decode(w, r, &req); err != nil {
 		httpx.Error(w, r, err)
 		return
 	}
-	h.withTenant(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+	h.withOwner(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
 		method, err := h.svc.CreatePaymentMethod(r.Context(), tx, tenantID, CreateMethodInput(req))
 		if err != nil {
 			return err
 		}
 		httpx.JSON(w, r, http.StatusCreated, method)
+		return nil
+	})
+}
+
+func (h *Handler) savePaymentMethod(w http.ResponseWriter, r *http.Request) {
+	methodID, err := pathID(r, "methodID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	var req methodRequest
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withOwner(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+		method, err := h.svc.SavePaymentMethod(r.Context(), tx, tenantID, &methodID, CreateMethodInput(req))
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, method)
 		return nil
 	})
 }
@@ -552,7 +588,7 @@ func (h *Handler) archivePaymentMethod(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, err)
 		return
 	}
-	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+	h.withOwner(w, r, func(tx pgx.Tx, _ ids.ID) error {
 		if err := h.svc.ArchivePaymentMethod(r.Context(), tx, methodID); err != nil {
 			return err
 		}

@@ -743,7 +743,7 @@ paths:
         tombstone: the row comes back with `deleted_at` set, and the client
         drops it locally.
 
-        Collections: settings, tags, clients (with `tag_ids`), biometric_entries,
+        Collections: settings, payment_methods, tags, clients (with `tag_ids`), biometric_entries,
         client_goals, client_notes, client_injuries (structured, ADR 0007),
         parq_responses (answers without their follow-up detail),
         waivers (every version, with its text), waiver_signatures (with
@@ -1338,20 +1338,69 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [name, duration_minutes]
-              properties:
-                name: { type: string }
-                duration_minutes: { type: integer }
-                capacity: { type: integer, default: 1, description: 1 is one-to-one }
-                credit_cost: { type: integer, default: 1 }
+            schema: { $ref: "#/components/schemas/SessionTypeInput" }
       responses:
         "201":
           description: Created
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionType" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/sessions/session-types/{typeID}:
+    parameters:
+      - { name: typeID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Scheduling]
+      summary: Create or replace a session type
+      description: |
+        Last write wins. Sessions already booked keep their times; the length
+        applies to what is booked or moved from now on. The credit cost is
+        read when a session is marked. An archived type stays archived.
+        `409 session_type_exists` when another active type has the name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionTypeInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionType" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [Scheduling]
+      summary: Stop offering a session type
+      description: |
+        Archived, never deleted: booked sessions and offers keep pointing at
+        it. Idempotent. `409 last_session_type` for the only one left.
+      responses:
+        "200":
+          description: Archived
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionType" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/sessions/session-types/{typeID}/restore:
+    parameters:
+      - { name: typeID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Scheduling]
+      summary: Offer an archived session type again
+      responses:
+        "200":
+          description: Active
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionType" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   /v1/credits/clients/{clientID}/balance:
     parameters:
@@ -1745,6 +1794,7 @@ paths:
     post:
       tags: [Invoices]
       summary: Add a settlement method
+      description: Owner only. An IBAN is checked against its check digits.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -1758,6 +1808,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaymentMethod" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/exercises:
     get:
@@ -2465,12 +2517,33 @@ paths:
   /v1/payment-methods/{methodID}:
     parameters:
       - { name: methodID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Invoices]
+      summary: Create or replace a payment method
+      description: |
+        Owner only. Last write wins, and an archived method stays as it was.
+        Invoices already issued keep the instructions they printed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentMethod" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentMethod" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       tags: [Invoices]
       summary: Archive a payment method
-      description: Invoices already issued keep the instructions they printed.
+      description: Owner only. Invoices already issued keep the instructions they printed.
       responses:
         "204": { description: Archived }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   # -------------------------------------------------------------------------
   # Programming
@@ -2912,6 +2985,19 @@ components:
         allow_overdraft: { type: boolean }
         no_show_is_billable: { type: boolean }
         low_balance_threshold: { type: integer }
+        invoice_due_days:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 365
+          description: Days to pay when an invoice names no due date. Null, none is set.
+        invoice_note:
+          type: string
+          maxLength: 1000
+          description: Printed under the payment details of invoices issued from now on.
+        cancellation_policy:
+          type: string
+          maxLength: 2000
+          description: The practice's own words, printed on invoices issued from now on.
         vat_registered: { type: boolean }
         trn: { type: [string, "null"], description: Tax registration number, 15 digits }
         vat_rate_bp: { type: integer, description: "Basis points: 500 is 5%" }
@@ -2940,6 +3026,19 @@ components:
         allow_overdraft: { type: boolean }
         no_show_is_billable: { type: boolean }
         low_balance_threshold: { type: integer, minimum: 0, maximum: 100 }
+        invoice_due_days:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 365
+          description: Null clears it; leaving it out changes nothing.
+        invoice_note:
+          type: string
+          maxLength: 1000
+          description: Printed under the payment details of invoices issued from now on.
+        cancellation_policy:
+          type: string
+          maxLength: 2000
+          description: The practice's own words, printed on invoices issued from now on.
         vat_registered: { type: boolean, description: Needs a TRN }
         trn:
           type: string
@@ -3050,6 +3149,10 @@ components:
         - session.book
         - session.reschedule
         - session.cancel
+        - session_type.save
+        - session_type.archive
+        - payment_method.save
+        - payment_method.archive
         - program.save
         - program.assign
       description: |
@@ -3135,6 +3238,14 @@ components:
         optional `signed_at` (default `queued_at`). The waiver's text is
         copied onto the signature on the server. A client who already signed
         that waiver on another device is answered with the first signature.
+
+        session_type.save takes a device-minted `id` and the fields of
+        SessionTypeInput, as PUT /v1/sessions/session-types/{typeID};
+        session_type.archive takes `session_type_id` and `archived` (false
+        puts it back). payment_method.save takes a device-minted `id` and a
+        whole PaymentMethod, as PUT /v1/payment-methods/{methodID};
+        payment_method.archive takes `payment_method_id`. Both are idempotent,
+        and the payment method ones are the owner's alone.
 
         tag.save takes the device-minted `id`, `name` and `colour`, and
         creates or renames the tag (last write wins; a name already used is a
@@ -3440,6 +3551,20 @@ components:
         capacity: { type: integer }
         credit_cost: { type: integer }
         colour: { type: string, nullable: true }
+        archived_at:
+          type: [string, "null"]
+          format: date-time
+          description: Set once it is no longer offered; absent while it is.
+
+    SessionTypeInput:
+      type: object
+      required: [name, duration_minutes]
+      properties:
+        name: { type: string }
+        duration_minutes: { type: integer, minimum: 1, maximum: 600 }
+        capacity: { type: integer, default: 1, maximum: 50, description: 1 is one-to-one }
+        credit_cost: { type: integer, minimum: 0, description: "Credits a session costs each client; 0 is free" }
+        colour: { type: [string, "null"], pattern: "^#[0-9A-Fa-f]{6}$", examples: ["#0E7C86"] }
 
     Session_:
       type: object
@@ -3591,7 +3716,12 @@ components:
         reference:
           type: string
           description: What the client should write on the transfer — the invoice number.
-        note: { type: string }
+        note:
+          type: string
+          description: The practice's `invoice_note` as it stood on the day of issue.
+        cancellation_policy:
+          type: string
+          description: The practice's policy as it stood on the day of issue.
 
     InvoiceLine:
       type: object
@@ -3737,6 +3867,7 @@ components:
             handle: { type: string, description: A P2P tag or link }
         instructions: { type: string }
         is_default: { type: boolean }
+        sort_order: { type: integer }
 
     Receivables:
       type: object

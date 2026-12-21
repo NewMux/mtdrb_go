@@ -7,25 +7,24 @@
  */
 
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ApiError, NetworkError } from '@/api/client';
+import { ApiError } from '@/api/client';
+import { describeError } from '@/api/describe';
 import { ErrorCode } from '@/api/types';
 import { UnsentWorkError } from '@/db/owner';
 import { useT } from '@/i18n';
 import { useApp } from '@/state/app';
-import { Banner, Button, Field, IconTile, Spacer, T, VStack } from '@/ui/components';
+import { AuthPage } from '@/ui/auth-page';
+import { Button, Field, Spacer, T, VStack } from '@/ui/components';
 import { ActionSheet } from '@/ui/sheet';
-import { space, useTheme } from '@/ui/theme';
+import { space } from '@/ui/theme';
 
 export default function SignInScreen() {
-  const { signIn } = useApp();
-  const insets = useSafeAreaInsets();
+  const { signIn, verifyMfa } = useApp();
   const router = useRouter();
-  const { c } = useTheme();
-  const { t } = useT();
+  const i18n = useT();
+  const { t } = i18n;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -35,14 +34,27 @@ export default function SignInScreen() {
   // decides whether to drop it before anything is signed in.
   const [unsent, setUnsent] = useState<UnsentWorkError | null>(null);
 
+  // Set when the password was right and two-step is on: the server's token
+  // for the second half, sent back with the code.
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+
   const submit = async (discardUnsent = false) => {
     setBusy(true);
     setError(null);
     try {
-      await signIn(email.trim(), password, { discardUnsent });
+      if (mfaToken) await verifyMfa(mfaToken, code.trim(), { discardUnsent });
+      else await signIn(email.trim(), password, { discardUnsent });
     } catch (cause) {
-      if (cause instanceof UnsentWorkError) setUnsent(cause);
-      else setError(describe(cause, t));
+      if (cause instanceof UnsentWorkError) {
+        setUnsent(cause);
+        // The code has been used; a second try starts from the password.
+        setMfaToken(null);
+        setCode('');
+      } else if (cause instanceof ApiError && cause.code === ErrorCode.MfaRequired) {
+        setMfaToken(String(cause.meta?.mfa_token ?? ''));
+        setCode('');
+      } else setError(describeError(cause, i18n, 'signIn.noConnection'));
     } finally {
       setBusy(false);
     }
@@ -51,66 +63,47 @@ export default function SignInScreen() {
   const canSubmit = email.trim() !== '' && password !== '';
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: c.bg }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
-        contentContainerStyle={{
-          padding: space.xl,
-          paddingTop: insets.top + space.xxl,
-          paddingBottom: insets.bottom + space.xl,
-          flexGrow: 1,
-          justifyContent: 'center',
-          width: '100%',
-          maxWidth: 460,
-          alignSelf: 'center',
-        }}
-        keyboardShouldPersistTaps="handled"
+    <>
+      <AuthPage
+        icon="heartPulse"
+        title={mfaToken ? t('signIn.mfaTitle') : t('signIn.brand')}
+        intro={mfaToken ? t('signIn.mfaBody') : t('signIn.signInIntro')}
+        error={error}
       >
-        <View style={{ alignItems: 'center', marginBottom: space.xl }}>
-          <IconTile icon="heartPulse" hue="tint" size={72} />
-          <Spacer size={space.lg} />
-          <T variant="largeTitle" align="center">{t('signIn.brand')}</T>
-          <T variant="body" tone="label2" align="center" style={{ marginTop: 6 }}>{t('signIn.signInIntro')}</T>
-        </View>
-
-        {error ? <Banner message={error} tone="red" style={{ marginBottom: space.lg }} /> : null}
-
-        <VStack gap={space.md}>
-          <Field
-            label={t('signIn.email')}
-            value={email}
-            onChangeText={setEmail}
-            keyboardType="email-address"
-            autoCapitalize="none"
-            placeholder={t('signIn.emailPlaceholder')}
-          />
-          <Field
-            label={t('signIn.password')}
-            value={password}
-            onChangeText={setPassword}
-            secure
-            autoCapitalize="none"
-          />
-        </VStack>
-
-        <Spacer size={space.xl} />
-        <Button
-          label={t('signIn.signIn')}
-          variant="filled"
-          full
-          onPress={() => { void submit(false); }}
-          disabled={!canSubmit}
-          busy={busy}
-        />
-        <Spacer size={space.sm} />
-        <Button label={t('signIn.startNew')} variant="plain" full onPress={() => router.replace('/sign-up')} />
-
-        <T variant="footnote" tone="label2" align="center" style={{ marginTop: space.xl }}>
-          {t('signIn.needsConnection')}
-        </T>
-      </ScrollView>
+        {mfaToken ? (
+          <>
+            {/* Letters allowed: a recovery code goes in the same box. */}
+            <Field label={t('signIn.code')} value={code} onChangeText={setCode} autoCapitalize="none" keyboardType="numbers-and-punctuation" autoFocus hint={t('signIn.mfaHint')} />
+            <Spacer size={space.xl} />
+            <Button label={t('signIn.verify')} variant="filled" full busy={busy} disabled={code.trim().length < 6} onPress={() => { void submit(false); }} />
+            <Spacer size={space.sm} />
+            <Button label={t('signIn.back')} variant="plain" full onPress={() => { setMfaToken(null); setError(null); }} />
+          </>
+        ) : (
+          <>
+            <VStack gap={space.md}>
+              <Field
+                label={t('signIn.email')}
+                value={email}
+                onChangeText={setEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                placeholder={t('signIn.emailPlaceholder')}
+              />
+              <Field label={t('signIn.password')} value={password} onChangeText={setPassword} secure autoCapitalize="none" />
+            </VStack>
+            <Spacer size={space.xl} />
+            <Button label={t('signIn.signIn')} variant="filled" full onPress={() => { void submit(false); }} disabled={!canSubmit} busy={busy} />
+            <Spacer size={space.sm} />
+            <Button label={t('signIn.forgot')} variant="plain" full
+              onPress={() => router.push({ pathname: '/forgot-password', params: email.trim() ? { email: email.trim() } : {} })} />
+            <Button label={t('signIn.startNew')} variant="plain" full onPress={() => router.replace('/sign-up')} />
+            <T variant="footnote" tone="label2" align="center" style={{ marginTop: space.xl }}>
+              {t('signIn.needsConnection')}
+            </T>
+          </>
+        )}
+      </AuthPage>
 
       <ActionSheet
         visible={unsent !== null}
@@ -133,24 +126,6 @@ export default function SignInScreen() {
         ]}
         onClose={() => setUnsent(null)}
       />
-    </KeyboardAvoidingView>
+    </>
   );
-}
-
-/** Turns the server's machine code into something a person can act on. */
-function describe(cause: unknown, t: ReturnType<typeof useT>['t']): string {
-  if (cause instanceof NetworkError) return t('signIn.noConnection');
-  if (cause instanceof ApiError) {
-    switch (cause.code) {
-      case ErrorCode.InvalidCredentials:
-        return t('signIn.badCredentials');
-      case ErrorCode.Validation: {
-        const fields = cause.fields ? Object.values(cause.fields) : [];
-        return fields[0] ?? cause.message;
-      }
-      default:
-        return cause.message;
-    }
-  }
-  return cause instanceof Error ? cause.message : t('common.somethingWrong');
 }

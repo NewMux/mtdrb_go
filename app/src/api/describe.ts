@@ -36,7 +36,9 @@ export function describeError(cause: unknown, { t }: I18n, offline: TKey = 'erro
       return t('errors.emailTaken');
     case 'validation_failed': {
       const fields = cause.fields ? Object.values(cause.fields) : [];
-      return fields[0] ?? cause.message;
+      // The message names the field; the field's own text ("must be 1 to
+      // 365") only makes sense beside it.
+      return cause.message || fields[0] || t('common.somethingWrong');
     }
     default:
       return cause.message;

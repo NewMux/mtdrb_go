@@ -90,8 +90,8 @@ go run ./cmd/admin extend-trial <tenant-id> 7
 go run ./cmd/admin restore-tenant <tenant-id>       # undo a deletion within 30 days
 ```
 
-**Deleting an account.** `POST /v1/session/delete-account` (the app's
-Settings screen for it is not rebuilt yet on this branch). For an owner it
+**Deleting an account.** `POST /v1/session/delete-account` (in the
+app, Settings → Delete account). For an owner it
 deactivates the practice at once; the worker removes it for good after
 `ACCOUNT_PURGE_AFTER` (30 days). `restore-tenant` undoes it until then.
 
@@ -199,6 +199,18 @@ Roughly ten minutes, and it exercises the ledger end to end.
    *Reverse Payment*. Nothing is deleted: a compensating payment and a
    reversing journal entry are recorded, the invoice is owed again, and the
    payment leaves the list. Works offline like the rest.
+
+### Journey C — settings and the account
+
+1. **Settings → Payment Details**: add your IBAN (one wrong digit is caught),
+   set *Due after* 14. Issue an invoice: its link shows both.
+2. **Settings → Policies**: raise the renewal reminder to 5 and more clients
+   show as running low on Today, Clients and Business.
+3. **Settings → Security and Devices**: turn on two-step sign-in with an
+   authenticator app and keep the recovery codes.
+4. **Sign Out**, then *Forgot your password?* on the sign-in page. With no
+   `SMTP_HOST` the link is in the API's log. Signing in asks for a code.
+5. **Settings → Delete account**, on a practice you made for this.
 
 ### The part worth testing properly
 

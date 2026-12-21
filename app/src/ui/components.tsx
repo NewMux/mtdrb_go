@@ -676,7 +676,7 @@ export function ChipBar<V extends string>({
 /** A labelled text field. */
 export function Field({
   label, value, onChangeText, placeholder, keyboardType, secure, autoCapitalize, hint,
-  style, multiline, autoFocus,
+  style, multiline, tall, onCard, autoFocus,
 }: {
   label?: string;
   value: string;
@@ -688,6 +688,10 @@ export function Field({
   hint?: string;
   style?: StyleProp<ViewStyle>;
   multiline?: boolean;
+  /** Room for a paragraph rather than a line or two. */
+  tall?: boolean;
+  /** Inside a card, where the field's own white would vanish into it. */
+  onCard?: boolean;
   autoFocus?: boolean;
 }) {
   const s = useFieldStyles();
@@ -697,7 +701,7 @@ export function Field({
       {label ? <T variant="footnote" tone="label2" weight="500" style={s.label}>{label}</T> : null}
       <TextInput
         accessibilityLabel={label ?? placeholder}
-        style={[s.input, multiline && s.multiline]}
+        style={[s.input, multiline && s.multiline, tall && { minHeight: 180 }, onCard && { backgroundColor: c.fill2 }]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -716,7 +720,7 @@ export function Field({
 
 /** A field inside a grouped list: label on the left, input filling the row. */
 export function FieldRow({
-  label, value, onChangeText, placeholder, keyboardType, autoCapitalize, first, secure, suffix,
+  label, value, onChangeText, placeholder, keyboardType, autoCapitalize, first, secure, suffix, compact,
 }: {
   label: string;
   value: string;
@@ -727,6 +731,8 @@ export function FieldRow({
   first?: boolean;
   secure?: boolean;
   suffix?: string;
+  /** A label only as wide as its words: two fields side by side, or a long value. */
+  compact?: boolean;
 }) {
   const s = useRowStyles();
   const f = useFieldStyles();
@@ -734,7 +740,11 @@ export function FieldRow({
   return (
     <View style={s.row}>
       <View style={[s.main, !first && s.separator]}>
-        <T variant="body" style={{ width: 110 }}>{label}</T>
+        {/* The label and the unit keep their width and the input gives way. A
+            browser gives a text input a width of its own (about 20 letters),
+            and without minWidth: 0 it held on to that, squeezing the label
+            onto three lines and pushing the unit off the card. */}
+        <T variant="body" style={[f.inlineLabel, compact && { minWidth: 0 }]}>{label}</T>
         <TextInput
           accessibilityLabel={label}
           style={f.inline}
@@ -747,7 +757,7 @@ export function FieldRow({
           autoCorrect={false}
           secureTextEntry={secure}
         />
-        {suffix ? <T variant="body" tone="label2">{suffix}</T> : null}
+        {suffix ? <T variant="body" tone="label2" style={{ flexShrink: 0 }}>{suffix}</T> : null}
       </View>
     </View>
   );
@@ -866,7 +876,8 @@ const useFieldStyles = makeStyles((c) => ({
     color: c.label, paddingHorizontal: space.lg, ...typography.body,
   },
   multiline: { minHeight: 100, paddingTop: 14, textAlignVertical: 'top' },
-  inline: { flex: 1, color: c.label, ...typography.body, minHeight: TOUCH, textAlign: 'right' },
+  inlineLabel: { minWidth: 110, maxWidth: '60%', flexShrink: 0 },
+  inline: { flex: 1, minWidth: 0, color: c.label, ...typography.body, minHeight: TOUCH, textAlign: 'right' },
   number: {
     minHeight: TOUCH_FLOOR + 8, borderRadius: radius.md, backgroundColor: c.surface2,
     color: c.label, textAlign: 'center', ...typography.metric,

@@ -1,4 +1,6 @@
 import { MemoryDatabase } from './support';
+import { validIban } from '@/features/onboarding';
+import { archivePaymentMethod, paymentMethods, practiceProfile, saveSettings } from '@/features/settings';
 import { migrate } from '@/db/migrate';
 import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
 import { needsSetup, setupChecklist } from '@/features/onboarding';
@@ -45,6 +47,22 @@ describe('the demo device', () => {
     // Everything but sharing an invoice, which needs a server to make the link.
     const list = await setupChecklist(db);
     expect(list.items.filter((i) => !i.done).map((i) => i.key)).toEqual(['invoice']);
+    db.close();
+  });
+
+  it('says how it is paid and what it asks about cancelling, without undoing a change', async () => {
+    const db = new MemoryDatabase();
+    await seedDemo(db);
+    const [method, ...others] = await paymentMethods(db);
+    expect(others).toEqual([]);
+    expect(validIban(method!.details!.iban!)).toBe(true);
+    expect((await practiceProfile(db))?.cancellationPolicy).not.toBe('');
+
+    await archivePaymentMethod(db, method!.id);
+    await saveSettings(db, null, { cancellation_policy: '' });
+    await seedDemo(db);
+    expect(await paymentMethods(db)).toEqual([]);
+    expect((await practiceProfile(db))?.cancellationPolicy).toBe('');
     db.close();
   });
 });

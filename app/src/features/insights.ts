@@ -9,6 +9,7 @@
  * has recorded receiving, which is labelled as collected, never as earned.
  */
 
+import { lowBalanceThreshold } from './settings';
 import type { Database } from '@/db/types';
 import { addLocalDays, localDay } from '@/lib/day';
 import { money } from '@/ui/format';
@@ -33,7 +34,7 @@ export interface Nudge {
  * session is revenue not yet recognised, an overdue invoice is money not yet
  * collected — then by relationships.
  */
-export async function nudges(db: Database, threshold = 2, now = new Date()): Promise<Nudge[]> {
+export async function nudges(db: Database, threshold?: number, now = new Date()): Promise<Nudge[]> {
   const out: Nudge[] = [];
 
   const unmarked = await db.selectOne<{ n: number }>(
@@ -66,7 +67,7 @@ export async function nudges(db: Database, threshold = 2, now = new Date()): Pro
     });
   }
 
-  const low: LowBalanceClient[] = await lowBalanceClients(db, threshold);
+  const low: LowBalanceClient[] = await lowBalanceClients(db, threshold ?? await lowBalanceThreshold(db));
   for (const c of low.slice(0, 3)) {
     out.push({
       key: `renew-${c.id}`, kind: 'renew', clientId: c.id,

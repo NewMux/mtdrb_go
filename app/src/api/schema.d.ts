@@ -1580,7 +1580,7 @@ export interface paths {
          *     tombstone: the row comes back with `deleted_at` set, and the client
          *     drops it locally.
          *
-         *     Collections: settings, tags, clients (with `tag_ids`), biometric_entries,
+         *     Collections: settings, payment_methods, tags, clients (with `tag_ids`), biometric_entries,
          *     client_goals, client_notes, client_injuries (structured, ADR 0007),
          *     parq_responses (answers without their follow-up detail),
          *     waivers (every version, with its text), waiver_signatures (with
@@ -2737,17 +2737,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        name: string;
-                        duration_minutes: number;
-                        /**
-                         * @description 1 is one-to-one
-                         * @default 1
-                         */
-                        capacity?: number;
-                        /** @default 1 */
-                        credit_cost?: number;
-                    };
+                    "application/json": components["schemas"]["SessionTypeInput"];
                 };
             };
             responses: {
@@ -2760,6 +2750,130 @@ export interface paths {
                         "application/json": components["schemas"]["SessionType"];
                     };
                 };
+                400: components["responses"]["BadRequest"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/session-types/{typeID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                typeID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Create or replace a session type
+         * @description Last write wins. Sessions already booked keep their times; the length
+         *     applies to what is booked or moved from now on. The credit cost is
+         *     read when a session is marked. An archived type stays archived.
+         *     `409 session_type_exists` when another active type has the name.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    typeID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SessionTypeInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SessionType"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        /**
+         * Stop offering a session type
+         * @description Archived, never deleted: booked sessions and offers keep pointing at
+         *     it. Idempotent. `409 last_session_type` for the only one left.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    typeID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Archived */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SessionType"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/session-types/{typeID}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                typeID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offer an archived session type again */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    typeID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Active */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SessionType"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
             };
         };
         delete?: never;
@@ -3594,7 +3708,10 @@ export interface paths {
             };
         };
         put?: never;
-        /** Add a settlement method */
+        /**
+         * Add a settlement method
+         * @description Owner only. An IBAN is checked against its check digits.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -3625,6 +3742,8 @@ export interface paths {
                         "application/json": components["schemas"]["PaymentMethod"];
                     };
                 };
+                400: components["responses"]["BadRequest"];
+                403: components["responses"]["Forbidden"];
             };
         };
         delete?: never;
@@ -5166,11 +5285,44 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Create or replace a payment method
+         * @description Owner only. Last write wins, and an archived method stays as it was.
+         *     Invoices already issued keep the instructions they printed.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    methodID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PaymentMethod"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PaymentMethod"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
+            };
+        };
         post?: never;
         /**
          * Archive a payment method
-         * @description Invoices already issued keep the instructions they printed.
+         * @description Owner only. Invoices already issued keep the instructions they printed.
          */
         delete: {
             parameters: {
@@ -5190,6 +5342,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                403: components["responses"]["Forbidden"];
             };
         };
         options?: never;
@@ -5776,6 +5929,12 @@ export interface components {
             allow_overdraft?: boolean;
             no_show_is_billable?: boolean;
             low_balance_threshold?: number;
+            /** @description Days to pay when an invoice names no due date. Null, none is set. */
+            invoice_due_days?: number | null;
+            /** @description Printed under the payment details of invoices issued from now on. */
+            invoice_note?: string;
+            /** @description The practice's own words, printed on invoices issued from now on. */
+            cancellation_policy?: string;
             vat_registered?: boolean;
             /** @description Tax registration number */
             trn?: string | null;
@@ -5808,6 +5967,12 @@ export interface components {
             allow_overdraft?: boolean;
             no_show_is_billable?: boolean;
             low_balance_threshold?: number;
+            /** @description Null clears it; leaving it out changes nothing. */
+            invoice_due_days?: number | null;
+            /** @description Printed under the payment details of invoices issued from now on. */
+            invoice_note?: string;
+            /** @description The practice's own words, printed on invoices issued from now on. */
+            cancellation_policy?: string;
             /** @description Needs a TRN */
             vat_registered?: boolean;
             /** @description Fifteen digits; beginning 100 in the UAE, beginning and ending 3 in Saudi Arabia. Spaces and dashes are ignored; empty clears it. */
@@ -5962,6 +6127,14 @@ export interface components {
          *     copied onto the signature on the server. A client who already signed
          *     that waiver on another device is answered with the first signature.
          *
+         *     session_type.save takes a device-minted `id` and the fields of
+         *     SessionTypeInput, as PUT /v1/sessions/session-types/{typeID};
+         *     session_type.archive takes `session_type_id` and `archived` (false
+         *     puts it back). payment_method.save takes a device-minted `id` and a
+         *     whole PaymentMethod, as PUT /v1/payment-methods/{methodID};
+         *     payment_method.archive takes `payment_method_id`. Both are idempotent,
+         *     and the payment method ones are the owner's alone.
+         *
          *     tag.save takes the device-minted `id`, `name` and `colour`, and
          *     creates or renames the tag (last write wins; a name already used is a
          *     `tag_exists` conflict, and a save of a removed tag changes nothing).
@@ -5969,7 +6142,7 @@ export interface components {
          *     `client_id` and the whole set of `tag_ids`.
          * @enum {string}
          */
-        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "program.save" | "program.assign";
+        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "session_type.save" | "session_type.archive" | "payment_method.save" | "payment_method.archive" | "program.save" | "program.assign";
         PushResult: {
             applied?: number;
             /**
@@ -6286,6 +6459,24 @@ export interface components {
             capacity?: number;
             credit_cost?: number;
             colour?: string | null;
+            /**
+             * Format: date-time
+             * @description Set once it is no longer offered; absent while it is.
+             */
+            archived_at?: string | null;
+        };
+        SessionTypeInput: {
+            name: string;
+            duration_minutes: number;
+            /**
+             * @description 1 is one-to-one
+             * @default 1
+             */
+            capacity: number;
+            /** @description Credits a session costs each client; 0 is free */
+            credit_cost?: number;
+            /** @example #0E7C86 */
+            colour?: string | null;
         };
         /** @description A booked slot on the calendar. */
         Session_: {
@@ -6432,7 +6623,10 @@ export interface components {
             methods?: components["schemas"]["PaymentMethod"][];
             /** @description What the client should write on the transfer — the invoice number. */
             reference?: string;
+            /** @description The practice's `invoice_note` as it stood on the day of issue. */
             note?: string;
+            /** @description The practice's policy as it stood on the day of issue. */
+            cancellation_policy?: string;
         } | null;
         InvoiceLine: {
             /** Format: uuid */
@@ -6564,6 +6758,7 @@ export interface components {
             };
             instructions?: string;
             is_default?: boolean;
+            sort_order?: number;
         };
         Receivables: {
             currency?: string;

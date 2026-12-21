@@ -50,7 +50,12 @@ var collections = []collection{
 		session_timeout_days, buffer_minutes, allow_overdraft, no_show_is_billable,
 		low_balance_threshold, plan, plan_status, trial_ends_at, plan_renews_on,
 		cancel_at_period_end, vat_registered, trn, vat_rate_bp, prices_include_vat,
-		onboarded_at, updated_at`},
+		onboarded_at, invoice_due_days, invoice_note, cancellation_policy, updated_at`},
+
+	// How clients pay. Not new to a device — every issued invoice's snapshot
+	// carries a copy — but the live rows are what the settings screen edits.
+	{"payment_methods", "payment_methods", `id, kind::text AS kind, label, details,
+		instructions, is_default, sort_order, archived_at, updated_at`},
 
 	// Removed tags stay as tombstones (deleted_at) so devices hear of them.
 	{"tags", "tags", `id, name, colour, created_at, updated_at, deleted_at`},

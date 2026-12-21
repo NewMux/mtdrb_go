@@ -13,6 +13,7 @@ package scheduling
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -36,6 +37,8 @@ type SessionType struct {
 	Capacity   int     `json:"capacity"`
 	CreditCost int     `json:"credit_cost"`
 	Colour     *string `json:"colour,omitempty"`
+	// ArchivedAt is set once the trainer stops offering it.
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
 }
 
 // Status is a session's scheduling state, distinct from attendance.
@@ -89,6 +92,19 @@ type CreateSessionTypeInput struct {
 
 // CreateSessionType adds a bookable session kind.
 func (s *Service) CreateSessionType(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in CreateSessionTypeInput) (SessionType, error) {
+	return s.SaveSessionType(ctx, tx, tenantID, nil, in)
+}
+
+var hexColour = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+
+// SaveSessionType creates a session kind under the id a device minted, or
+// replaces one that exists: last write wins, like any profile edit (ADR 0004).
+//
+// Sessions already on the calendar keep the times they were booked with; the
+// new length applies to what is booked or moved from now on. The credit cost
+// is read when a session is marked, so a change there does reach sessions
+// already booked. An archived kind can be edited and stays archived.
+func (s *Service) SaveSessionType(ctx context.Context, tx pgx.Tx, tenantID ids.ID, id *ids.ID, in CreateSessionTypeInput) (SessionType, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return SessionType{}, errs.Invalid(errs.CodeValidation, "a session type needs a name").
@@ -110,20 +126,71 @@ func (s *Service) CreateSessionType(ctx context.Context, tx pgx.Tx, tenantID ids
 		return SessionType{}, errs.Invalid(errs.CodeValidation, "credit cost cannot be negative").
 			WithField("credit_cost", "must not be negative")
 	}
+	if in.Colour != nil && !hexColour.MatchString(*in.Colour) {
+		return SessionType{}, errs.Invalid(errs.CodeValidation, "a colour is written #RRGGBB").
+			WithField("colour", "must be a hex colour such as #0E7C86")
+	}
 
 	st := SessionType{
-		ID: ids.New(), Name: name, DurationMinutes: in.DurationMinutes,
+		ID: db.ResolveID(id), Name: name, DurationMinutes: in.DurationMinutes,
 		Capacity: in.Capacity, CreditCost: in.CreditCost, Colour: in.Colour,
 	}
-	if _, err := tx.Exec(ctx, `
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO session_types (id, tenant_id, name, duration_minutes, capacity, credit_cost, colour)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		st.ID, tenantID, st.Name, st.DurationMinutes, st.Capacity, st.CreditCost, st.Colour); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (id) DO UPDATE SET name = excluded.name, duration_minutes = excluded.duration_minutes,
+			capacity = excluded.capacity, credit_cost = excluded.credit_cost, colour = excluded.colour
+		RETURNING archived_at`,
+		st.ID, tenantID, st.Name, st.DurationMinutes, st.Capacity, st.CreditCost, st.Colour).
+		Scan(&st.ArchivedAt); err != nil {
 		if db.IsUniqueViolation(err, "session_types_tenant_name_key") {
-			return SessionType{}, errs.Conflict("session_type_exists",
-				"a session type named %q already exists", name)
+			return SessionType{}, errSessionTypeExists(name)
 		}
-		return SessionType{}, errs.Internal(err, "create session type")
+		if db.IsRLSViolation(err) {
+			return SessionType{}, db.ErrIDTakenElsewhere("session type")
+		}
+		return SessionType{}, errs.Internal(err, "save session type")
+	}
+	return st, nil
+}
+
+func errSessionTypeExists(name string) error {
+	return errs.Conflict("session_type_exists", "a session type named %q already exists", name)
+}
+
+// ArchiveSessionType takes a kind off the booking screen, or puts it back.
+// Idempotent. Archived rather than deleted because sessions and offers point
+// at it; the last bookable kind stays, since without one nothing can be booked.
+func (s *Service) ArchiveSessionType(ctx context.Context, tx pgx.Tx, id ids.ID, archived bool) (SessionType, error) {
+	var (
+		st     SessionType
+		others int
+	)
+	if err := tx.QueryRow(ctx, `
+		SELECT id, name, duration_minutes, capacity, credit_cost, colour, archived_at,
+		       (SELECT count(*) FROM session_types o WHERE o.archived_at IS NULL AND o.id <> t.id)
+		  FROM session_types t WHERE id = $1 FOR UPDATE`, id,
+	).Scan(&st.ID, &st.Name, &st.DurationMinutes, &st.Capacity, &st.CreditCost, &st.Colour,
+		&st.ArchivedAt, &others); err != nil {
+		if db.IsNoRows(err) {
+			return SessionType{}, errs.NotFound("session type")
+		}
+		return SessionType{}, errs.Internal(err, "load session type")
+	}
+	if (st.ArchivedAt != nil) == archived {
+		return st, nil
+	}
+	if archived && others == 0 {
+		return SessionType{}, errs.Conflict("last_session_type",
+			"keep at least one session type, or there is nothing to book")
+	}
+	if err := tx.QueryRow(ctx, `
+		UPDATE session_types SET archived_at = CASE WHEN $2 THEN now() END
+		 WHERE id = $1 RETURNING archived_at`, id, archived).Scan(&st.ArchivedAt); err != nil {
+		if db.IsUniqueViolation(err, "session_types_tenant_name_key") {
+			return SessionType{}, errSessionTypeExists(st.Name)
+		}
+		return SessionType{}, errs.Internal(err, "archive session type")
 	}
 	return st, nil
 }

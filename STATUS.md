@@ -20,15 +20,15 @@ leaves:
 
 - **A server that is the union of both, and green.** Every main feature plus
   v2's five sync operations, the programme structure on pull and signup's
-  session types. 275 Go test functions pass, unit and integration, the
+  session types. All Go test functions pass, unit and integration, the
   integration suite as the NOBYPASSRLS app role on a freshly migrated
   database.
 - **An app that is the v2 redesign without main's app features.** Main's
   screens were built on its design system and could not come across. Their
   server endpoints are all here; apart from onboarding (now rebuilt, see
-  "First-run onboarding" below) the app does not call them yet: the settings pages (business, VAT, working hours, security,
-  two-step sign-in, devices), delete account, privacy and terms links,
-  forgot password and the code step at sign-in, locations, the price list,
+  "First-run onboarding" below) and settings and account security (rebuilt,
+  see "Settings and account" below) the app does not call them yet: locations,
+  the price list,
   Arabic and right to left, and the recorded demo. Only
   main's logic modules came across, so those screens can be rebuilt on them
   in the iOS 27 idiom: `src/i18n/*` (English and Arabic dictionaries,
@@ -36,19 +36,19 @@ leaves:
   `src/features/{plan,catalog,devices,working-hours}.ts`, the API client's
   refresh-cookie transport, MFA, password reset and logout calls,
   `app.config.ts`, `eas.json` and the icons (re-rendered in the system blue).
-- **Not ready for the stores.** The app creates accounts and cannot delete
-  them or link to a privacy policy (App Store 5.1.1). [LAUNCH.md](LAUNCH.md)
-  says so in its app section.
+- **The store blockers are closed in the app.** It deletes accounts, links
+  the privacy policy and terms, and resets a forgotten password.
+  [LAUNCH.md](LAUNCH.md) lists what is left before a submission.
 
 | | |
 |---|---|
-| Server tests | 317 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 262 offline (the day tests in two time zones), plus 11 against a live server |
+| Server tests | 322 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 286 offline (the day tests in two time zones), plus 12 against a live server |
 | Production Go | ~23,700 lines |
 | Test Go | ~14,100 lines |
-| Migrations | 20, each verified to roll back and reapply |
+| Migrations | 21, each verified to roll back and reapply |
 | Tables | 43, every one under forced row-level security |
-| Client routes | 33, on Expo SDK 54 |
+| Client routes | 47, on Expo SDK 54 |
 
 ### What the merge leaves open
 
@@ -69,6 +69,50 @@ Each of these is scheduled; none is new, but the merge makes them matter.
 5. **`session.book` from the device carries no location.** The server
    accepts `location_id` on the REST route; the sync operation does not pass
    it yet.
+
+---
+
+## Settings and account (2026-12-21)
+
+Settings was one flat page of preferences. A trainer could not say how clients
+pay them after set-up, change their password, or delete their account, and
+signing out left the practice's clients on the phone.
+
+- **Settings** (`app/app/settings/`) is grouped: the practice, this device, the
+  account. *Practice Profile* (name, country, time zone by city, VAT, the
+  currency until money is recorded in it), *Payment Details* (ways to pay, due
+  days, a note), *Session Types* (length, size, credits, colour, stop offering
+  and offer again), *Working Hours* (week start, two shifts a day, buffer),
+  *Policies* (renewal threshold, no-shows, sessions without credit,
+  cancellation policy). All of it reads and saves without signal: settings
+  go through the set-up wizard's queue, types and payment methods through the
+  outbox. Only the owner may change the practice; others see it read-only.
+- **On invoices.** Issuing applies the practice's due days when none are given,
+  and freezes the note and cancellation policy into the invoice with the
+  payment details, so an invoice already sent never changes. An IBAN is
+  checked by its check digits on the server too.
+- **Payment methods are the owner's to change**, on REST and over sync:
+  whoever can change the IBAN can redirect the money. Session types stay open
+  to every trainer, and no portal session can push either.
+- **The renewal threshold is one setting.** Today, the roster, the client and
+  Business had 2 written into each; they all follow Policies now.
+- **Account.** Name, email and password (the email needs the current
+  password), two-step sign-in with a QR code and recovery codes, the devices
+  list with sign-out for one or all others, the idle limit, forgot and reset
+  password, and the code step at sign-in. These need the server and say so.
+- **Signing out clears the device.** Anything unsent is sent first; if some of
+  it cannot go, the trainer chooses to keep it here or discard it. A sync still
+  running cannot write the practice back (`forgetWhenQuiet`).
+- **Delete account** says what goes and when, takes the password and a last
+  yes, then clears the device. The server's 30-day grace period applies.
+- **Server.** Migration `20261026090000_practice_policies.sql`; operations
+  `session_type.save`/`.archive` and `payment_method.save`/`.archive`; the
+  `payment_methods` collection; device schema version 9.
+- **A form row** lets its input give way, so labels no longer wrap and units no
+  longer run off the card on the web.
+
+Not in this slice: a logo (the media service has no kind for it and the app has
+no upload path until progress photos), and choosing a language (with Arabic).
 
 ---
 
@@ -241,8 +285,8 @@ Decisions taken without asking, as the owner asked:
 - A PAR-Q waiting on clearance counts as done for intake (the client
   answered) and is flagged on its own.
 - Archiving is a status, not removal: the books reference archived clients.
-  Erasing a client for a privacy request stays online-only and waits for the
-  account and data work in Settings (G9).
+  Erasing one client for a privacy request is not built, on the server or in
+  the app; G9 covered deleting the whole account.
 - The app's tag screens come with notes and injuries (G8); the server, the
   sync collections and the device's mirror are ready for them.
 
@@ -380,7 +424,7 @@ that carry no bank details.
   online, offline, refused and retried, the checklist, IBAN, TRN and
   password checks) and the demo's seeded, already set-up practice.
 
-Not in this slice: forgot password (with the account screens), contact
+Not in this slice: contact
 import for the first client, and a language choice (with Arabic).
 
 ---
@@ -960,10 +1004,10 @@ In order. The product decisions they follow are in
    measurements and attendance, nudges and goal-aware programme suggestions.
 6. ~~**Intake**~~ done: PAR-Q with clearance, waiver with a drawn
    signature, starting measurements, client edit and archive.
-7. **Coach notes, injuries and tags**, and session prep that shows them.
-8. **Settings and account**: practice, payment details, session types,
-   working hours, password, devices, delete account, legal links, forgot
-   password (the store blockers).
+7. ~~**Coach notes, injuries and tags**~~ done, with session prep.
+8. ~~**Settings and account**~~ done: practice, payment details, session
+   types, working hours, policies, password, two-step, devices, delete
+   account, legal links, forgot password.
 9. **Logger**: swap exercise, edit and delete sets, notes.
 10. **Business**: reports, expenses, invoices, CSV, the price list in Sell a
     Package.

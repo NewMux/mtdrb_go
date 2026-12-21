@@ -79,6 +79,11 @@ var invoiceTemplate = template.Must(template.New("invoice").Funcs(template.FuncM
   dl { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin:0; font-size:14px; }
   dt { color:var(--muted); }
   dd { margin:0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; word-break:break-all; }
+  /* The trainer's own words, with the line breaks they typed. */
+  .words { margin:12px 0 0; font-size:14px; white-space:pre-line; overflow-wrap:anywhere; }
+  .policy { margin-top:20px; }
+  .policy h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0; }
+  .policy .words { margin-top:6px; }
   .ref { margin-top:14px; padding:12px; border-radius:8px;
          background:color-mix(in srgb, var(--accent) 10%, transparent);
          border:1px solid color-mix(in srgb, var(--accent) 35%, transparent); font-size:14px; }
@@ -153,11 +158,19 @@ var invoiceTemplate = template.Must(template.New("invoice").Funcs(template.FuncM
       {{with .Instructions}}<p class="muted" style="margin:8px 0 0">{{.}}</p>{{end}}
     </div>
     {{end}}
+    {{with .Instructions.Note}}<p class="words">{{.}}</p>{{end}}
     {{with .Instructions.Reference}}
     <p class="ref">Please quote <strong>{{.}}</strong> as the payment reference.</p>
     {{end}}
   </section>
   {{end}}
+
+  {{if .Instructions}}{{with .Instructions.CancellationPolicy}}
+  <section class="policy">
+    <h2>Cancellation policy</h2>
+    <p class="words muted">{{.}}</p>
+  </section>
+  {{end}}{{end}}
 
   <footer class="muted">Questions about this invoice? Reply to {{.BusinessName}} directly.</footer>
 </main>

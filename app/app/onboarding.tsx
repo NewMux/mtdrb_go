@@ -23,14 +23,15 @@ import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Settings } from '@/api/account';
+import type { PaymentMethod, Settings } from '@/api/account';
 import { createClient } from '@/features/actions';
 import { quickGoal, saveGoal, type GoalKind } from '@/features/goals';
 import {
-  defaultVatRate, defaultWeekStart, finishSetup, flushSetup, formatIban, leviesVat, loadDraft, queueSetup,
+  COUNTRIES, defaultVatRate, defaultWeekStart, finishSetup, flushSetup, formatIban, leviesVat, loadDraft, queueSetup,
   saveDraft, savedStep, saveStep, SETUP_STEPS, validIban, validTrn, type SetupStep,
 } from '@/features/onboarding';
 import { practiceSettings } from '@/features/plan';
+import { paymentMethods, savePaymentMethod } from '@/features/settings';
 import { cleanHours, normaliseTime, weekOrder, type Interval } from '@/features/working-hours';
 import { useT, type TKey } from '@/i18n';
 import { currencyForCountry, deviceCountry, deviceTimeZone } from '@/lib/locale';
@@ -44,7 +45,6 @@ import { KindGrid } from '@/ui/goals';
 import type { IconName } from '@/ui/icon';
 import { space, useTheme, type Hue } from '@/ui/theme';
 
-const COUNTRIES = ['AE', 'SA', 'BH', 'OM', 'QA', 'KW', 'EG', 'JO', 'GB', 'US'] as const;
 const PLACE_KINDS = ['studio', 'gym', 'outdoor', 'online'] as const;
 
 const STEP_ICON: Record<SetupStep, { icon: IconName; hue: Hue }> = {
@@ -80,6 +80,10 @@ interface Draft {
   bank: string;
   iban: string;
   instructions: string;
+  /** The payment method these answers are saved as, once there is one. */
+  methodId?: string;
+  /** Its other details (SWIFT and so on), which this page does not ask for. */
+  methodDetails?: PaymentMethod['details'];
   clientName: string;
   clientPhone: string;
   /** A goal kind (lose_weight…), or a trainer's own words from an older draft. */
@@ -124,6 +128,7 @@ export default function OnboardingScreen() {
     (async () => {
       const saved = await loadDraft<Draft>(db);
       const local = await practiceSettings(db);
+      const bank = (await paymentMethods(db)).find((m) => m.kind === 'bank_transfer');
       const remote = DEMO ? null : await api.get<Settings>('/v1/settings').catch(() => null);
       const country = saved.country ?? remote?.country ?? local?.country ?? deviceCountry() ?? null;
       const weekStart = remote?.week_start ?? local?.week_start ?? defaultWeekStart(country);
@@ -146,10 +151,11 @@ export default function OnboardingScreen() {
         offerSessions: '10',
         offerPrice: '',
         offerDays: '90',
-        holder: name,
-        bank: '',
-        iban: '',
-        instructions: '',
+        holder: bank?.details?.account_holder ?? name,
+        bank: bank?.details?.bank_name ?? '',
+        iban: formatIban(bank?.details?.iban ?? ''),
+        instructions: bank?.instructions ?? '',
+        ...(bank ? { methodId: bank.id, methodDetails: bank.details } : {}),
         clientName: '',
         clientPhone: '',
         clientGoal: '',
@@ -288,21 +294,21 @@ export default function OnboardingScreen() {
 
   const ibanOk = validIban(draft.iban);
   const paymentOk = ibanOk && draft.holder.trim() !== '';
-  const savePayment = () => commit([{
-    method: 'POST',
-    path: '/v1/payment-methods',
-    body: {
+  // Queued like any record, so it is on this device's Payment Details at once.
+  // Answering this page again changes the same method; it never adds a second.
+  const savePayment = () => commit([], async () => {
+    if (!db) return;
+    const methodId = await savePaymentMethod(db, {
+      id: draft.methodId,
       kind: 'bank_transfer',
       label: draft.bank.trim() || t('onboarding.payment.label'),
-      details: {
-        account_holder: draft.holder.trim(),
-        ...(draft.bank.trim() ? { bank_name: draft.bank.trim() } : {}),
-        iban: draft.iban.replace(/\s+/g, '').toUpperCase(),
-      },
-      instructions: draft.instructions.trim(),
-      is_default: true,
-    },
-  }]);
+      details: { ...draft.methodDetails, account_holder: draft.holder, bank_name: draft.bank, iban: draft.iban },
+      instructions: draft.instructions,
+      isDefault: true,
+    });
+    set({ methodId });
+    void syncNow();
+  });
 
   const finish = async (withClient = true) => {
     if (!db) return;
@@ -450,11 +456,11 @@ export default function OnboardingScreen() {
                       {interval ? (
                         <HStack gap={0}>
                           <View style={{ flex: 1 }}>
-                            <FieldRow label={t('business.from')} value={interval[0]} keyboardType="numbers-and-punctuation" autoCapitalize="none"
+                            <FieldRow compact label={t('business.from')} value={interval[0]} keyboardType="numbers-and-punctuation" autoCapitalize="none"
                               onChangeText={(v) => set({ hours: { ...draft.hours, [day]: [v, interval[1]] } })} />
                           </View>
                           <View style={{ flex: 1 }}>
-                            <FieldRow label={t('business.to')} value={interval[1]} keyboardType="numbers-and-punctuation" autoCapitalize="none"
+                            <FieldRow compact label={t('business.to')} value={interval[1]} keyboardType="numbers-and-punctuation" autoCapitalize="none"
                               onChangeText={(v) => set({ hours: { ...draft.hours, [day]: [interval[0], v] } })} />
                           </View>
                         </HStack>
@@ -522,7 +528,7 @@ export default function OnboardingScreen() {
               <Section footer={t('onboarding.payment.footer')}>
                 <FieldRow first label={t('onboarding.payment.holder')} value={draft.holder} onChangeText={(holder) => set({ holder })} autoCapitalize="words" />
                 <FieldRow label={t('onboarding.payment.bank')} value={draft.bank} onChangeText={(bank) => set({ bank })} autoCapitalize="words" placeholder={t('onboarding.payment.optional')} />
-                <FieldRow label="IBAN" value={draft.iban} onChangeText={(iban) => set({ iban: formatIban(iban) })} autoCapitalize="none" placeholder="AE07 0331 …" />
+                <FieldRow compact label="IBAN" value={draft.iban} onChangeText={(iban) => set({ iban: formatIban(iban) })} autoCapitalize="none" placeholder="AE07 0331 …" />
               </Section>
               {draft.iban.trim() !== '' && !ibanOk
                 ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>{t('onboarding.payment.ibanInvalid')}</T>

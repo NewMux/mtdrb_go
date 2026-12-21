@@ -14,16 +14,17 @@ import React, {
 import { AppState as RNAppState, type AppStateStatus } from 'react-native';
 import Constants from 'expo-constants';
 
-import { ApiClient } from '@/api/client';
-import type { Account } from '@/api/types';
+import { ApiClient, NetworkError } from '@/api/client';
+import type { Account, SessionResponse } from '@/api/types';
 import { openDatabase } from '@/db';
 import { getMeta, setMeta, type Database } from '@/db/types';
+import { forgetWhenQuiet } from '@/db/forget';
 import { adoptDevice, checkNewPractice, claimDevice } from '@/db/owner';
 import { deviceTimeZone } from '@/lib/locale';
 import { secureTokens } from '@/auth/tokens';
 import { synchronise, type SyncReport } from '@/sync/engine';
 import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
-import { flushSetup, markSetupNeeded } from '@/features/onboarding';
+import { flushSetup, markSetupNeeded, pendingSetup } from '@/features/onboarding';
 import * as outbox from '@/sync/outbox';
 
 /** How often a foregrounded app tries to drain the outbox. */
@@ -100,7 +101,19 @@ interface AppContextValue {
    */
   signIn: (email: string, password: string, options?: { discardUnsent?: boolean }) => Promise<void>;
   signUp: (input: SignUpInput, options?: { discardUnsent?: boolean }) => Promise<void>;
-  signOut: () => Promise<void>;
+  /**
+   * The second half of a sign-in with two-step on: the token `signIn`'s
+   * refusal carried, and the code from the trainer's phone.
+   */
+  verifyMfa: (mfaToken: string, code: string, options?: { discardUnsent?: boolean }) => Promise<void>;
+  /**
+   * Ends the session and takes the practice's data off this device.
+   * `keepUnsent` leaves it all in place, for a trainer who chose to come back
+   * for work the server has not taken yet.
+   */
+  signOut: (options?: { keepUnsent?: boolean }) => Promise<void>;
+  /** Deletes the account on the server, then everything of it here. */
+  deleteAccount: (password: string) => Promise<void>;
   /**
    * Opens the sample practice. Only a demo build has one; the welcome pages
    * offer it there and nowhere else.
@@ -110,7 +123,7 @@ interface AppContextValue {
    * Changes the stored account after the server changed what it describes —
    * the practice's currency, set during set-up before any money exists.
    */
-  updateAccount: (patch: Partial<Pick<Account, 'currency' | 'display_name'>>) => Promise<void>;
+  updateAccount: (patch: Partial<Pick<Account, 'currency' | 'display_name' | 'email'>>) => Promise<void>;
   syncNow: () => Promise<SyncReport | null>;
   prefs: Prefs;
   setPrefs: (patch: Partial<Prefs>) => void;
@@ -173,8 +186,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const touch = useCallback(() => setRevision((r) => r + 1), []);
 
   const refreshCounts = useCallback(async (database: Database) => {
-    const counts = await outbox.counts(database);
-    setSync((s) => ({ ...s, pending: counts.pending, failed: counts.failed }));
+    const counts = await waiting(database);
+    setSync((s) => ({ ...s, ...counts }));
   }, []);
 
   // Open the database and restore the signed-in account, in that order: the
@@ -240,12 +253,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; };
   }, [refreshCounts]);
 
-  const syncNow = useCallback(async (): Promise<SyncReport | null> => {
+  const signedIn = useRef(false);
+  useEffect(() => { signedIn.current = account !== null; }, [account]);
+
+  // The sync now running, so signing out can wait for it: a page of rows
+  // written after the practice was cleared would put its clients back.
+  const inFlight = useRef<Promise<unknown>>(Promise.resolve());
+
+  const runSync = useCallback(async (): Promise<SyncReport | null> => {
     if (!db || !account) return null;
     // Nothing to sync with. The outbox still fills up, which is the point:
     // the badge shows what would be sent.
     if (DEMO) {
-      const counts = await outbox.counts(db);
+      const counts = await waiting(db);
       setSync((s) => ({ ...s, ...counts, running: false, offline: true, error: null }));
       return null;
     }
@@ -262,7 +282,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const at = new Date().toISOString();
     if (!report.offline) await setMeta(db, LAST_SYNC_KEY, at);
 
-    const counts = await outbox.counts(db);
+    const counts = await waiting(db);
     setSync({
       running: false,
       offline: report.offline,
@@ -275,6 +295,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (report.pulled > 0 || report.pushed > 0) touch();
     return report;
   }, [db, account, api, touch]);
+
+  const syncNow = useCallback((): Promise<SyncReport | null> => {
+    const run = runSync();
+    inFlight.current = Promise.allSettled([inFlight.current, run]);
+    return run;
+  }, [runSync]);
 
   // Keep the mirror honest: on sign-in, on a timer, and whenever the trainer
   // brings the app back to the foreground — which is the moment they are most
@@ -339,6 +365,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await enter(session.account, options.discardUnsent === true);
   }, [api, enter]);
 
+  const verifyMfa = useCallback(async (mfaToken: string, code: string, options: { discardUnsent?: boolean } = {}) => {
+    const session: SessionResponse = await api.verifyMfa(mfaToken, code);
+    await enter(session.account, options.discardUnsent === true);
+  }, [api, enter]);
+
   const signUp = useCallback(async (input: SignUpInput, options: { discardUnsent?: boolean } = {}) => {
     // The device's zone, so the server's "today", "this month" and repeats
     // run on the trainer's clock rather than UTC.
@@ -351,19 +382,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await enter(session.account, options.discardUnsent === true, true);
   }, [api, db, enter]);
 
+  /** Takes the practice off this device, once nothing is still writing to it. */
+  const erase = useCallback(async () => {
+    if (!db) return;
+    signedIn.current = false;
+    await forgetWhenQuiet(db, inFlight.current, () => signedIn.current);
+    setAccount(null);
+    setSync({ running: false, offline: false, lastSyncAt: null, pending: 0, failed: 0, error: null });
+    touch();
+  }, [db, touch]);
+
   /**
    * Signs out.
    *
-   * The local mirror is deliberately *not* wiped. A trainer who signs out with
-   * unsent attendance in the outbox has real work queued on this device, and
-   * dropping it to be tidy would lose money that was actually earned. The
-   * tokens go; the evidence stays, still marked as this practice's, so the
-   * next sign-in from another practice starts clean (src/db/owner).
+   * The practice's data goes with the session: a phone handed to someone else
+   * must not still hold its clients' names, health answers and measurements.
+   * The one exception is the trainer's own choice (`keepUnsent`). Work still
+   * in the outbox is real work, and dropping it to be tidy would lose money
+   * that was actually earned, so Settings asks first; what is kept stays
+   * marked as this practice's, and another practice signing in starts clean
+   * (src/db/owner).
    *
    * The server session is ended too, so the refresh token cannot be used
    * again. With no signal that cannot happen, and signing out still does.
    */
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async ({ keepUnsent = false }: { keepUnsent?: boolean } = {}) => {
     if (DEMO) {
       if (db) await db.execute('DELETE FROM meta WHERE key = ?', [DEMO_ENTERED_KEY]);
       setAccount(null);
@@ -371,8 +414,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     await api.logout().catch(() => undefined);
     await secureTokens.clear();
-    await persistAccount(null);
-  }, [api, db, persistAccount]);
+    if (keepUnsent) await persistAccount(null);
+    else await erase();
+  }, [api, db, persistAccount, erase]);
+
+  const deleteAccount = useCallback(async (password: string) => {
+    await api.post('/v1/session/delete-account', { password });
+    await secureTokens.clear();
+    await erase();
+  }, [api, erase]);
 
   const enterDemo = useCallback(async () => {
     if (!DEMO || !db) return;
@@ -380,7 +430,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAccount(DEMO_ACCOUNT);
   }, [db]);
 
-  const updateAccount = useCallback(async (patch: Partial<Pick<Account, 'currency' | 'display_name'>>) => {
+  const updateAccount = useCallback(async (patch: Partial<Pick<Account, 'currency' | 'display_name' | 'email'>>) => {
     if (!account) return;
     const next = { ...account, ...patch };
     if (DEMO) { setAccount(next); return; }
@@ -399,14 +449,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<AppContextValue>(
     () => ({
-      db, api, account, ready, fatal, sync, revision, touch, signIn, signUp, signOut, enterDemo, updateAccount,
+      db, api, account, ready, fatal, sync, revision, touch, signIn, verifyMfa, signUp, signOut,
+      deleteAccount, enterDemo, updateAccount,
       syncNow, prefs, setPrefs,
     }),
-    [db, api, account, ready, fatal, sync, revision, touch, signIn, signUp, signOut, enterDemo, updateAccount,
+    [db, api, account, ready, fatal, sync, revision, touch, signIn, verifyMfa, signUp, signOut,
+      deleteAccount, enterDemo, updateAccount,
       syncNow, prefs, setPrefs],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+/** What this device still has to send: the outbox, and settings answered offline. */
+async function waiting(db: Database): Promise<{ pending: number; failed: number }> {
+  const counts = await outbox.counts(db);
+  return { pending: counts.pending + (await pendingSetup(db)).length, failed: counts.failed };
 }
 
 export function useApp(): AppContextValue {
@@ -464,4 +522,47 @@ export function useQuery<T>(
 
   const reload = useCallback(() => setLocal((n) => n + 1), []);
   return { data, loading, error, reload };
+}
+
+export interface RemoteResult<T> {
+  data: T | null;
+  loading: boolean;
+  /** No connection: this is the server's to answer, so there is nothing to show. */
+  offline: boolean;
+  error: Error | null;
+  reload: () => void;
+}
+
+/**
+ * Reads something only the server knows — the signed-in devices, whether
+ * two-step is on. Not cached: a stale answer about who is signed in to an
+ * account is worse than none. The demo, which has no server, shows `sample`.
+ */
+export function useRemote<T>(load: (api: ApiClient) => Promise<T>, sample: T): RemoteResult<T> {
+  const { api } = useApp();
+  const [state, setState] = useState<Omit<RemoteResult<T>, 'reload'>>({
+    data: DEMO ? sample : null, loading: !DEMO, offline: false, error: null,
+  });
+  const [attempt, setAttempt] = useState(0);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  useEffect(() => {
+    if (DEMO) return;
+    let cancelled = false;
+    setState((s) => ({ ...s, loading: true }));
+    loadRef.current(api)
+      .then((data) => { if (!cancelled) setState({ data, loading: false, offline: false, error: null }); })
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        setState((s) => ({
+          ...s, loading: false, offline: cause instanceof NetworkError,
+          error: cause instanceof Error ? cause : new Error(String(cause)),
+        }));
+      });
+    return () => { cancelled = true; };
+  }, [api, attempt]);
+
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  return { ...state, reload };
 }

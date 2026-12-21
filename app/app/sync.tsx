@@ -162,6 +162,11 @@ function describeOperation(entry: OutboxEntry): string {
         : `Saving the tag "${String(entry.data.name ?? '')}"`;
     case 'tag.delete': return 'Deleting a tag';
     case 'client.set_tags': return 'Changing a client\'s tags';
+    case 'session_type.save': return `Saving the session type "${String(entry.data.name ?? '')}"`;
+    case 'session_type.archive':
+      return entry.data.archived ? 'Taking a session type off the booking screen' : 'Offering a session type again';
+    case 'payment_method.save': return `Saving the payment details "${String(entry.data.label ?? '')}"`;
+    case 'payment_method.archive': return 'Removing a way to pay';
     case 'session.book': return 'Booking a session — the slot may clash with another';
     case 'session.reschedule': return 'Moving a session';
     case 'session.cancel': return 'Cancelling a session';

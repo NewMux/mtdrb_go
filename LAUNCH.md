@@ -106,7 +106,7 @@ Then, in a browser:
 2. Add a client and sell a pack.
 3. Mark the invoice paid.
 4. Request a password reset and check the email arrives.
-5. Delete that test account (Settings → Security).
+5. Delete that test account (Settings → Delete account).
 
 **Updating.** Run `git pull`, then the same `up -d --build`. Migrations run
 first; if one fails, the old containers keep serving. Every migration can be
@@ -177,13 +177,10 @@ redacted the same way.
 
 ## 5. The app stores
 
-**Not yet, on this branch.** The server here is launch-ready, but the app is
-the iOS 27 redesign, which was rebuilt without the store pieces the earlier
-app had: an in-app *Delete account*, links to the privacy policy and terms,
-*Forgot password*, onboarding, and Arabic. Apple (5.1.1) and Google both
-reject an app that creates accounts and cannot delete them, so do not submit
-a build until those are back; [STATUS.md](STATUS.md) tracks them. The server
-endpoints they call are all in place.
+The app has what both stores refuse an app without: *Delete account*
+(Settings → Delete account), links to the privacy policy and terms (at sign-up
+and in Settings), and *Forgot password*. Arabic is not in the redesign yet, so
+list the app in English only; [STATUS.md](STATUS.md) tracks it.
 
 ### Build
 
@@ -210,7 +207,7 @@ The icon is `app/assets/icon.svg`. Edit it and run
 | | App Store Connect | Play Console |
 |---|---|---|
 | Privacy policy URL | `https://app.example.com/legal/privacy` | same |
-| Account deletion | In the app: Settings → Delete Account (not built yet on this branch; see above) | Same, plus a web link Play asks for, once the web build has that screen |
+| Account deletion | In the app: Settings → Delete account | Same, plus the web link Play asks for: the web build's `/settings/delete-account` |
 | Sign-in for review | A demo practice with a few clients (create one on production and put its login in the review notes) | same, under App access |
 | Payments | Nothing is sold: no paywall, no purchase inside the app and no link to one outside it (guideline 3.1.1). Say so in the review notes | No in-app products |
 | Encryption | Exempt (HTTPS only); already declared in the build | — |

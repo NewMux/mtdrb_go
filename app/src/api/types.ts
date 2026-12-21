@@ -31,6 +31,7 @@ export const ErrorCode = {
   SessionCancelled: 'session_cancelled',
   StaleProgram: 'stale_program',
   EmailTaken: 'email_taken',
+  MfaRequired: 'mfa_required',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -73,6 +74,10 @@ export type OperationType =
   | 'session.book'
   | 'session.reschedule'
   | 'session.cancel'
+  | 'session_type.save'
+  | 'session_type.archive'
+  | 'payment_method.save'
+  | 'payment_method.archive'
   | 'program.save'
   | 'program.assign';
 

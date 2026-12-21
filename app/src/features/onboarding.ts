@@ -46,8 +46,18 @@ export const SETUP_META = {
 
 /* ─────────────────────────────── the gate ─────────────────────────────── */
 
+/** The countries the practice can be set to: the Gulf first, that is the market. */
+export const COUNTRIES = ['AE', 'SA', 'BH', 'OM', 'QA', 'KW', 'EG', 'JO', 'GB', 'US'] as const;
+
 /** Screens a signed-out person may be on. */
-const PUBLIC_SCREENS = new Set(['welcome', 'sign-in', 'sign-up']);
+const PUBLIC_SCREENS = new Set(['welcome', 'sign-in', 'sign-up', 'forgot-password']);
+
+/**
+ * Where the link in a reset email lands. Open to anyone: a trainer may follow
+ * it in a browser still signed in, and being sent to Today instead would lose
+ * the link they came with.
+ */
+const RESET_SCREEN = 'reset-password';
 
 export interface GateInput {
   /** Null when signed out. */
@@ -67,6 +77,7 @@ export interface GateInput {
  * wizard, which Settings opens again on purpose.
  */
 export function gateRoute({ account, needsSetup, segment }: GateInput): '/welcome' | '/onboarding' | '/' | null {
+  if (segment === RESET_SCREEN) return null;
   const onPublic = segment !== undefined && PUBLIC_SCREENS.has(segment);
   if (!account) return onPublic ? null : '/welcome';
   if (needsSetup) return segment === 'onboarding' ? null : '/onboarding';
@@ -194,6 +205,8 @@ let queueLock: Promise<unknown> = Promise.resolve();
 const LOCAL_SETTINGS = [
   'business_name', 'currency', 'timezone', 'country', 'working_hours',
   'vat_registered', 'trn', 'vat_rate_bp', 'prices_include_vat', 'week_start',
+  'buffer_minutes', 'allow_overdraft', 'no_show_is_billable', 'low_balance_threshold',
+  'session_timeout_days', 'invoice_due_days', 'invoice_note', 'cancellation_policy',
 ] as const;
 
 /**
@@ -215,7 +228,7 @@ export async function queueSetup(db: Database, request: Omit<SetupRequest, 'key'
   // No transaction of its own: finishSetup queues inside one.
   const key = `setup-${newId()}`;
   await changeQueue(db, (queue) => [...queue, { ...request, key }]);
-  if (isSettingsPatch(request)) await applyToMirror(db, request.body);
+  if (isSettingsPatch(request)) await applySettingsLocally(db, request.body);
   return key;
 }
 
@@ -224,7 +237,7 @@ function isSettingsPatch(request: Pick<SetupRequest, 'method' | 'path'>): boolea
 }
 
 /** Writes a settings patch into the mirrored row, as the server will apply it. */
-async function applyToMirror(db: Database, patch: Record<string, unknown>): Promise<void> {
+export async function applySettingsLocally(db: Database, patch: Record<string, unknown>): Promise<void> {
   const body = { ...patch };
   if (typeof body.country === 'string') {
     // The server fills these in from a country only when the country changes
@@ -259,9 +272,9 @@ async function restoreMirror(db: Database, api: ApiClient): Promise<void> {
   } catch {
     return;
   }
-  await applyToMirror(db, pick(server, LOCAL_SETTINGS));
+  await applySettingsLocally(db, pick(server, LOCAL_SETTINGS));
   for (const waiting of await readQueue(db)) {
-    if (isSettingsPatch(waiting)) await applyToMirror(db, waiting.body);
+    if (isSettingsPatch(waiting)) await applySettingsLocally(db, waiting.body);
   }
 }
 
@@ -316,7 +329,10 @@ async function sendQueue(db: Database, api: ApiClient): Promise<FlushResult> {
     } catch (cause) {
       if (cause instanceof NetworkError) { result.offline = true; break; }
       // A key still being processed is worth waiting for, not a refusal.
-      if (cause instanceof ApiError && cause.isPermanent && cause.code !== 'request_in_flight') {
+      // Nor is a session that has ended: the answer is still good, and goes
+      // out once the trainer has signed in again.
+      if (cause instanceof ApiError && cause.isPermanent && cause.status !== 401
+          && cause.code !== 'request_in_flight') {
         result.refused.push({ request, error: cause });
       } else {
         break;

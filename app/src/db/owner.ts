@@ -16,6 +16,7 @@
  * silently: the trainer is told how much and asked first.
  */
 
+import { pendingSetup } from '@/features/onboarding';
 import { forgetPractice } from './forget';
 import { SYNC_TABLES } from './schema';
 import { getMeta, setMeta, type Database } from './types';
@@ -66,10 +67,14 @@ async function remember(db: Database, account: { tenant_id: string; email: strin
   await setMeta(db, OWNER_KEY, JSON.stringify({ tenant_id: account.tenant_id, email: account.email }));
 }
 
-/** Operations still in the outbox, sent or refused — work not in the books. */
+/**
+ * Work this device holds that the server has not taken: operations in the
+ * outbox, waiting or refused, and settings changed without signal, which wait
+ * in a queue of their own (src/features/onboarding).
+ */
 export async function unsentCount(db: Database): Promise<number> {
   const row = await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM outbox');
-  return row?.n ?? 0;
+  return (row?.n ?? 0) + (await pendingSetup(db)).length;
 }
 
 /** Whether the device holds anything of a practice at all. */

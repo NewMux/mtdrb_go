@@ -56,6 +56,15 @@ describe('the root gate', () => {
   });
 });
 
+describe('the password pages', () => {
+  it('lets a signed-out person ask for a link, and follow one signed in or out', () => {
+    expect(gateRoute({ account: null, needsSetup: false, segment: 'forgot-password' })).toBeNull();
+    expect(gateRoute({ account: null, needsSetup: false, segment: 'reset-password' })).toBeNull();
+    expect(gateRoute({ account: owner, needsSetup: false, segment: 'reset-password' })).toBeNull();
+    expect(gateRoute({ account: owner, needsSetup: false, segment: 'forgot-password' })).toBe('/');
+  });
+});
+
 describe('the gate after finishing', () => {
   it('lets the trainer onto Today the moment the wizard is finished', async () => {
     const db = new MemoryDatabase();

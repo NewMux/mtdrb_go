@@ -24,11 +24,13 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/patch"
 )
 
 // Settings is a practice's configuration.
@@ -50,6 +52,14 @@ type Settings struct {
 	AllowOverdraft      bool         `json:"allow_overdraft"`
 	NoShowIsBillable    bool         `json:"no_show_is_billable"`
 	LowBalanceThreshold int          `json:"low_balance_threshold"`
+
+	// InvoiceDueDays is how long a client has to pay when an invoice names no
+	// due date; null means invoices carry none.
+	InvoiceDueDays *int `json:"invoice_due_days"`
+	// InvoiceNote and CancellationPolicy are printed on every invoice issued
+	// from now on; the ones already issued keep the words they carried.
+	InvoiceNote        string `json:"invoice_note"`
+	CancellationPolicy string `json:"cancellation_policy"`
 
 	VATRegistered    bool    `json:"vat_registered"`
 	TRN              *string `json:"trn"`
@@ -102,7 +112,12 @@ type Patch struct {
 	AllowOverdraft      *bool         `json:"allow_overdraft"`
 	NoShowIsBillable    *bool         `json:"no_show_is_billable"`
 	LowBalanceThreshold *int          `json:"low_balance_threshold"`
-	VATRegistered       *bool         `json:"vat_registered"`
+	// InvoiceDueDays is cleared by null, which is not the same as leaving it out.
+	InvoiceDueDays     patch.Field[int] `json:"invoice_due_days"`
+	InvoiceNote        *string          `json:"invoice_note"`
+	CancellationPolicy *string          `json:"cancellation_policy"`
+
+	VATRegistered *bool `json:"vat_registered"`
 	// TRN is the tax registration number; an empty string clears it.
 	TRN              *string `json:"trn"`
 	VATRateBP        *int    `json:"vat_rate_bp"`
@@ -175,13 +190,14 @@ func Get(ctx context.Context, tx pgx.Tx, tenantID ids.ID) (Settings, error) {
 		       week_start, working_hours, targets, automations, session_timeout_days,
 		       buffer_minutes, allow_overdraft, no_show_is_billable, low_balance_threshold,
 		       EXISTS (SELECT 1 FROM journal_entries),
-		       vat_registered, trn, vat_rate_bp, prices_include_vat, onboarded_at
+		       vat_registered, trn, vat_rate_bp, prices_include_vat, onboarded_at,
+		       invoice_due_days, invoice_note, cancellation_policy
 		  FROM tenants WHERE id = $1`, tenantID,
 	).Scan(&s.BusinessName, &s.Currency, &s.Timezone, &s.Country, &s.Language, &s.DocumentLanguage,
 		&s.Digits, &s.WeekStart, &hours, &targets, &automations, &s.SessionTimeoutDays,
 		&s.BufferMinutes, &s.AllowOverdraft, &s.NoShowIsBillable, &s.LowBalanceThreshold,
 		&s.CurrencyLocked, &s.VATRegistered, &s.TRN, &s.VATRateBP, &s.PricesIncludeVAT,
-		&s.OnboardedAt); err != nil {
+		&s.OnboardedAt, &s.InvoiceDueDays, &s.InvoiceNote, &s.CancellationPolicy); err != nil {
 		return Settings{}, errs.Internal(err, "read settings")
 	}
 	s.WorkingHours = WorkingHours{}
@@ -359,6 +375,22 @@ func Update(ctx context.Context, tx pgx.Tx, tenantID ids.ID, p Patch) (Settings,
 		}
 		next.LowBalanceThreshold = *p.LowBalanceThreshold
 	}
+	if p.InvoiceDueDays.Set {
+		if v := p.InvoiceDueDays.Value; v != nil && (*v < 0 || *v > 365) {
+			return Settings{}, invalid("invoice_due_days", "must be 0 to 365")
+		}
+		next.InvoiceDueDays = p.InvoiceDueDays.Value
+	}
+	if p.InvoiceNote != nil {
+		if next.InvoiceNote = strings.TrimSpace(*p.InvoiceNote); utf8.RuneCountInString(next.InvoiceNote) > 1000 {
+			return Settings{}, invalid("invoice_note", "must be at most 1000 characters")
+		}
+	}
+	if p.CancellationPolicy != nil {
+		if next.CancellationPolicy = strings.TrimSpace(*p.CancellationPolicy); utf8.RuneCountInString(next.CancellationPolicy) > 2000 {
+			return Settings{}, invalid("cancellation_policy", "must be at most 2000 characters")
+		}
+	}
 
 	if p.VATRateBP != nil {
 		if *p.VATRateBP < 0 || *p.VATRateBP > 10000 {
@@ -396,13 +428,14 @@ func Update(ctx context.Context, tx pgx.Tx, tenantID ids.ID, p Patch) (Settings,
 			document_language = $7, digits = $8, week_start = $9, working_hours = $10,
 			targets = $11, automations = $12, session_timeout_days = $13, buffer_minutes = $14,
 			allow_overdraft = $15, no_show_is_billable = $16, low_balance_threshold = $17,
-			vat_registered = $18, trn = $19, vat_rate_bp = $20, prices_include_vat = $21
+			vat_registered = $18, trn = $19, vat_rate_bp = $20, prices_include_vat = $21,
+			invoice_due_days = $22, invoice_note = $23, cancellation_policy = $24
 		 WHERE id = $1`,
 		tenantID, next.BusinessName, next.Currency, next.Timezone, next.Country, next.Language,
 		next.DocumentLanguage, next.Digits, next.WeekStart, hours, targets, automations,
 		next.SessionTimeoutDays, next.BufferMinutes, next.AllowOverdraft, next.NoShowIsBillable,
 		next.LowBalanceThreshold, next.VATRegistered, next.TRN, next.VATRateBP,
-		next.PricesIncludeVAT); err != nil {
+		next.PricesIncludeVAT, next.InvoiceDueDays, next.InvoiceNote, next.CancellationPolicy); err != nil {
 		return Settings{}, errs.Internal(err, "update settings")
 	}
 	return Get(ctx, tx, tenantID)
