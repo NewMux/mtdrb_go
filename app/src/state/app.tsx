@@ -18,7 +18,7 @@ import { ApiClient } from '@/api/client';
 import type { Account } from '@/api/types';
 import { openDatabase } from '@/db';
 import { getMeta, setMeta, type Database } from '@/db/types';
-import { adoptDevice, claimDevice } from '@/db/owner';
+import { adoptDevice, checkNewPractice, claimDevice } from '@/db/owner';
 import { deviceTimeZone } from '@/lib/locale';
 import { secureTokens } from '@/auth/tokens';
 import { synchronise, type SyncReport } from '@/sync/engine';
@@ -314,9 +314,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // The device's zone, so the server's "today", "this month" and repeats
     // run on the trainer's clock rather than UTC.
     const timezone = deviceTimeZone();
+    // Asked before the account exists (src/db/owner checkNewPractice): asked
+    // after, agreeing would repeat a sign-up the server already took.
+    if (!db) throw new Error('local storage is not open yet');
+    await checkNewPractice(db, options);
     const session = await api.signup({ ...input, ...(timezone ? { timezone } : {}) });
     await enter(session.account, options.discardUnsent === true);
-  }, [api, enter]);
+  }, [api, db, enter]);
 
   /**
    * Signs out.

@@ -123,7 +123,8 @@ Each fix has a Jest test that failed before it, against real SQLite.
   queued work into the wrong books, and never resumes from a cursor that
   skips its own older rows. Unsent work is never dropped silently: sign-in
   says how many changes from which account would go, and ends the new
-  session unless the trainer agrees. Signing out now also ends the server
+  session unless the trainer agrees; sign-up asks before the account is
+  created, so agreeing does not repeat it. Signing out now also ends the server
   session (`POST /v1/session/logout`), and still keeps the device's data
   for the same practice.
 - **Translations are wired.** The root layout provides main's i18n

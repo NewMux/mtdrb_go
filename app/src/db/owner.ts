@@ -117,6 +117,23 @@ export async function claimDevice(
 }
 
 /**
+ * Asks before a sign-up, which always starts a new practice.
+ *
+ * A new account can never be the owner of what the device holds, so any
+ * unsent work here would be dropped by claimDevice. Asked before the account
+ * is created, not after: once the server has made it, the trainer's "yes,
+ * discard" would send the same sign-up again and be refused as an email
+ * already taken.
+ */
+export async function checkNewPractice(
+  db: Database,
+  { discardUnsent = false }: { discardUnsent?: boolean } = {},
+): Promise<void> {
+  const unsent = await unsentCount(db);
+  if (unsent > 0 && !discardUnsent) throw new UnsentWorkError(unsent, (await deviceOwner(db))?.email ?? null);
+}
+
+/**
  * Records the owner for a device already signed in when this shipped, whose
  * data is by definition the signed-in account's. Never wipes.
  */

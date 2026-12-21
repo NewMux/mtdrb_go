@@ -1,6 +1,6 @@
 import { MemoryDatabase, memoryTokens, stubFetch } from './support';
 import { ApiClient } from '@/api/client';
-import { adoptDevice, claimDevice, deviceOwner, UnsentWorkError } from '@/db/owner';
+import { adoptDevice, checkNewPractice, claimDevice, deviceOwner, UnsentWorkError } from '@/db/owner';
 import { getMeta, setMeta } from '@/db/types';
 import { pull } from '@/sync/engine';
 import * as outbox from '@/sync/outbox';
@@ -98,5 +98,19 @@ describe('whose data the device holds', () => {
     await adoptDevice(other, lee);
     expect(await deviceOwner(other)).toEqual(sam);
     other.close();
+  });
+  it('asks before a sign-up rather than after the account exists', async () => {
+    await claimDevice(db, sam);
+    await practiceOnDevice();
+    // Nothing unsent: a sign-up goes ahead, and claimDevice then clears Sam's mirror.
+    await expect(checkNewPractice(db)).resolves.toBeUndefined();
+
+    await outbox.enqueue(db, newId(), 'attendance.mark', {});
+    // Asked before the server is called, so agreeing does not repeat a sign-up
+    // the server already took and would refuse as an email in use.
+    await expect(checkNewPractice(db)).rejects.toMatchObject({ count: 1, previousEmail: sam.email });
+    await expect(checkNewPractice(db)).rejects.toBeInstanceOf(UnsentWorkError);
+    await expect(checkNewPractice(db, { discardUnsent: true })).resolves.toBeUndefined();
+    expect(await claimDevice(db, lee, { discardUnsent: true })).toBe('wiped');
   });
 });
