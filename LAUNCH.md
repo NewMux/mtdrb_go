@@ -140,9 +140,13 @@ Also back up the `seaweedfs-data` volume. Delete dumps after 35 days.
 
 ## 4. Running it
 
-**Plans are sold by invoice** for now; there is no payment provider. A new
-practice gets a 14-day trial, after which it is read-only (nothing is lost)
-until you set a plan:
+**Nothing is sold yet.** There is one plan with the whole product, and no
+way to buy it in the app until an App Store subscription is built, so the API
+runs with `PLAN_ENFORCEMENT` off (the default): a new practice's 14-day trial
+is recorded but ends nothing, and nobody is ever locked read-only. Leave it
+off until the app can renew a plan; turning it on before then would lock
+every practice past its trial with no way out but you. The admin tool still
+reads and sets the plan state, for that day and for support:
 
 ```bash
 C="docker compose --env-file deploy/.env.production -f deploy/compose.prod.yml run --rm api"
@@ -208,7 +212,7 @@ The icon is `app/assets/icon.svg`. Edit it and run
 | Privacy policy URL | `https://app.example.com/legal/privacy` | same |
 | Account deletion | In the app: Settings → Delete Account (not built yet on this branch; see above) | Same, plus a web link Play asks for, once the web build has that screen |
 | Sign-in for review | A demo practice with a few clients (create one on production and put its login in the review notes) | same, under App access |
-| Payments | Plans are billed to businesses by invoice outside the app, with no purchase inside it. Say so in the review notes | No in-app products |
+| Payments | Nothing is sold: no paywall, no purchase inside the app and no link to one outside it (guideline 3.1.1). Say so in the review notes | No in-app products |
 | Encryption | Exempt (HTTPS only); already declared in the build | — |
 
 **Data declarations** (App Privacy, Play Data safety). The app collects:

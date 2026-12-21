@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NewMux/mtdrb_go/internal/subscription"
 )
 
 func TestLocationsHaveOnePrimaryAndCarryTheirNameOntoSessions(t *testing.T) {
@@ -80,24 +79,21 @@ func TestLocationsHaveOnePrimaryAndCarryTheirNameOntoSessions(t *testing.T) {
 	}
 }
 
-func TestStarterHoldsOneLocation(t *testing.T) {
+// One plan, no caps: origin's Starter held a single location.
+func TestLocationsHaveNoLimit(t *testing.T) {
 	h := newHarness(t)
 	s := h.signupSession("sam@rivera.test")
-	starter, active := subscription.PlanStarter, subscription.StatusActive
-	setPlan(t, s.tenantID, subscription.Change{Plan: &starter, Status: &active})
 
 	_, first := h.do(http.MethodPost, "/v1/locations", s.access, map[string]any{"name": "Studio"})
-	status, body := h.do(http.MethodPost, "/v1/locations", s.access, map[string]any{"name": "Beach"})
-	if status != http.StatusForbidden || errorCode(body) != "plan_limit_reached" {
-		t.Fatalf("second location on Starter = %d %v", status, body)
-	}
-	// Archiving frees the place; restoring takes it back.
-	h.do(http.MethodPost, "/v1/locations/"+first["id"].(string)+"/archive", s.access, nil)
 	if status, body := h.do(http.MethodPost, "/v1/locations", s.access, map[string]any{"name": "Beach"}); status != http.StatusCreated {
-		t.Fatalf("location after archiving = %d %v", status, body)
+		t.Fatalf("second location = %d %v", status, body)
 	}
-	if status, body := h.do(http.MethodPost, "/v1/locations/"+first["id"].(string)+"/restore", s.access, nil); status != http.StatusForbidden {
-		t.Fatalf("restore past the limit = %d %v", status, body)
+	h.do(http.MethodPost, "/v1/locations/"+first["id"].(string)+"/archive", s.access, nil)
+	if status, body := h.do(http.MethodPost, "/v1/locations", s.access, map[string]any{"name": "Park"}); status != http.StatusCreated {
+		t.Fatalf("third location = %d %v", status, body)
+	}
+	if status, body := h.do(http.MethodPost, "/v1/locations/"+first["id"].(string)+"/restore", s.access, nil); status != http.StatusOK {
+		t.Fatalf("restore = %d %v", status, body)
 	}
 }
 

@@ -960,7 +960,7 @@ export interface paths {
         put?: never;
         /**
          * Add a place
-         * @description The first place a practice adds is its primary. Counts against the plan's location limit (`plan_limit_reached`).
+         * @description The first place a practice adds is its primary. There is no limit on how many a practice has.
          */
         post: {
             parameters: {
@@ -1445,7 +1445,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The plan, its limits and what is used of them */
+        /** Where the practice stands with the plan */
         get: {
             parameters: {
                 query?: never;
@@ -5122,33 +5122,24 @@ export interface components {
             prices_include_vat?: boolean;
         };
         Subscription: {
-            /** @enum {string} */
-            plan?: "trial" | "starter" | "pro";
             /**
-             * @description Whose entitlements apply — Pro during a trial.
+             * @description Both are the same, whole product; the plan records whether the practice is trying it or paying for it.
              * @enum {string}
              */
-            effective_plan?: "starter" | "pro";
+            plan: "trial" | "pro";
             /** @enum {string} */
-            status?: "active" | "past_due" | "cancelled";
+            status: "active" | "past_due" | "cancelled";
             /** Format: date-time */
             trial_ends_at?: string | null;
+            /** @description Whole days left, rounded up. Null unless on trial and `enforced`, so an app shows no countdown to a lock that never comes. */
             trial_days_left?: number | null;
             /** Format: date */
             renews_on?: string | null;
-            cancel_at_period_end?: boolean;
-            /** @description Read-only until renewed */
-            lapsed?: boolean;
-            features?: ("shop" | "analytics" | "insights" | "automations")[];
-            /** @description Caps by resource; a resource absent here is unlimited. */
-            limits?: {
-                active_clients?: number;
-                locations?: number;
-            };
-            usage?: {
-                active_clients?: number;
-                locations?: number;
-            };
+            cancel_at_period_end: boolean;
+            /** @description Whether this deployment makes a lapsed plan read-only (`PLAN_ENFORCEMENT`). Off until the plan can be bought in the app. */
+            enforced: boolean;
+            /** @description Read-only until renewed. Never true unless `enforced`. */
+            lapsed: boolean;
         };
         SignupRequest: {
             /** Format: email */
@@ -5899,9 +5890,8 @@ export interface components {
     };
     responses: {
         /**
-         * @description Not allowed. `feature_not_in_plan` (meta: `feature`, `plan`) and
-         *     `plan_limit_reached` (meta: `limit`, `max`, `plan`) are the ones the
-         *     app answers with an upgrade prompt.
+         * @description Not allowed: the caller's role or kind may not do this. The single
+         *     plan gates nothing, so no plan refusal is a 403.
          */
         Forbidden: {
             headers: {
@@ -5912,8 +5902,9 @@ export interface components {
             };
         };
         /**
-         * @description `subscription_inactive`: the trial or plan has lapsed and the account
-         *     is read-only until it is renewed. The app's outbox keeps its
+         * @description `subscription_inactive`: only where `PLAN_ENFORCEMENT` is on, the
+         *     trial or plan has lapsed and the account is read-only until it is
+         *     renewed. The app's outbox keeps its
          *     operations waiting rather than marking them refused.
          */
         PaymentRequired: {

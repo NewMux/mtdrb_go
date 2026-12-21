@@ -20,12 +20,10 @@ export function describeError(cause: unknown, { t }: I18n, offline: TKey = 'erro
       return t('demo.readOnly');
     case 'rate_limited':
       return t('errors.rateLimited');
+    // Only where the server enforces plans (PLAN_ENFORCEMENT); the single
+    // plan has no limits or gated features to refuse.
     case 'subscription_inactive':
       return t('plan.readOnlyBody');
-    case 'plan_limit_reached':
-      return t('plan.limitReached', { count: Number(cause.meta?.max ?? 0) });
-    case 'feature_not_in_plan':
-      return t('plan.featureNotInPlan');
     case 'currency_locked':
       return t('errors.currencyLocked');
     case 'invalid_mfa_code':

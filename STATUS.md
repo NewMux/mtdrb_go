@@ -20,7 +20,7 @@ leaves:
 
 - **A server that is the union of both, and green.** Every main feature plus
   v2's five sync operations, the programme structure on pull and signup's
-  session types. 272 Go test functions pass, unit and integration, the
+  session types. 275 Go test functions pass, unit and integration, the
   integration suite as the NOBYPASSRLS app role on a freshly migrated
   database.
 - **An app that is the v2 redesign without main's app features.** Main's
@@ -29,7 +29,7 @@ leaves:
   onboarding, the settings pages (business, VAT, working hours, security,
   two-step sign-in, devices), delete account, privacy and terms links,
   forgot password and the code step at sign-in, locations, the price list,
-  Arabic and right to left, the plan banner and the recorded demo. Only
+  Arabic and right to left, and the recorded demo. Only
   main's logic modules came across, so those screens can be rebuilt on them
   in the iOS 27 idiom: `src/i18n/*` (English and Arabic dictionaries,
   plurals, formatting), `src/db/forget.ts`, `src/api/{schema.d,conformance,describe,account}.ts`,
@@ -42,11 +42,11 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 272 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 127 offline, plus 8 against a live server |
+| Server tests | 275 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 130 offline, plus 8 against a live server |
 | Production Go | ~21,000 lines |
 | Test Go | ~11,900 lines |
-| Migrations | 15, each verified to roll back and reapply |
+| Migrations | 16, each verified to roll back and reapply |
 | Tables | 39, every one under forced row-level security |
 | Client routes | 23, on Expo SDK 54 |
 
@@ -54,12 +54,10 @@ leaves:
 
 Each of these is scheduled; none is new, but the merge makes them matter.
 
-1. **A lapsed trial stops sync, silently.** Main gives every practice,
-   existing ones included, a 14-day trial, after which every write answers
-   `402 subscription_inactive`, `/v1/sync/push` included. There is no way to
-   pay yet, and the v2 app shows nothing, so after two weeks its outbox just
-   stops sending. PLAN-v2 decided on a single plan with no gating; next is a
-   switch that leaves enforcement off until a store subscription exists.
+1. ~~**A lapsed trial stops sync, silently.**~~ Fixed: one plan with no
+   caps or gating, and the read-only lock is behind `PLAN_ENFORCEMENT`, off
+   by default until the plan can be bought in the app (see "Single plan"
+   below).
 2. **The app still formats every currency with two decimals.** The server
    (and its invoice page) renders KWD, BHD and OMR to three. The app now has
    main's `currencyExponent`, but `money()`, `parseMoney()` and the payment
@@ -79,6 +77,29 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    it yet.
 
 ---
+
+## Single plan (2026-12-21)
+
+PLAN-v2 settled on one plan with no client limits or gating, and nothing can
+be bought in the app yet. Main's server, though, put every practice on a
+14-day trial and then refused every write, sync included, with only an
+operator's `cmd/admin` as the way out, and it capped a Starter tier at 25
+active clients and one location.
+
+- **One plan.** Starter is gone (migration `20260930090000_single_plan`
+  moves any practice on it to Pro and the column refuses it), and with it the
+  client and location caps, the feature gating (`RequireFeature`,
+  `CheckRoom`) and their error codes. `trial` and `pro` remain as states for
+  a store subscription to write through `subscription.Provider`.
+- **No lock without a way to pay.** `PLAN_ENFORCEMENT` (default off) decides
+  whether a lapsed plan makes the account read-only. Off, the guard lets
+  everything through and `GET /v1/subscription` reports `enforced: false`,
+  `lapsed: false` and no trial countdown. On, behaviour is main's: reads
+  work, writes answer `402 subscription_inactive`.
+- **Nothing to buy in the app.** Main's plan screen with its "email us to
+  change plan" prompt is not ported (App Store 3.1.1), its strings and the
+  "Upgrade to add more" refusals are removed, and the app's `planState()`
+  reports no lock or countdown unless told the server enforces.
 
 ## The merge (2026-12-21)
 
@@ -499,8 +520,7 @@ replaced by a plan/apply split so the journal link is written at insert.
 In order. The product decisions they follow are in
 [docs/PLAN-v2.md](docs/PLAN-v2.md).
 
-1. **Single plan, no read-only lock** while nothing can be bought (open
-   item 1).
+1. ~~**Single plan, no read-only lock**~~ done.
 2. **Server money and sync defects**: a replayed `payment.record`, reversed
    payments counted as paid, collections missing their sequence bump, the
    cursor and rows committed out of order, `program.save` pruning blocks a

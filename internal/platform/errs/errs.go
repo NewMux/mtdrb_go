@@ -52,11 +52,10 @@ const (
 	CodeBufferViolation     = "buffer_violation"
 	CodeInternal            = "internal_error"
 
-	// Plans. The app shows an upgrade prompt for the first two and a
-	// read-only banner for the third; the outbox holds its operations on the
-	// third rather than parking them as failed.
-	CodeFeatureNotInPlan     = "feature_not_in_plan"
-	CodePlanLimitReached     = "plan_limit_reached"
+	// Plans. There is one plan with no limits or gated features, so the only
+	// plan refusal is a lapsed account under PLAN_ENFORCEMENT: the app
+	// explains it, and the outbox holds its operations rather than parking
+	// them as failed.
 	CodeSubscriptionInactive = "subscription_inactive"
 	CodeMFARequired          = "mfa_required"
 	CodeInvalidMFACode       = "invalid_mfa_code"

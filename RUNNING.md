@@ -71,18 +71,21 @@ server).
 | `APP_URL` | `http://localhost:8081` | Where reset links point; https in production |
 | `TRUST_PROXY` | `false` | Take the caller's address from the right-most `X-Forwarded-For` entry, the one the proxy in front appended. Only when every request arrives through that proxy |
 
-**Plans.** Every new practice starts a fourteen-day trial of everything. When
-it lapses the account is read-only: every read keeps working, and writes
-(sync included) answer `402 subscription_inactive` until the plan changes.
-There is no payment provider yet; plans are changed with `cmd/admin`, which
-connects as the database owner and acts as `coachpulse_definer`, the one role
-that reads across practices:
+**Plans.** There is one plan with the whole product: no client or location
+caps and no gated features. Every new practice has a fourteen-day trial
+recorded, but with `PLAN_ENFORCEMENT` off (the default, and the only sensible
+setting until the app can sell the plan) it ends nothing. With it on, a
+lapsed account is read-only: every read keeps working, and writes (sync
+included) answer `402 subscription_inactive` until the plan changes.
+`GET /v1/subscription` reports which (`enforced`). There is no payment
+provider yet; plans are changed with `cmd/admin`, which connects as the
+database owner and acts as `coachpulse_definer`, the one role that reads
+across practices:
 
 ```bash
 export OWNER_DATABASE_URL=postgres://postgres:postgres@localhost:5432/coachpulse?sslmode=disable
 go run ./cmd/admin list-tenants
 go run ./cmd/admin set-plan <tenant-id> pro -renews-on 2026-12-31
-go run ./cmd/admin set-plan <tenant-id> starter      # 25 active clients, 1 location
 go run ./cmd/admin extend-trial <tenant-id> 7
 go run ./cmd/admin restore-tenant <tenant-id>       # undo a deletion within 30 days
 ```
@@ -95,10 +98,9 @@ deactivates the practice at once; the worker removes it for good after
 A change reaches the trainer's devices at their next token refresh (within
 fifteen minutes) and their next sync.
 
-The iOS 27 app does not show the plan yet: when a trial lapses its outbox
-simply stops sending, and nothing on screen says why. Until that is settled
-(STATUS.md), extend the trial or set a plan for any practice you test with
-for longer than two weeks.
+The iOS 27 app shows no plan, no countdown and nothing to buy. Test with
+`PLAN_ENFORCEMENT=true` only to exercise the read-only path; then extend the
+trial or set a plan for any practice you test with for longer than two weeks.
 
 ## 2. The app
 

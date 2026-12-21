@@ -19,7 +19,6 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/db"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
-	"github.com/NewMux/mtdrb_go/internal/subscription"
 )
 
 // LocationKind is the sort of place.
@@ -65,17 +64,6 @@ type LocationInput struct {
 	IsPrimary *bool         `json:"is_primary"`
 }
 
-// Locations count against a plan's limit while they are in use.
-func init() {
-	subscription.RegisterCounter(subscription.LimitLocations, func(ctx context.Context, tx pgx.Tx) (int, error) {
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM locations WHERE archived_at IS NULL`).Scan(&n); err != nil {
-			return 0, errs.Internal(err, "count locations")
-		}
-		return n, nil
-	})
-}
-
 var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func (in LocationInput) validate() error {
@@ -106,9 +94,6 @@ func CreateLocation(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Location
 		return Location{}, errs.Invalid(errs.CodeValidation, "a location needs a name").WithField("name", "is required")
 	}
 	if err := in.validate(); err != nil {
-		return Location{}, err
-	}
-	if err := subscription.CheckRoom(ctx, tx, subscription.LimitLocations); err != nil {
 		return Location{}, err
 	}
 	kind := KindStudio
@@ -214,7 +199,7 @@ func ArchiveLocation(ctx context.Context, tx pgx.Tx, id ids.ID, now time.Time) (
 	return GetLocation(ctx, tx, id)
 }
 
-// RestoreLocation brings an archived place back, if the plan has room.
+// RestoreLocation brings an archived place back.
 func RestoreLocation(ctx context.Context, tx pgx.Tx, id ids.ID) (Location, error) {
 	current, err := GetLocation(ctx, tx, id)
 	if err != nil {
@@ -222,9 +207,6 @@ func RestoreLocation(ctx context.Context, tx pgx.Tx, id ids.ID) (Location, error
 	}
 	if current.ArchivedAt == nil {
 		return current, nil
-	}
-	if err := subscription.CheckRoom(ctx, tx, subscription.LimitLocations); err != nil {
-		return Location{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE locations SET archived_at = NULL WHERE id = $1`, id); err != nil {
 		return Location{}, locationErr(err)

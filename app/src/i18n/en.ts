@@ -69,7 +69,7 @@ export const en = {
     insights: 'What the numbers suggest doing next.',
     tasks: 'Follow-ups, renewals and reminders, some created for you.',
     locations: 'The studios, gyms and places you train.',
-    settings: 'Your business, VAT, security and subscription.',
+    settings: 'Your business, VAT and security.',
   },
 
   more: {
@@ -393,26 +393,14 @@ export const en = {
 
   plan: {
     trial: 'Free trial',
-    starter: 'Starter',
     pro: 'Pro',
     readOnlyTitle: 'Your account is read-only',
     readOnlyBody: 'Your plan has ended, so nothing new can be saved to the server. Everything you have is still here to read and export, and anything you do now waits until the plan is renewed.',
-    trialEnding: {
-      one: 'Your trial ends tomorrow.',
-      other: 'Your trial ends in {count} days.',
-    },
-    seePlan: 'See your plan',
-    limitReached: {
-      one: 'Your plan includes {count} of these. Upgrade to add more.',
-      other: 'Your plan includes {count} of these. Upgrade to add more.',
-    },
-    limitReachedGeneric: 'Your plan is full. Upgrade to add more.',
-    featureNotInPlan: 'This is part of the Pro plan.',
   },
 
   settings: {
     title: 'Settings',
-    subtitle: 'Your business, your account and your plan.',
+    subtitle: 'Your business and your account.',
     general: 'Language and appearance',
     generalDetail: 'How CoachPulse looks on this device.',
     profile: 'Profile',
@@ -421,8 +409,6 @@ export const en = {
     securityDetail: 'Two-step sign-in and signed-in devices.',
     business: 'Business',
     businessDetail: 'Country, hours, policies and targets.',
-    subscription: 'Plan',
-    subscriptionDetail: 'What your plan includes, and what is used.',
     signOut: 'Sign out',
     signOutNote: 'Anything waiting to sync stays on this device.',
     save: 'Save',
@@ -691,39 +677,6 @@ export const en = {
     GB: 'United Kingdom',
     US: 'United States',
   },
-
-  subscription: {
-    plan: 'Your plan',
-    trialLeft: {
-      one: '{count} day left of your free trial, with everything included.',
-      other: '{count} days left of your free trial, with everything included.',
-    },
-    trialEnded: 'Your free trial has ended.',
-    renewsOn: 'Renews {date}',
-    cancelling: 'Ends {date}. You can change your mind until then.',
-    pastDue: 'The last payment did not go through. Everything still works while it is sorted out.',
-    usage: 'What you use',
-    activeClients: 'Active clients',
-    locations: 'Locations',
-    usedOf: '{used} of {max}',
-    unlimited: '{used} · no limit',
-    features: 'Included',
-    feature: {
-      shop: 'Shop and point of sale',
-      analytics: 'Analytics and exports',
-      insights: 'Insights',
-      automations: 'Automatic follow-ups',
-    },
-    notIncluded: 'Not in your plan',
-    cancel: 'Cancel at the end of the period',
-    cancelTitle: 'Cancel your plan?',
-    cancelBody: 'Everything keeps working until the end of the period you have paid for. After that your account is read-only, and nothing is deleted.',
-    resume: 'Keep my plan',
-    upgradeTitle: 'Change your plan',
-    upgradeBody: 'Plans are changed with our team for now — tell us which one and we will switch it the same day.',
-    contact: 'Email us',
-  },
-
 
   notFound: {
     title: 'Nothing here',

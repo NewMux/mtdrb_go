@@ -15,14 +15,8 @@ var now = time.Date(2026, 6, 17, 12, 0, 0, 0, time.UTC)
 
 func at(d time.Duration) *time.Time { t := now.Add(d); return &t }
 
-func TestATrialIsTheWholeProductUntilItEnds(t *testing.T) {
+func TestATrialLapsesTheInstantItEnds(t *testing.T) {
 	trial := State{Plan: PlanTrial, Status: StatusActive, TrialEndsAt: at(time.Hour)}
-	if trial.Effective() != PlanPro || !trial.Allows(FeatureAnalytics) {
-		t.Fatal("a trial should carry every Pro feature")
-	}
-	if _, capped := trial.LimitOf(LimitActiveClients); capped {
-		t.Fatal("a trial should not cap clients")
-	}
 	if trial.Lapsed(now) {
 		t.Fatal("a trial with an hour left has not lapsed")
 	}
@@ -31,16 +25,12 @@ func TestATrialIsTheWholeProductUntilItEnds(t *testing.T) {
 	}
 }
 
-func TestStarterLimitsAndFeatures(t *testing.T) {
-	starter := State{Plan: PlanStarter, Status: StatusActive}
-	if starter.Allows(FeatureShop) || starter.Allows(FeatureInsights) {
-		t.Fatal("Starter has no shop or insights")
+func TestStarterIsNoLongerAPlan(t *testing.T) {
+	if Plan("starter").Valid() {
+		t.Fatal("there is one plan: starter must not be accepted")
 	}
-	if n, capped := starter.LimitOf(LimitActiveClients); !capped || n != 25 {
-		t.Fatalf("Starter holds 25 active clients, got %d (capped %v)", n, capped)
-	}
-	if len(starter.Features()) != 0 {
-		t.Fatalf("Starter features: %v", starter.Features())
+	if !PlanTrial.Valid() || !PlanPro.Valid() {
+		t.Fatal("trial and pro are the plan's states")
 	}
 }
 
@@ -65,20 +55,23 @@ func TestWhenAPaidPlanLapses(t *testing.T) {
 	}
 }
 
-func TestReadOnlyWhenLapsedRefusesWritesOnly(t *testing.T) {
-	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	guard := ReadOnlyWhenLapsed(clock.Fixed{T: now})(ok)
-	lapsed := tenancy.Principal{
+func lapsedOwner() tenancy.Principal {
+	return tenancy.Principal{
 		TenantID: ids.New(), SubjectID: ids.New(), Kind: tenancy.KindUser, Role: "owner",
 		Plan: string(PlanTrial), PlanStatus: string(StatusActive), TrialEndsAt: at(-time.Minute),
 	}
+}
+
+func TestReadOnlyWhenLapsedRefusesWritesOnlyWhenEnforced(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	guard := ReadOnlyWhenLapsed(clock.Fixed{T: now}, true)(ok)
 
 	for method, want := range map[string]int{
 		http.MethodGet:  http.StatusNoContent,
 		http.MethodPost: http.StatusPaymentRequired,
 	} {
 		req := httptest.NewRequest(method, "/v1/sync/push", nil)
-		req = req.WithContext(tenancy.WithPrincipal(req.Context(), lapsed))
+		req = req.WithContext(tenancy.WithPrincipal(req.Context(), lapsedOwner()))
 		rec := httptest.NewRecorder()
 		guard.ServeHTTP(rec, req)
 		if rec.Code != want {
@@ -87,18 +80,18 @@ func TestReadOnlyWhenLapsedRefusesWritesOnly(t *testing.T) {
 	}
 }
 
-func TestRequireFeature(t *testing.T) {
+// With no way to pay in the app, a lapsed trial must not stop anything.
+func TestReadOnlyWhenLapsedLetsEverythingThroughWhenNotEnforced(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	guard := RequireFeature(FeatureShop)(ok)
-	for plan, want := range map[Plan]int{PlanStarter: http.StatusForbidden, PlanPro: http.StatusNoContent} {
-		p := tenancy.Principal{TenantID: ids.New(), SubjectID: ids.New(), Kind: tenancy.KindUser,
-			Role: "owner", Plan: string(plan), PlanStatus: string(StatusActive)}
-		req := httptest.NewRequest(http.MethodGet, "/v1/shop", nil)
-		req = req.WithContext(tenancy.WithPrincipal(req.Context(), p))
+	guard := ReadOnlyWhenLapsed(clock.Fixed{T: now}, false)(ok)
+
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
+		req := httptest.NewRequest(method, "/v1/sync/push", nil)
+		req = req.WithContext(tenancy.WithPrincipal(req.Context(), lapsedOwner()))
 		rec := httptest.NewRecorder()
 		guard.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Errorf("%s: status %d, want %d", plan, rec.Code, want)
+		if rec.Code != http.StatusNoContent {
+			t.Errorf("%s: status %d, want %d", method, rec.Code, http.StatusNoContent)
 		}
 	}
 }

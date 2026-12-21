@@ -53,6 +53,10 @@ type Deps struct {
 	TokenIssuer *auth.TokenIssuer
 	// Clock decides when a trial has lapsed.
 	Clock clock.Clock
+	// PlanEnforcement makes a lapsed plan read-only (config PLAN_ENFORCEMENT).
+	// It travels with the handlers, from the same app.Options as the plan
+	// summary, so the guard and the summary cannot disagree.
+	PlanEnforcement bool
 }
 
 // New builds the server and its route table.
@@ -120,10 +124,12 @@ func (s *Server) routes(deps Deps) chi.Router {
 				trainer.Mount("/subscription", deps.Subscription.Routes())
 			})
 
-			// Everything below is read-only once a trial or plan has lapsed:
-			// the records stay readable, and writes wait for a renewal.
+			// Everything below is read-only once a trial or plan has lapsed,
+			// where PLAN_ENFORCEMENT is on: the records stay readable, and
+			// writes wait for a renewal. Off (the default while nothing can be
+			// bought in the app), the guard lets everything through.
 			private.Group(func(guarded chi.Router) {
-				guarded.Use(subscription.ReadOnlyWhenLapsed(deps.Clock))
+				guarded.Use(subscription.ReadOnlyWhenLapsed(deps.Clock, deps.PlanEnforcement))
 
 				// Media is reachable by both trainers and portal clients; the
 				// handler binds the portal client id so row-level security

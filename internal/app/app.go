@@ -64,6 +64,9 @@ type Options struct {
 	// Storage removes a purged practice's files. Nil in entrypoints with no
 	// object storage; the purge then refuses a practice that has files.
 	Storage jobs.Storage
+	// PlanEnforcement is config.Config's switch of the same name: whether a
+	// lapsed plan locks writes.
+	PlanEnforcement bool
 }
 
 // Services is every domain service, built once.
@@ -85,6 +88,7 @@ type Services struct {
 	publicBaseURL string
 	authOptions   auth.HandlerOptions
 	purgeAfter    time.Duration
+	enforcePlans  bool
 	storage       jobs.Storage
 }
 
@@ -105,7 +109,7 @@ func New(o Options) *Services {
 	}
 	s := &Services{
 		Pool: o.Pool, Clock: wall, publicBaseURL: o.PublicBaseURL,
-		purgeAfter: o.PurgeAfter, storage: o.Storage,
+		purgeAfter: o.PurgeAfter, storage: o.Storage, enforcePlans: o.PlanEnforcement,
 		authOptions: auth.HandlerOptions{SecureCookies: o.SecureCookies},
 	}
 	s.Issuer = auth.NewTokenIssuer(o.JWTSigningKey, o.AccessTokenTTL, o.RefreshTokenTTL, wall)
@@ -146,15 +150,16 @@ func (s *Services) Jobs() []jobs.Job {
 func (s *Services) Handlers() api.Deps {
 	pool := s.Pool
 	deps := api.Deps{
-		Auth:         auth.NewHandler(s.Auth, s.authOptions),
-		Settings:     settings.NewHandler(pool, s.Clock),
-		Catalog:      catalog.NewHandler(pool, s.Clock),
-		Subscription: subscription.NewHandler(pool, s.Clock),
-		Clock:        s.Clock,
-		CRM:          crm.NewHandler(s.CRM, pool),
-		Scheduling:   scheduling.NewHandler(s.Scheduling, s.Billing, pool),
-		Billing:      billing.NewHandler(s.Billing, pool, s.publicBaseURL),
-		Programming:  programming.NewHandler(s.Programming, pool),
+		Auth:            auth.NewHandler(s.Auth, s.authOptions),
+		Settings:        settings.NewHandler(pool, s.Clock),
+		Catalog:         catalog.NewHandler(pool, s.Clock),
+		Subscription:    subscription.NewHandler(pool, s.Clock, s.enforcePlans),
+		Clock:           s.Clock,
+		PlanEnforcement: s.enforcePlans,
+		CRM:             crm.NewHandler(s.CRM, pool),
+		Scheduling:      scheduling.NewHandler(s.Scheduling, s.Billing, pool),
+		Billing:         billing.NewHandler(s.Billing, pool, s.publicBaseURL),
+		Programming:     programming.NewHandler(s.Programming, pool),
 		Sync: sync.NewHandler(s.Sync, pool, sync.Dependencies{
 			CRM:         s.CRM,
 			Scheduling:  s.Scheduling,

@@ -56,10 +56,14 @@ tags:
       collection; changed by the owner.
   - name: Subscription
     description: |
-      Plan state. A trial is fourteen days of everything. A lapsed account is
-      read-only rather than locked: every GET keeps working, and writes —
-      sync push included, refused whole — answer `402 subscription_inactive`
-      until the plan is renewed.
+      Plan state. There is one plan with the whole product: no client or
+      location caps and no gated features. A new practice's fourteen-day
+      trial is recorded, but nothing lapses unless the deployment runs with
+      `PLAN_ENFORCEMENT` on, which it does only once the plan can be bought
+      in the app (`enforced` in the summary says which). Under enforcement a
+      lapsed account is read-only rather than locked: every GET keeps
+      working, and writes — sync push included, refused whole — answer
+      `402 subscription_inactive` until the plan is renewed.
 
 security:
   - bearerAuth: []
@@ -491,8 +495,8 @@ paths:
     post:
       tags: [Catalogue]
       summary: Add a place
-      description: The first place a practice adds is its primary. Counts
-        against the plan's location limit (`plan_limit_reached`).
+      description: The first place a practice adds is its primary. There is
+        no limit on how many a practice has.
       requestBody:
         required: true
         content:
@@ -693,7 +697,7 @@ paths:
   /v1/subscription:
     get:
       tags: [Subscription]
-      summary: The plan, its limits and what is used of them
+      summary: Where the practice stands with the plan
       responses:
         "200":
           description: Plan
@@ -2330,16 +2334,16 @@ components:
   responses:
     Forbidden:
       description: |
-        Not allowed. `feature_not_in_plan` (meta: `feature`, `plan`) and
-        `plan_limit_reached` (meta: `limit`, `max`, `plan`) are the ones the
-        app answers with an upgrade prompt.
+        Not allowed: the caller's role or kind may not do this. The single
+        plan gates nothing, so no plan refusal is a 403.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorEnvelope" }
     PaymentRequired:
       description: |
-        `subscription_inactive`: the trial or plan has lapsed and the account
-        is read-only until it is renewed. The app's outbox keeps its
+        `subscription_inactive`: only where `PLAN_ENFORCEMENT` is on, the
+        trial or plan has lapsed and the account is read-only until it is
+        renewed. The app's outbox keeps its
         operations waiting rather than marking them refused.
       content:
         application/json:
@@ -2599,32 +2603,28 @@ components:
 
     Subscription:
       type: object
+      required: [plan, status, cancel_at_period_end, enforced, lapsed]
       properties:
-        plan: { type: string, enum: [trial, starter, pro] }
-        effective_plan:
+        plan:
           type: string
-          enum: [starter, pro]
-          description: Whose entitlements apply — Pro during a trial.
+          enum: [trial, pro]
+          description: Both are the same, whole product; the plan records
+            whether the practice is trying it or paying for it.
         status: { type: string, enum: [active, past_due, cancelled] }
         trial_ends_at: { type: [string, "null"], format: date-time }
-        trial_days_left: { type: [integer, "null"] }
+        trial_days_left:
+          type: [integer, "null"]
+          description: Whole days left, rounded up. Null unless on trial and
+            `enforced`, so an app shows no countdown to a lock that never comes.
         renews_on: { type: [string, "null"], format: date }
         cancel_at_period_end: { type: boolean }
-        lapsed: { type: boolean, description: Read-only until renewed }
-        features:
-          type: array
-          items: { type: string, enum: [shop, analytics, insights, automations] }
-        limits:
-          type: object
-          description: Caps by resource; a resource absent here is unlimited.
-          properties:
-            active_clients: { type: integer }
-            locations: { type: integer }
-        usage:
-          type: object
-          properties:
-            active_clients: { type: integer }
-            locations: { type: integer }
+        enforced:
+          type: boolean
+          description: Whether this deployment makes a lapsed plan read-only
+            (`PLAN_ENFORCEMENT`). Off until the plan can be bought in the app.
+        lapsed:
+          type: boolean
+          description: Read-only until renewed. Never true unless `enforced`.
 
     SignupRequest:
       type: object

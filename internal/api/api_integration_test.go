@@ -62,6 +62,9 @@ type harness struct {
 type harnessOptions struct {
 	clock  clock.Clock
 	mailer mail.Sender
+	// enforcePlans turns PLAN_ENFORCEMENT on, as a deployment that can sell
+	// the plan would.
+	enforcePlans bool
 }
 
 func newHarness(t *testing.T) *harness {
@@ -108,6 +111,7 @@ func newHarnessWith(t *testing.T, o harnessOptions) *harness {
 		PublicBaseURL:   cfg.PublicBaseURL,
 		Mailer:          o.mailer,
 		AppURL:          "https://app.coachpulse.test",
+		PlanEnforcement: o.enforcePlans,
 	})
 	srv := api.New(cfg, pool, slog.New(slog.DiscardHandler), services.Handlers())
 

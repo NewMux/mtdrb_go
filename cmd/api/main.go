@@ -112,6 +112,7 @@ func run() error {
 		Mailer:          mailer,
 		AppURL:          cfg.AppURL,
 		SecureCookies:   cfg.IsProduction() || strings.HasPrefix(cfg.PublicBaseURL, "https://"),
+		PlanEnforcement: cfg.PlanEnforcement,
 	})
 	srv := api.New(cfg, pool, log, services.Handlers())
 
