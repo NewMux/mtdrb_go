@@ -291,6 +291,14 @@
       "status": "abandoned"
     },
     {
+      "title": "Come back from injury",
+      "kind": "rehab",
+      "metric": "sessions_per_week",
+      "direction": "increase",
+      "target": 2,
+      "starts": "2026-10-04"
+    },
+    {
       "title": "Next season",
       "kind": "custom",
       "metric": "custom",

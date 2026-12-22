@@ -43,7 +43,7 @@ leaves:
 | | |
 |---|---|
 | Server tests | 358 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 348 offline (the day tests in two time zones), plus 14 against a live server |
+| Client tests | 349 offline (the day tests in two time zones), plus 14 against a live server |
 | Production Go | ~28,200 lines |
 | Test Go | ~16,300 lines |
 | Migrations | 24, each verified to roll back and reapply |
@@ -85,7 +85,7 @@ attended, training, records, goals, measurements, a comment).
 - **Private by construction.** The payload is assembled field by field: a
   first name, never a surname, contact detail or anything medical. Notes are
   off unless asked for; measurements can be left out, and goals about them go
-  too. Only the token's hash is stored, and shared-page tokens, invoices'
+  too; a goal about coming back from an injury is never on the page. Only the token's hash is stored, and shared-page tokens, invoices'
   included, no longer reach the request log.
 - **They close.** After 90 days (recap) or a year (report), when revoked, when
   sent again, or when the client, workout or practice is deleted. Revoking

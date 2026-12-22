@@ -5428,6 +5428,9 @@ export interface paths {
          *     client is deleted. Calling again replaces the previous link to the same
          *     month.
          *
+         *     Goals of kind `rehab` are never on the page: that a client is injured
+         *     is medical.
+         *
          *     Refused for a month that has not started or in which nothing was
          *     recorded.
          */

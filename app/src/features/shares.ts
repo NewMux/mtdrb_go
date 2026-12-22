@@ -17,6 +17,7 @@ import type { Schema } from '@/api/conformance';
 import type { Database } from '@/db/types';
 import type { I18n, TKey } from '@/i18n';
 import { addLocalDays, localDay, parseDay } from '@/lib/day';
+import { counts } from '@/sync/outbox';
 import { load } from '@/ui/format';
 import { formatValue, listGoals, sessionsPerWeek, SITES, type Goal, type GoalMetric, type Units } from './goals';
 import { e1rm } from './insights';
@@ -222,6 +223,8 @@ export async function progressReport(db: Database, clientId: string, o: ReportOp
 
   const goals = (await listGoals(db, clientId))
     .filter((g) => g.status !== 'abandoned' && g.startsOn <= to)
+    // Coming back from an injury is medical, whatever the goal is called.
+    .filter((g) => g.kind !== 'rehab')
     // One achieved before the month belongs to an earlier report.
     .filter((g) => !g.achievedAt || localDay(new Date(g.achievedAt)) >= from)
     .filter((g) => o.includeMeasurements || !BODY.includes(g.metric))
@@ -334,6 +337,19 @@ export function stepMonth(month: string, by: number): string {
 }
 
 /* ───────────────────────────── the server ───────────────────────────── */
+
+/**
+ * What this device holds that the server does not have, after a sync.
+ *
+ * The server builds the page from its own copy, so while there is anything
+ * here the page could differ from the preview: a set still waiting to go up,
+ * or one the server refused, which the preview shows and the page would not.
+ */
+export async function heldBack(db: Database): Promise<'waiting' | 'refused' | null> {
+  const { pending, failed } = await counts(db);
+  if (failed > 0) return 'refused';
+  return pending > 0 ? 'waiting' : null;
+}
 
 export function shareRecap(api: ApiClient, workoutId: string, o: RecapOptions): Promise<NewShareLink> {
   return api.post<NewShareLink>(`/v1/workouts/${workoutId}/share`, {

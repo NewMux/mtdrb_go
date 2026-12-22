@@ -5,12 +5,13 @@ import { MemoryDatabase, memoryTokens, stubFetch } from './support';
 import { ApiClient } from '@/api/client';
 import { seedDemo } from '@/demo/seed';
 import {
-  defaultReportMonth, demoShareLinks, firstName, goalLine, isEmptyReport, measureChange, progressReport, recapText,
+  defaultReportMonth, demoShareLinks, firstName, goalLine, heldBack, isEmptyReport, measureChange, progressReport, recapText,
   revokeShareLink, setText, shareLinks, shareRecap, shareReport, stepMonth, workoutRecap, workoutRecords,
   type Recap, type Report,
 } from '@/features/shares';
 import { i18nFor } from '@/i18n';
 import { localDay } from '@/lib/day';
+import * as outbox from '@/sync/outbox';
 
 // The server's own tests read this file too, so the preview a trainer approves
 // and the page their client opens cannot come to say different things.
@@ -180,6 +181,20 @@ it('asks the server for links the way the spec says', async () => {
   expect(JSON.parse(String(calls[1]!.init?.body))).toEqual({
     month: '2026-11-01', message: scenario.message, include_measurements: false, units: 'kg',
   });
+});
+
+// A refused set is still in the preview and will never be on the page.
+it('holds a page back while this device has what the server lacks', async () => {
+  const db = new MemoryDatabase();
+  expect(await heldBack(db)).toBeNull();
+  await db.execute(
+    `INSERT INTO outbox (id, type, data, queued_at, status, attempts) VALUES ('op-1', 'set.log', '{}', '2026-12-01T10:00:00Z', 'pending', 0)`);
+  expect(await heldBack(db)).toBe('waiting');
+  await db.execute(`UPDATE outbox SET status = 'rejected' WHERE id = 'op-1'`);
+  expect(await heldBack(db)).toBe('refused');
+  await outbox.discard(db, 'op-1');
+  expect(await heldBack(db)).toBeNull();
+  db.close();
 });
 
 it('has something to show in the demo', async () => {

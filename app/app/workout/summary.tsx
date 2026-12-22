@@ -70,7 +70,7 @@ export default function SummaryScreen() {
 
       {prs.length ? (
         <Section title="Personal Records">
-          {prs.map((p, i) => <ListRow key={p.exercise} first={i === 0} icon="trophy" hue="yellow" title={p.exercise} subtitle="Best estimated max ever" accessory="none" />)}
+          {prs.map((p, i) => <ListRow key={i} first={i === 0} icon="trophy" hue="yellow" title={p.exercise} subtitle="Best estimated max ever" accessory="none" />)}
         </Section>
       ) : null}
 

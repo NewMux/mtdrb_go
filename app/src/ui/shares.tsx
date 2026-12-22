@@ -2,15 +2,15 @@
 
 import React, { useState } from 'react';
 import { Share, View } from 'react-native';
+import { useRouter } from 'expo-router';
 
 import type { ApiClient } from '@/api/client';
 import { NetworkError } from '@/api/client';
 import { describeError } from '@/api/describe';
 import { sendMessage } from '@/features/messages';
-import type { NewShareLink, PersonalRecord } from '@/features/shares';
+import { heldBack, type NewShareLink, type PersonalRecord } from '@/features/shares';
 import type { Units } from '@/features/goals';
 import { useT } from '@/i18n';
-import { counts } from '@/sync/outbox';
 import { DEMO, useApp } from '@/state/app';
 import { Banner, Button, ListRow, Section, tap } from './components';
 import { load } from './format';
@@ -32,13 +32,15 @@ export function ShareActions({
   message: (url: string) => string;
   /** The same thing in words, offered where a link cannot be made. */
   text?: () => string;
-  /** Changes with anything that changes the page. The same page is not minted twice. */
+  /** Everything the page says, so that the same page is not minted twice and a changed one is. */
   version: string;
   disabled?: boolean;
 }) {
   const { db, api, syncNow } = useApp();
   const i18n = useT();
   const { t } = i18n;
+  const router = useRouter();
+  const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [made, setMade] = useState<{ version: string; url: string } | null>(null);
@@ -48,12 +50,18 @@ export function ShareActions({
     if (!db) return;
     if (DEMO) { setProblem(t('demo.readOnly')); return; }
     setProblem(null);
+    setRefused(false);
     if (made?.version === version) { setOutgoing({ text: message(made.url), url: made.url }); return; }
     setBusy(true);
     try {
       const report = await syncNow();
       if (report?.offline) { setProblem(t('shares.offline')); return; }
-      if ((await counts(db)).pending > 0) { setProblem(t('shares.notSynced')); return; }
+      const held = await heldBack(db);
+      if (held) {
+        setRefused(held === 'refused');
+        setProblem(t(held === 'refused' ? 'shares.refused' : 'shares.notSynced'));
+        return;
+      }
       const { url } = await mint(api);
       setMade({ version, url });
       setOutgoing({ text: message(url), url });
@@ -66,16 +74,18 @@ export function ShareActions({
   };
 
   const send = async (channel: 'whatsapp' | 'sms') => {
-    if (outgoing && !(await sendMessage(channel, phone, outgoing.text))) setProblem(t('shares.cannotOpen'));
+    if (outgoing && !(await sendMessage(channel, phone, outgoing.text))) { setRefused(false); setProblem(t('shares.cannotOpen')); }
   };
 
   return (
     <View style={{ paddingHorizontal: space.lg, marginTop: space.xl, gap: space.md }}>
-      {problem ? <Banner tone="orange" message={problem} /> : null}
+      {problem ? (
+        <Banner tone="orange" message={problem} action={refused ? t('shares.openSync') : undefined} onAction={() => router.push('/sync')} />
+      ) : null}
       <Button label={label} icon="link" variant="filled" full busy={busy} disabled={disabled} onPress={() => { void create(); }} />
       {text ? (
         <Button label={t('shares.sendText')} icon="message" variant="gray" full disabled={disabled || busy}
-          onPress={() => { setProblem(null); setOutgoing({ text: text() }); }} />
+          onPress={() => { setProblem(null); setRefused(false); setOutgoing({ text: text() }); }} />
       ) : null}
       <ActionSheet
         visible={outgoing !== null}
@@ -102,7 +112,7 @@ export function RecordRows({ records, units }: { records: PersonalRecord[]; unit
   return (
     <Section title={t('shares.records')}>
       {records.map((r, i) => (
-        <ListRow key={r.exercise} first={i === 0} icon="trophy" hue="yellow" title={r.exercise} lines={2}
+        <ListRow key={i} first={i === 0} icon="trophy" hue="yellow" title={r.exercise} lines={2}
           subtitle={t('shares.recordLine', { now: load(r.e1rm_grams, units), before: load(r.previous_e1rm_grams, units) })}
           value={`${load(r.load_grams, units)} × ${r.reps}`} />
       ))}

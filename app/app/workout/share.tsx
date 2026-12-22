@@ -7,6 +7,7 @@
  */
 
 import React, { useState } from 'react';
+import { View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 
 import { clientDetail } from '@/features/queries';
@@ -15,12 +16,14 @@ import {
 } from '@/features/shares';
 import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
-import { Body, EmptyState, Field, ListRow, Section, ToggleRow } from '@/ui/components';
+import { Body, EmptyState, Field, ListRow, Section, T, ToggleRow } from '@/ui/components';
 import { RecordRows, ShareActions } from '@/ui/shares';
+import { space, useTheme } from '@/ui/theme';
 
 export default function ShareWorkoutScreen() {
   const { id, minutes } = useLocalSearchParams<{ id: string; minutes?: string }>();
   const { prefs } = useApp();
+  const { c } = useTheme();
   const i18n = useT();
   const { t, date } = i18n;
   const [message, setMessage] = useState('');
@@ -80,18 +83,22 @@ export default function ShareWorkoutScreen() {
         <RecordRows records={recap.records} units={recap.units} />
         <Section title={t('shares.exercises')}>
           {recap.exercises.map((e, i) => (
-            <ListRow key={e.name} first={i === 0} title={e.name} lines={30}
-              subtitle={[
-                e.sets.map((s) => setText(s, recap.units, i18n)).join(', '),
-                e.note, ...e.sets.map((s) => s.note),
-              ].filter(Boolean).join('\n')} />
+            // Not a ListRow: those cut their second line short, and a note must
+            // be read here in full before it is sent.
+            <View key={i} style={[{ padding: space.lg, gap: 2 }, i > 0 && { borderTopWidth: 0.5, borderTopColor: c.separator }]}>
+              <T variant="body">{e.name}</T>
+              <T variant="subhead" tone="label2">{e.sets.map((s) => setText(s, recap.units, i18n)).join(', ')}</T>
+              {[e.note, ...e.sets.map((s) => s.note)].filter(Boolean).map((note, n) => (
+                <T key={n} variant="subhead" tone="label2">{note}</T>
+              ))}
+            </View>
           ))}
         </Section>
 
         <ShareActions
           label={t('shares.sendRecap')}
           phone={client.data?.phone ?? null}
-          version={JSON.stringify([options.message.trim(), includeNotes, options.units])}
+          version={JSON.stringify([recap, message.trim()])}
           mint={(api) => shareRecap(api, id, options)}
           message={(url) => t('shares.recapMessage', { name, url })}
           text={() => recapText({ ...recap, message: message.trim() }, i18n)}

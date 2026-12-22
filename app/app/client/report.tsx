@@ -125,7 +125,7 @@ export default function ReportScreen() {
             <ShareActions
               label={t('shares.sendReport')}
               phone={client.data?.phone ?? null}
-              version={JSON.stringify([month, message.trim(), includeMeasurements, options.units])}
+              version={JSON.stringify([report, message.trim()])}
               mint={(api) => shareReport(api, params.client, options)}
               message={(url) => t('shares.reportMessage', { name, month: date(month, 'month'), url })}
             />

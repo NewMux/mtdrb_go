@@ -231,14 +231,15 @@ func (g goal) isBody() bool {
 // loadGoals returns the goals the client was working towards in the period:
 // those still active, and those achieved in it or since. Given-up goals are
 // not a month's news, and one achieved before the period belongs to an earlier
-// report.
+// report. A goal about coming back from an injury is left out whatever it is
+// called: that someone is injured is medical, and the page holds nothing that is.
 func loadGoals(ctx context.Context, tx pgx.Tx, clientID ids.ID, from, to time.Time, loc *time.Location) ([]goal, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT g.title, g.metric, g.direction, g.custom_unit, g.exercise_id::text, e.name, g.site, g.distance_metres,
 		       g.baseline_value, g.target_value, g.current_value, g.current_on, g.target_date, g.starts_on, g.achieved_at
 		  FROM client_goals g LEFT JOIN exercises e ON e.id = g.exercise_id
 		 WHERE g.client_id = $1 AND g.deleted_at IS NULL AND g.status IN ('active', 'achieved')
-		   AND g.starts_on <= $2
+		   AND g.kind <> 'rehab' AND g.starts_on <= $2
 		 ORDER BY g.starts_on, g.id`, clientID, to)
 	if err != nil {
 		return nil, errs.Internal(err, "load goals")
