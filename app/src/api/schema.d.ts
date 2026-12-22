@@ -8123,6 +8123,7 @@ export interface components {
             week_start?: number;
             working_hours?: components["schemas"]["WorkingHours"];
             targets?: components["schemas"]["Targets"];
+            /** @description Merged with what is stored; one left out is unchanged. */
             automations?: components["schemas"]["Automations"];
             session_timeout_days?: number;
             buffer_minutes?: number;

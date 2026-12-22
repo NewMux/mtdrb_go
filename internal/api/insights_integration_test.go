@@ -369,3 +369,23 @@ func TestErasingAClientEndsTheirRepeatingInvoice(t *testing.T) {
 		t.Errorf("%d left, %v", n, err)
 	}
 }
+
+// A screen that knows only how long is too long must not switch the
+// follow-ups off by saving it, and the phone is told what was chosen.
+func TestChoosingWhenAClientIsInactiveLeavesTheOtherAutomationsAlone(t *testing.T) {
+	f := newPractice(t, harnessOptions{})
+	f.must(http.StatusOK, http.MethodPatch, "/v1/settings", f.access,
+		map[string]any{"automations": map[string]any{"renewal_due": true, "overdue_invoice": true}})
+	got := f.must(http.StatusOK, http.MethodPatch, "/v1/settings", f.access,
+		map[string]any{"automations": map[string]any{"inactive_after_days": 10}})["automations"].(map[string]any)
+	if got["renewal_due"] != true || got["overdue_invoice"] != true || got["inactive_after_days"] != 10.0 {
+		t.Errorf("automations = %v", got)
+	}
+	if days := f.must(http.StatusOK, http.MethodGet, "/v1/insights", f.access, nil)["inactive_after_days"]; days != 10.0 {
+		t.Errorf("insights count inactive after %v days", days)
+	}
+	status, _ := f.do(http.MethodPatch, "/v1/settings", f.access, map[string]any{"automations": map[string]any{"inactive_after_days": 366}})
+	if status != http.StatusBadRequest {
+		t.Errorf("366 days answered %d", status)
+	}
+}

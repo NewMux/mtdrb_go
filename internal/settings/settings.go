@@ -97,24 +97,34 @@ type Automations struct {
 	InactiveAfterDays int `json:"inactive_after_days,omitempty"`
 }
 
+// AutomationsPatch changes some of them. A nil field is left as it is, so a
+// screen that knows one of these does not switch the others off by saving it.
+type AutomationsPatch struct {
+	RenewalDue        *bool `json:"renewal_due"`
+	OverdueInvoice    *bool `json:"overdue_invoice"`
+	InactiveClient    *bool `json:"inactive_client"`
+	ProgrammeEnding   *bool `json:"programme_ending"`
+	InactiveAfterDays *int  `json:"inactive_after_days"`
+}
+
 // Patch changes some settings. A nil field is left as it is.
 type Patch struct {
-	BusinessName        *string       `json:"business_name"`
-	Currency            *string       `json:"currency"`
-	Timezone            *string       `json:"timezone"`
-	Country             *string       `json:"country"`
-	Language            *string       `json:"language"`
-	DocumentLanguage    *string       `json:"document_language"`
-	Digits              *string       `json:"digits"`
-	WeekStart           *int          `json:"week_start"`
-	WorkingHours        *WorkingHours `json:"working_hours"`
-	Targets             *Targets      `json:"targets"`
-	Automations         *Automations  `json:"automations"`
-	SessionTimeoutDays  *int          `json:"session_timeout_days"`
-	BufferMinutes       *int          `json:"buffer_minutes"`
-	AllowOverdraft      *bool         `json:"allow_overdraft"`
-	NoShowIsBillable    *bool         `json:"no_show_is_billable"`
-	LowBalanceThreshold *int          `json:"low_balance_threshold"`
+	BusinessName        *string           `json:"business_name"`
+	Currency            *string           `json:"currency"`
+	Timezone            *string           `json:"timezone"`
+	Country             *string           `json:"country"`
+	Language            *string           `json:"language"`
+	DocumentLanguage    *string           `json:"document_language"`
+	Digits              *string           `json:"digits"`
+	WeekStart           *int              `json:"week_start"`
+	WorkingHours        *WorkingHours     `json:"working_hours"`
+	Targets             *Targets          `json:"targets"`
+	Automations         *AutomationsPatch `json:"automations"`
+	SessionTimeoutDays  *int              `json:"session_timeout_days"`
+	BufferMinutes       *int              `json:"buffer_minutes"`
+	AllowOverdraft      *bool             `json:"allow_overdraft"`
+	NoShowIsBillable    *bool             `json:"no_show_is_billable"`
+	LowBalanceThreshold *int              `json:"low_balance_threshold"`
 	// InvoiceDueDays is cleared by null, which is not the same as leaving it out.
 	InvoiceDueDays     patch.Field[int] `json:"invoice_due_days"`
 	InvoiceNote        *string          `json:"invoice_note"`
@@ -348,11 +358,21 @@ func Update(ctx context.Context, tx pgx.Tx, tenantID ids.ID, p Patch) (Settings,
 		}
 		next.Targets = t
 	}
-	if p.Automations != nil {
-		if p.Automations.InactiveAfterDays < 0 || p.Automations.InactiveAfterDays > 365 {
-			return Settings{}, invalid("automations", "inactive after days must be 0 to 365")
+	if a := p.Automations; a != nil {
+		for dst, v := range map[*bool]*bool{
+			&next.Automations.RenewalDue: a.RenewalDue, &next.Automations.OverdueInvoice: a.OverdueInvoice,
+			&next.Automations.InactiveClient: a.InactiveClient, &next.Automations.ProgrammeEnding: a.ProgrammeEnding,
+		} {
+			if v != nil {
+				*dst = *v
+			}
 		}
-		next.Automations = *p.Automations
+		if d := a.InactiveAfterDays; d != nil {
+			if *d < 0 || *d > 365 {
+				return Settings{}, invalid("automations", "inactive after days must be 0 to 365")
+			}
+			next.Automations.InactiveAfterDays = *d
+		}
 	}
 	if p.SessionTimeoutDays != nil {
 		if *p.SessionTimeoutDays < 1 || *p.SessionTimeoutDays > 365 {

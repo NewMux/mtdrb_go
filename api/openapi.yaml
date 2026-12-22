@@ -4006,7 +4006,10 @@ components:
         week_start: { type: integer, minimum: 0, maximum: 6 }
         working_hours: { $ref: "#/components/schemas/WorkingHours" }
         targets: { $ref: "#/components/schemas/Targets" }
-        automations: { $ref: "#/components/schemas/Automations" }
+        automations:
+          description: Merged with what is stored; one left out is unchanged.
+          allOf:
+            - $ref: "#/components/schemas/Automations"
         session_timeout_days: { type: integer, minimum: 1, maximum: 365 }
         buffer_minutes: { type: integer, minimum: 0, maximum: 240 }
         allow_overdraft: { type: boolean }
