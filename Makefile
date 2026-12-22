@@ -14,7 +14,8 @@ OWNER_DATABASE_URL ?= postgres://postgres:postgres@localhost:5432/coachpulse?ssl
 APP_DATABASE_URL   ?= postgres://coachpulse_app:coachpulse_app@localhost:5432/coachpulse?sslmode=disable
 
 .PHONY: help up down logs reset migrate migrate-down migrate-status generate \
-        build run worker demo-record test test-integration lint fmt vet tidy verify app-install app-start
+        build run worker demo-record test test-integration lint fmt vet tidy verify app-install app-start \
+        app-typecheck app-test app-test-zones app-bundle app-verify
 
 help: ## List available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -94,7 +95,10 @@ app-typecheck: ## Typecheck the Expo client
 app-test: ## Run the Expo client's tests
 	cd app && npx jest
 
+app-test-zones: ## Run them again either side of UTC — day-boundary bugs hide on a UTC machine
+	cd app && npm run test:zones
+
 app-bundle: ## Bundle every route — catches imports typecheck cannot
 	cd app && npx expo export --platform web --output-dir dist
 
-app-verify: app-typecheck app-test app-bundle ## Everything CI runs for the client
+app-verify: app-typecheck app-test app-test-zones app-bundle ## Everything CI runs for the client

@@ -378,19 +378,97 @@ func setPlan(t *testing.T, tenantID string, change subscription.Change) {
 	}
 }
 
-func TestALapsedTrialIsReadOnlyAndStarterHoldsTwentyFive(t *testing.T) {
+// The default deployment: nothing can be bought in the app, so a trial that
+// ends locks nothing, and the one plan has no caps.
+func TestByDefaultALapsedTrialLocksNothingAndNothingIsCapped(t *testing.T) {
 	c := &movingClock{t: time.Now().UTC()}
 	h := newHarnessWith(t, harnessOptions{clock: c})
 	s := h.signupSession("sam@rivera.test")
 
+	// The trial is recorded for the day billing arrives, but nothing counts
+	// down to it.
 	status, sub := h.do(http.MethodGet, "/v1/subscription", s.access, nil)
-	if status != http.StatusOK || sub["plan"] != "trial" || sub["effective_plan"] != "pro" || sub["trial_days_left"] != float64(14) {
+	if status != http.StatusOK || sub["plan"] != "trial" || sub["enforced"] != false ||
+		sub["lapsed"] != false || sub["trial_days_left"] != nil || sub["trial_ends_at"] == nil {
+		t.Fatalf("subscription = %d %v", status, sub)
+	}
+	for _, gone := range []string{"effective_plan", "features", "limits"} {
+		if _, ok := sub[gone]; ok {
+			t.Errorf("a single plan has no %s: %v", gone, sub)
+		}
+	}
+
+	c.advance(15 * 24 * time.Hour)
+	s = h.refreshed(s)
+
+	if status, sub := h.do(http.MethodGet, "/v1/subscription", s.access, nil); status != http.StatusOK || sub["lapsed"] != false {
+		t.Fatalf("subscription after the trial = %d %v", status, sub)
+	}
+	// Writes and the device's outbox keep going.
+	if status, body := h.do(http.MethodPost, "/v1/clients", s.access, map[string]any{"full_name": "Dana Rivers"}); status != http.StatusCreated {
+		t.Fatalf("write after the trial = %d %v", status, body)
+	}
+	status, pushed := h.do(http.MethodPost, "/v1/sync/push", s.access, map[string]any{
+		"operations": []map[string]any{{
+			"id": "01234567-89ab-7cde-8f01-23456789abce", "type": "client.create",
+			"queued_at": "2026-05-01T09:00:00Z", "data": map[string]any{"full_name": "Kai Moreno"},
+		}},
+	})
+	if status != http.StatusOK || pushed["applied"] != float64(1) {
+		t.Fatalf("push after the trial = %d %v", status, pushed)
+	}
+
+	// No client cap: origin's Starter stopped at 25 active clients.
+	for i := 0; i < 26; i++ {
+		if status, body := h.do(http.MethodPost, "/v1/clients", s.access, map[string]any{"full_name": fmt.Sprintf("Client %02d", i)}); status != http.StatusCreated {
+			t.Fatalf("client %d = %d %v", i+1, status, body)
+		}
+	}
+}
+
+// Starter is gone from the database too, not only from the Go constants, so
+// an operator or a provider cannot put a practice back on a capped tier.
+func TestStarterIsNotAPlan(t *testing.T) {
+	h := newHarness(t)
+	s := h.signupSession("sam@rivera.test")
+	id, err := ids.Parse(s.tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starter := subscription.Plan("starter")
+	owner := testsupport.OpenOwner(t)
+	if err := owner.InTenantTx(context.Background(), id, func(tx pgx.Tx) error {
+		return subscription.Apply(context.Background(), tx, id, subscription.Change{Plan: &starter})
+	}); err == nil {
+		t.Fatal("Apply accepted the starter plan")
+	}
+	err = owner.InTenantTx(context.Background(), id, func(tx pgx.Tx) error {
+		_, err := tx.Exec(context.Background(), `UPDATE tenants SET plan = 'starter' WHERE id = $1`, id)
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "tenants_plan_check") {
+		t.Fatalf("the database accepted the starter plan: %v", err)
+	}
+}
+
+// A deployment that can sell the plan turns enforcement on: then a lapsed
+// account is read-only, never dark.
+func TestWithEnforcementALapsedTrialIsReadOnly(t *testing.T) {
+	c := &movingClock{t: time.Now().UTC()}
+	h := newHarnessWith(t, harnessOptions{clock: c, enforcePlans: true})
+	s := h.signupSession("sam@rivera.test")
+
+	status, sub := h.do(http.MethodGet, "/v1/subscription", s.access, nil)
+	if status != http.StatusOK || sub["plan"] != "trial" || sub["enforced"] != true || sub["trial_days_left"] != float64(14) {
 		t.Fatalf("subscription = %d %v", status, sub)
 	}
 
 	c.advance(15 * 24 * time.Hour)
 	s = h.refreshed(s)
 
+	if status, sub := h.do(http.MethodGet, "/v1/subscription", s.access, nil); status != http.StatusOK || sub["lapsed"] != true {
+		t.Fatalf("subscription after the trial = %d %v", status, sub)
+	}
 	// Reads still work; writes, and the whole sync batch, wait.
 	if status, _ := h.do(http.MethodGet, "/v1/clients", s.access, nil); status != http.StatusOK {
 		t.Fatalf("a lapsed trainer cannot read: %d", status)
@@ -407,30 +485,13 @@ func TestALapsedTrialIsReadOnlyAndStarterHoldsTwentyFive(t *testing.T) {
 		t.Fatalf("settings while lapsed = %d", status)
 	}
 
-	starter := subscription.PlanStarter
+	pro := subscription.PlanPro
 	active := subscription.StatusActive
-	setPlan(t, s.tenantID, subscription.Change{Plan: &starter, Status: &active})
+	setPlan(t, s.tenantID, subscription.Change{Plan: &pro, Status: &active})
 	s = h.refreshed(s)
 
-	for i := 0; i < 25; i++ {
-		if status, body := h.do(http.MethodPost, "/v1/clients", s.access, map[string]any{"full_name": fmt.Sprintf("Client %02d", i)}); status != http.StatusCreated {
-			t.Fatalf("client %d on Starter = %d %v", i+1, status, body)
-		}
-	}
-	status, body = h.do(http.MethodPost, "/v1/clients", s.access, map[string]any{"full_name": "One Too Many"})
-	if status != http.StatusForbidden || errorCode(body) != "plan_limit_reached" {
-		t.Fatalf("26th client = %d %v", status, body)
-	}
-	// A lead costs nothing.
-	if status, body := h.do(http.MethodPost, "/v1/clients", s.access, map[string]any{"full_name": "Maybe Later", "status": "lead"}); status != http.StatusCreated {
-		t.Fatalf("lead on a full plan = %d %v", status, body)
-	}
-
-	status, sub = h.do(http.MethodGet, "/v1/subscription", s.access, nil)
-	usage := sub["usage"].(map[string]any)
-	limits := sub["limits"].(map[string]any)
-	if status != http.StatusOK || usage["active_clients"] != float64(25) || limits["active_clients"] != float64(25) {
-		t.Fatalf("subscription on Starter = %d %v", status, sub)
+	if status, body := h.do(http.MethodPost, "/v1/clients", s.access, map[string]any{"full_name": "Dana Rivers"}); status != http.StatusCreated {
+		t.Fatalf("write once renewed = %d %v", status, body)
 	}
 
 	// Cancelling runs to the end of the period, and resuming undoes it.

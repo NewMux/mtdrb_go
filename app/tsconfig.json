@@ -18,6 +18,5 @@
     "paths": { "@/*": ["./src/*"] }
   },
   "include": ["src/**/*", "app/**/*", "*.ts", "*.tsx"],
-  "exclude": ["node_modules"],
-  "extends": "expo/tsconfig.base"
+  "exclude": ["node_modules"]
 }

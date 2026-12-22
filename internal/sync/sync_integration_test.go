@@ -14,6 +14,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/billing"
 	"github.com/NewMux/mtdrb_go/internal/crm"
 	"github.com/NewMux/mtdrb_go/internal/db"
+	"github.com/NewMux/mtdrb_go/internal/expenses"
 	"github.com/NewMux/mtdrb_go/internal/ledger"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
@@ -32,6 +33,7 @@ type fixture struct {
 	ledger   *ledger.Service
 	pool     *db.Pool
 	tenantID ids.ID
+	clock    *clock.Fixed
 }
 
 func setup(t *testing.T) fixture {
@@ -61,10 +63,12 @@ func setup(t *testing.T) fixture {
 		ledger: ledgerSvc,
 		deps: sync.Dependencies{
 			CRM: crmSvc, Scheduling: schedulingSvc,
-			Billing: billingSvc, Programming: programmingSvc,
+			Billing: billingSvc, Expenses: expenses.NewService(ledgerSvc, c),
+			Programming: programmingSvc,
 		},
 		pool:     pool,
 		tenantID: tenantID,
+		clock:    c,
 	}
 	if err := f.tx(t, func(tx pgx.Tx) error {
 		if err := ledgerSvc.SeedChartOfAccounts(ctx, tx, tenantID, "EUR"); err != nil {
@@ -527,9 +531,11 @@ func TestPushDrainsAMorningOfOfflineWork(t *testing.T) {
 
 	// Replaying the whole batch must converge rather than duplicate: this is
 	// what happens when a push times out after the server committed it.
+	// Every operation is answered as applied, the cash payment included: it
+	// is the same payment, not a second one for the trainer to look at.
 	replay := f.push(t, batch...)
-	if replay.Rejected != 0 {
-		t.Errorf("a replayed batch was rejected: %+v", replay.Results)
+	if replay.Applied != len(batch) || replay.Conflicts != 0 || replay.Rejected != 0 {
+		t.Errorf("a replayed batch was not answered as applied: %+v", replay.Results)
 	}
 
 	// Everything landed, and the books agree with the calendar.

@@ -37,8 +37,8 @@ The API checks its object-storage bucket at boot and exits if it cannot reach
 it, so you also need something S3-shaped on `:9000`. The compose file runs
 SeaweedFS there (MinIO no longer publishes server images); any S3-compatible
 server will do, and with `STORAGE_CREATE_BUCKET=true` the API creates the
-bucket itself. Media (progress photos) is the
-only feature that needs it — nothing in the walkthrough below does.
+bucket itself. Media (progress photos,
+expense receipts and the invoice logo) is the only feature that needs it — nothing in the walkthrough below does.
 
 </details>
 
@@ -48,11 +48,26 @@ only feature that needs it — nothing in the walkthrough below does.
 make worker   # scheduled jobs, against the local stack
 ```
 
-Today it retires packs whose expiry date has passed, a quarter past midnight
-in each practice's own time zone, moving their unused value out of Deferred
-Revenue. Run as many as you like: one leads (a Postgres advisory lock) and
+It retires packs whose expiry date has passed, a quarter past midnight in each
+practice's own time zone, moving their unused value out of Deferred Revenue;
+makes the invoices that repeat, at six in the practice's morning; and does the
+housekeeping and the purge of deleted practices. Run as many as you like: one leads (a Postgres advisory lock) and
 every job claims its run in `job_runs`, so nothing happens twice. It needs
 only `DATABASE_URL`; `JOB_INTERVAL` (default `1m`) is how often it looks.
+
+### The calendar feed
+
+Settings → Calendar Feed (the owner, with signal) makes a private address for
+Apple, Google or Outlook to subscribe to. It is built on `PUBLIC_BASE_URL`, and
+is shown once: only its hash is stored. To look at one:
+
+```bash
+curl -s -X POST http://localhost:8080/v1/settings/calendar-feed \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"include_client_names": false}'    # the answer's "url" opens as text/calendar
+```
+
+Google fetches the address itself, so it cannot subscribe to `localhost`.
 
 ### Email, plans and the admin tool
 
@@ -71,28 +86,36 @@ server).
 | `APP_URL` | `http://localhost:8081` | Where reset links point; https in production |
 | `TRUST_PROXY` | `false` | Take the caller's address from the right-most `X-Forwarded-For` entry, the one the proxy in front appended. Only when every request arrives through that proxy |
 
-**Plans.** Every new practice starts a fourteen-day trial of everything. When
-it lapses the account is read-only: every read keeps working, and writes
-(sync included) answer `402 subscription_inactive` until the plan changes.
-There is no payment provider yet; plans are changed with `cmd/admin`, which
-connects as the database owner and acts as `coachpulse_definer`, the one role
-that reads across practices:
+**Plans.** There is one plan with the whole product: no client or location
+caps and no gated features. Every new practice has a fourteen-day trial
+recorded, but with `PLAN_ENFORCEMENT` off (the default, and the only sensible
+setting until the app can sell the plan) it ends nothing. With it on, a
+lapsed account is read-only: every read keeps working, and writes (sync
+included) answer `402 subscription_inactive` until the plan changes.
+`GET /v1/subscription` reports which (`enforced`). There is no payment
+provider yet; plans are changed with `cmd/admin`, which connects as the
+database owner and acts as `coachpulse_definer`, the one role that reads
+across practices:
 
 ```bash
 export OWNER_DATABASE_URL=postgres://postgres:postgres@localhost:5432/coachpulse?sslmode=disable
 go run ./cmd/admin list-tenants
 go run ./cmd/admin set-plan <tenant-id> pro -renews-on 2026-12-31
-go run ./cmd/admin set-plan <tenant-id> starter      # 25 active clients, 1 location
 go run ./cmd/admin extend-trial <tenant-id> 7
 go run ./cmd/admin restore-tenant <tenant-id>       # undo a deletion within 30 days
 ```
 
-**Deleting an account.** Settings → Security → *Delete account*. For an owner
-it deactivates the practice at once; the worker removes it for good after
+**Deleting an account.** `POST /v1/session/delete-account` (in the
+app, Settings → Delete account). For an owner it
+deactivates the practice at once; the worker removes it for good after
 `ACCOUNT_PURGE_AFTER` (30 days). `restore-tenant` undoes it until then.
 
 A change reaches the trainer's devices at their next token refresh (within
 fifteen minutes) and their next sync.
+
+The iOS 27 app shows no plan, no countdown and nothing to buy. Test with
+`PLAN_ENFORCEMENT=true` only to exercise the read-only path; then extend the
+trial or set a plan for any practice you test with for longer than two weeks.
 
 ## 2. The app
 
@@ -137,10 +160,28 @@ Roughly ten minutes, and it exercises the ledger end to end.
 
 ### Journey A — a session becomes revenue
 
-1. **Create an account.** *Start a new practice*, any email and password. Signup
-   seeds your chart of accounts and 66 exercises, so nothing is empty.
-2. **Add a client.** Clients → *Add client*. They exist the instant you save,
-   with or without signal.
+1. **Create an account.** On the welcome pages, *Get Started*: your name,
+   any email and a password of at least 12 characters, then the practice's
+   name. Signup seeds your chart of accounts, 66 exercises and three session
+   types (1-on-1, Duo, Assessment), so nothing is empty. The set-up wizard
+   follows (country and currency, VAT, hours, a place, a price-list offer,
+   bank details, units, a first client); skip any page but the first. With
+   the API stopped it still finishes: the answers wait on the device and go
+   with the next sync. Today then shows the *Get Set Up* checklist.
+2. **Add a client.** Clients → *Add client*. Six short steps: contact, a
+   goal, the PAR-Q, the waiver (they type their name and sign with a finger),
+   starting measurements, then a first package or programme. Only the name is
+   required; they exist the instant you tap Continue, with or without signal,
+   and the profile's *Intake* card picks up whatever you skipped. The pencil
+   on the profile edits their details, pauses or archives them.
+
+   On the profile's *Notes* tab, *Log Injury*: pick *Knee*, *Left*,
+   *Moderate*; squats and lunges are ticked to avoid. Open a workout for them
+   and any squat or lunge in the plan is flagged with the injury. Notes you
+   add there (a check-in, how a session went) are dated, and the latest one
+   shows on Today's *Session Prep* card before their next session. Tap the
+   tag chip under their name to tag them (VIP, Rehab); the roster filters by
+   tag.
 3. **Sell them a package.** Open the client → *Sell a package*. Ten sessions at
    50.00 issues an invoice and grants 10 credits. The credits appear on the
    profile.
@@ -148,22 +189,11 @@ Roughly ten minutes, and it exercises the ledger end to end.
    What just happened in the books: `DR Accounts Receivable / CR Deferred
    Revenue`. You are owed money and you owe ten sessions. **Nothing has been
    earned.**
-4. **Book a session.** This one is still server-only — no screen for it yet:
-
-   ```bash
-   TOKEN=...   # from the app, or POST /v1/auth/login
-
-   curl -s localhost:8080/v1/sessions/session-types \
-     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-     -d '{"name":"1-on-1","duration_minutes":60,"capacity":1,"credit_cost":1}'
-
-   curl -s localhost:8080/v1/sessions \
-     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-     -d '{"session_type_id":"<id from above>","starts_at":"2026-09-19T09:00:00Z",
-          "client_ids":["<client id>"],"location":"Studio"}'
-   ```
-
-   Pull to refresh **Today** and it appears.
+4. **Book a session.** Calendar → tap an hour → pick the client and *1-on-1*
+   → *Book Session*. Booking works offline too: the session is on the device
+   at once and reaches the server with the next sync, where a clash with
+   another booking (including the buffer) is refused and shown on the Sync
+   screen. Book it for today and it is on **Today**.
 5. **Mark it completed.** Tap the client on Today, then *Completed*.
 
    The credit burns and `DR Deferred Revenue / CR Training Revenue` posts. The
@@ -174,12 +204,28 @@ Roughly ten minutes, and it exercises the ledger end to end.
 
 ### Journey B — getting paid
 
-1. **Money** shows the invoice outstanding, with its ageing.
-2. **Mark as paid** → amount prefilled with the balance → pick *Bank* → record.
+1. **Business** shows the invoice outstanding.
+2. Tap it → amount prefilled with the balance → pick *Bank* → record.
 3. Receivables go to zero.
 
    `DR Bank / CR Accounts Receivable`. Revenue is untouched — receiving money
    moves it between assets, it does not earn it. It was earned in step 5 above.
+4. **Undo a mistake.** On the client's Billing tab, tap the payment →
+   *Reverse Payment*. Nothing is deleted: a compensating payment and a
+   reversing journal entry are recorded, the invoice is owed again, and the
+   payment leaves the list. Works offline like the rest.
+
+### Journey C — settings and the account
+
+1. **Settings → Payment Details**: add your IBAN (one wrong digit is caught),
+   set *Due after* 14. Issue an invoice: its link shows both.
+2. **Settings → Policies**: raise the renewal reminder to 5 and more clients
+   show as running low on Today, Clients and Business.
+3. **Settings → Security and Devices**: turn on two-step sign-in with an
+   authenticator app and keep the recovery codes.
+4. **Sign Out**, then *Forgot your password?* on the sign-in page. With no
+   `SMTP_HOST` the link is in the API's log. Signing in asks for a code.
+5. **Settings → Delete account**, on a practice you made for this.
 
 ### The part worth testing properly
 
@@ -188,7 +234,10 @@ workout, record a payment. Everything responds instantly and the badge in the
 corner counts what is waiting.
 
 Turn wifi back on. The queue drains, and the numbers the server owns — credit
-balances, invoice status — update when it answers rather than before.
+balances, invoice status — update when it answers rather than before. If the
+connection drops just as the server answers, the app sends the batch again;
+the server recognises every operation it already applied and answers it
+without applying it twice, so a cash payment is never recorded twice.
 
 That asymmetry is deliberate. Your own choices apply immediately; anything the
 server decides waits for the server, because showing "paid" and then
@@ -200,6 +249,7 @@ discovering it was refused is the kind of error that costs a trainer money.
 make verify              # Go: format, vet, lint, unit tests
 make test-integration    # RLS, ledger and both journeys, against real Postgres
 make app-verify          # client: typecheck, tests, bundle every route
+make app-test-zones      # client tests again in New York and Dubai (part of app-verify)
 ```
 
 There is also an end-to-end test that runs the client's real sync engine
@@ -231,32 +281,33 @@ cd app
 EXPO_PUBLIC_DEMO=1 npx expo start
 ```
 
-Every launch seeds the device with Sam Rivera's studio in Dubai: twelve
-clients over twelve weeks, a Wednesday with four sessions (one already done),
-packs, invoices in AED (a renewal just sent, one on net-30 terms, one overdue)
-and three weeks of logged training. It never calls the network. Useful for
+It opens on the welcome pages; *Explore with Sample Data* goes in (and
+signing out comes back). Every launch seeds the device with a practice that
+has some history in it:
+eight clients, a busy week on the calendar, six weeks of lifts trending up,
+programmes from the nine templates, a swapped exercise with its notes, packs and invoices, someone out of
+sessions and someone gone quiet. It never calls the network. Useful for
 showing someone the app without standing up a backend.
 
-It is not a mock. The practice was recorded from the real API: `cmd/demo`
-runs a scenario against a throwaway database with a fixed clock and writes
-what a device would receive — a full sync pull and the answers to the reads
-the app makes — to `app/src/demo/fixtures/recording.json`. The demo seeds the
-device by pulling that through the real sync engine, and serves the recorded
-reads, so every balance and earnings figure is real ledger output. Dates move
-so the recorded Wednesday is always today, at the studio's wall-clock hours.
+The seed is `app/src/demo/seed.ts`, written for the iOS 27 screens: rows
+inserted straight into the device database, so the queries, the outbox, the
+programme builder and the floor logger are the real ones. What it cannot show
+is anything the server decides next. Credits are not really burned, revenue is
+not recognised and invoices are not settled; offline actions queue, exactly as
+on a phone in a basement.
 
-What it cannot do is anything the server decides next. Credits are not
-really burned, revenue is not recognised and invoices are not settled. Offline
-actions queue, exactly as on a phone in a basement; the online-only ones
-(issuing an invoice) say this is the demo.
-
-To change the practice, edit `cmd/demo/scenario.go` and re-record against the
-local stack (the owner connection needs `CREATEDB`; the scratch database is
-dropped afterwards). The same scenario gives the same file, byte for byte:
+`cmd/demo` (from the earlier app) records a practice through the real API
+instead — a scenario against a throwaway database with a fixed clock, written
+out as a full sync pull plus the answers to the reads the app makes — so every
+balance is real ledger output:
 
 ```bash
-make demo-record
+make demo-record     # writes app/src/demo/fixtures/recording.json
 ```
+
+This app does not replay that recording yet: the scenario does not create
+programmes or calendar bookings through sync, which the redesigned screens are
+built around. Moving the demo onto it is in [STATUS.md](STATUS.md).
 
 To build it for hosting under a path:
 

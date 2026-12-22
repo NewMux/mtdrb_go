@@ -174,8 +174,8 @@ func (s *Service) PostLateCancellation(ctx context.Context, tx pgx.Tx, sessionID
 //	DR <expense account>
 //	CR Cash / Bank            paid now
 //
-// Wired up in Phase 2 when expense entry ships; the rule and its accounts
-// exist now so that work adds a screen rather than a migration.
+// The caller (internal/expenses) has checked the category and the amount; a
+// void is this entry's reversal, on the same date.
 func (s *Service) PostExpense(ctx context.Context, tx pgx.Tx, expenseID ids.ID, category Slug, amount money.Money, instrument Instrument, date time.Time, memo string, by *ids.ID) (Posted, error) {
 	asset, err := instrument.AssetAccount()
 	if err != nil {

@@ -67,6 +67,9 @@ func (h *Handler) WorkoutRoutes() http.Handler {
 		w.Get("/", h.getWorkout)
 		w.Post("/complete", h.completeWorkout)
 		w.Post("/sets", h.logSet)
+		w.Delete("/sets/{setID}", h.deleteSet)
+		w.Put("/slots/{slotID}/exercise", h.swapExercise)
+		w.Put("/slots/{slotID}/notes", h.noteExercise)
 		w.Post("/exercises/{exerciseID}/clone-previous", h.clonePrevious)
 	})
 
@@ -476,6 +479,89 @@ func (h *Handler) logSet(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		httpx.JSON(w, r, http.StatusOK, set)
+		return nil
+	})
+}
+
+func (h *Handler) deleteSet(w http.ResponseWriter, r *http.Request) {
+	workoutID, err := pathID(r, "workoutID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	setID, err := pathID(r, "setID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		if _, err := h.svc.DeleteSet(r.Context(), tx, DeleteSetInput{WorkoutID: workoutID, SetID: setID}); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	})
+}
+
+func (h *Handler) swapExercise(w http.ResponseWriter, r *http.Request) {
+	workoutID, err := pathID(r, "workoutID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	slotID, err := pathID(r, "slotID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	var req struct {
+		ExerciseID            ids.ID  `json:"exercise_id"`
+		SwappedFromExerciseID *ids.ID `json:"swapped_from_exercise_id"`
+	}
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+		slot, err := h.svc.SwapExercise(r.Context(), tx, tenantID, SwapExerciseInput{
+			WorkoutID: workoutID, SlotID: slotID,
+			ExerciseID: req.ExerciseID, SwappedFromID: req.SwappedFromExerciseID,
+		})
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, slot)
+		return nil
+	})
+}
+
+func (h *Handler) noteExercise(w http.ResponseWriter, r *http.Request) {
+	workoutID, err := pathID(r, "workoutID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	slotID, err := pathID(r, "slotID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	var req struct {
+		ExerciseID ids.ID `json:"exercise_id"`
+		Notes      string `json:"notes"`
+	}
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+		slot, err := h.svc.NoteExercise(r.Context(), tx, tenantID, NoteExerciseInput{
+			WorkoutID: workoutID, SlotID: slotID, ExerciseID: req.ExerciseID, Notes: req.Notes,
+		})
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, slot)
 		return nil
 	})
 }

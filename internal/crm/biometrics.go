@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -55,22 +58,19 @@ func (s *Service) RecordBiometrics(ctx context.Context, tx pgx.Tx, tenantID ids.
 		return BiometricEntry{}, errs.Invalid(errs.CodeValidation, "body fat must be between 0 and 100 percent").
 			WithField("body_fat_bp", "must be between 0 and 10000 basis points")
 	}
-	for site, mm := range in.Circumferences {
-		if mm <= 0 {
-			return BiometricEntry{}, errs.Invalid(errs.CodeValidation,
-				"circumference for %q must be positive", site).
-				WithField("circumferences", "measurements must be greater than zero")
-		}
+	circumferences, err := normaliseSites(in.Circumferences)
+	if err != nil {
+		return BiometricEntry{}, err
+	}
+	if in.WeightGrams == nil && in.BodyFatBP == nil && len(circumferences) == 0 && strings.TrimSpace(in.Notes) == "" {
+		return BiometricEntry{}, errs.Invalid(errs.CodeValidation, "a measurement needs something measured").
+			WithField("circumferences", "enter a weight, a body fat or at least one circumference")
 	}
 	if in.MeasuredOn.IsZero() {
 		in.MeasuredOn = s.clock.Now()
 	}
 	measuredOn := time.Date(in.MeasuredOn.Year(), in.MeasuredOn.Month(), in.MeasuredOn.Day(), 0, 0, 0, 0, time.UTC)
 
-	circumferences := in.Circumferences
-	if circumferences == nil {
-		circumferences = map[string]int32{}
-	}
 	payload, err := json.Marshal(circumferences)
 	if err != nil {
 		return BiometricEntry{}, errs.Internal(err, "encode circumferences")
@@ -104,6 +104,47 @@ func (s *Service) RecordBiometrics(ctx context.Context, tx pgx.Tx, tenantID ids.
 		return BiometricEntry{}, errs.Internal(scanErr, "record biometrics")
 	}
 	return e, nil
+}
+
+const (
+	// A trainer's own list of sites, not a data dump: the entry is mirrored
+	// to every device.
+	maxSites      = 30
+	maxSiteLength = 40
+	// Three metres round is past any body; it is a slip of the decimal point.
+	maxCircumferenceMM = 3000
+)
+
+// siteKey is how a place measured is stored: lower case, single spaces.
+func siteKey(name string) string { return strings.ToLower(strings.Join(strings.Fields(name), " ")) }
+
+// normaliseSites tidies the names of the places measured, so that "Left  Calf"
+// and "left calf" build one history and not two. The five everyday sites are
+// stored in lower case already; a trainer's own keeps its words and loses
+// only its capitals, which the app puts back.
+func normaliseSites(in map[string]int32) (map[string]int32, error) {
+	refuse := func(format string, args ...any) error {
+		return errs.Invalid(errs.CodeValidation, format, args...).
+			WithField("circumferences", fmt.Sprintf(format, args...))
+	}
+	if len(in) > maxSites {
+		return nil, refuse("a measurement holds at most %d sites", maxSites)
+	}
+	out := make(map[string]int32, len(in))
+	for raw, mm := range in {
+		site := siteKey(raw)
+		if site == "" || utf8.RuneCountInString(site) > maxSiteLength {
+			return nil, refuse("a site needs a name of at most %d characters", maxSiteLength)
+		}
+		if mm <= 0 || mm > maxCircumferenceMM {
+			return nil, refuse("%q must be between 1 and %d millimetres", site, maxCircumferenceMM)
+		}
+		if _, twice := out[site]; twice {
+			return nil, refuse("%q is there twice", site)
+		}
+		out[site] = mm
+	}
+	return out, nil
 }
 
 // getBiometricEntry reads one measurement, under row-level security.
@@ -167,15 +208,20 @@ func (s *Service) BiometricHistory(ctx context.Context, tx pgx.Tx, clientID ids.
 	return out, nil
 }
 
-// DeleteBiometrics soft-deletes a measurement.
-func (s *Service) DeleteBiometrics(ctx context.Context, tx pgx.Tx, entryID ids.ID) error {
+// DeleteBiometrics removes a measurement entered by mistake. A correction is
+// this and a new entry: a reading is what the scale or the tape said on a day.
+//
+// Removing one that is already removed changes nothing, so two devices that
+// both corrected the same slip agree.
+func (s *Service) DeleteBiometrics(ctx context.Context, tx pgx.Tx, clientID, entryID ids.ID) error {
 	tag, err := tx.Exec(ctx,
-		`UPDATE biometric_entries SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL`, entryID)
+		`UPDATE biometric_entries SET deleted_at = coalesce(deleted_at, now())
+		  WHERE id = $1 AND client_id = $2`, entryID, clientID)
 	if err != nil {
-		return errs.Internal(err, "delete biometric entry")
+		return errs.Internal(err, "delete measurement")
 	}
 	if tag.RowsAffected() == 0 {
-		return errs.NotFound("biometric entry")
+		return errs.NotFound("measurement")
 	}
 	return nil
 }

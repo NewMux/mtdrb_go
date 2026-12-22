@@ -38,6 +38,25 @@ func Of(t time.Time) Date {
 	return Date{t: time.Date(y, m, d, 0, 0, 0, 0, time.UTC)}
 }
 
+// Ptr converts a nullable date column, scanned as a *time.Time, to the wire
+// type.
+func Ptr(t *time.Time) *Date {
+	if t == nil {
+		return nil
+	}
+	d := Of(*t)
+	return &d
+}
+
+// Parse reads YYYY-MM-DD, as a query parameter carries it.
+func Parse(s string) (Date, error) {
+	t, err := time.Parse(Layout, strings.TrimSpace(s))
+	if err != nil {
+		return Date{}, fmt.Errorf("dates: %q is not a date (want YYYY-MM-DD)", s)
+	}
+	return Date{t: t}, nil
+}
+
 // Time returns UTC midnight on this date.
 func (d Date) Time() time.Time { return d.t }
 

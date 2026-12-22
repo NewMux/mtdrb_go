@@ -2,9 +2,6 @@ package billing
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"strings"
 	"time"
 
@@ -13,16 +10,15 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/db"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/pagelang"
+	"github.com/NewMux/mtdrb_go/internal/platform/sharetoken"
 )
 
 // A share link is how Journey B actually reaches the client: the trainer sends
 // a URL over WhatsApp, and the page at the other end shows the amount and the
-// bank details. It is the only unauthenticated surface in the product, so it
-// is built the same way as a refresh token — an unguessable secret of which
-// only the hash is stored, revocable, and returning a deliberately narrow
-// payload.
-
-const shareTokenBytes = 32
+// bank details. It is an unauthenticated surface, so it is built the same way
+// as a refresh token — an unguessable secret of which only the hash is stored,
+// revocable, and returning a deliberately narrow payload.
 
 // ShareLink is a freshly minted link to an invoice.
 type ShareLink struct {
@@ -31,16 +27,6 @@ type ShareLink struct {
 	URL       string    `json:"url"`
 	Token     string    `json:"token"`
 	CreatedAt time.Time `json:"created_at"`
-}
-
-// hashShareToken derives the stored form of a share token.
-//
-// A plain SHA-256 is right here for the same reason it is for refresh tokens:
-// the input is 32 bytes of cryptographic randomness, not a human-chosen
-// secret, so there is no dictionary to slow down.
-func hashShareToken(token string) []byte {
-	sum := sha256.Sum256([]byte(token))
-	return sum[:]
 }
 
 // CreateShareLink mints a shareable link for an issued invoice.
@@ -68,11 +54,10 @@ func (s *Service) CreateShareLink(ctx context.Context, tx pgx.Tx, invoiceID ids.
 			"a void invoice cannot be shared")
 	}
 
-	buf := make([]byte, shareTokenBytes)
-	if _, err := rand.Read(buf); err != nil {
+	token, err := sharetoken.New()
+	if err != nil {
 		return ShareLink{}, errs.Internal(err, "generate share token")
 	}
-	token := base64.RawURLEncoding.EncodeToString(buf)
 
 	var createdAt time.Time
 	if err := tx.QueryRow(ctx, `
@@ -80,7 +65,7 @@ func (s *Service) CreateShareLink(ctx context.Context, tx pgx.Tx, invoiceID ids.
 		   SET share_token_hash = $2, share_created_at = now(), share_revoked_at = NULL
 		 WHERE id = $1
 		RETURNING share_created_at`,
-		invoiceID, hashShareToken(token)).Scan(&createdAt); err != nil {
+		invoiceID, sharetoken.Hash(token)).Scan(&createdAt); err != nil {
 		return ShareLink{}, errs.Internal(err, "store share token")
 	}
 
@@ -113,20 +98,32 @@ func (s *Service) RevokeShareLink(ctx context.Context, tx pgx.Tx, invoiceID ids.
 // of the trainer's finances. Reusing the richer struct would mean any field
 // added to it later leaks here by default.
 type PublicInvoice struct {
-	Number       string               `json:"number"`
-	BusinessName string               `json:"business_name"`
-	ClientName   string               `json:"client_name"`
-	Status       InvoiceStatus        `json:"status"`
-	Currency     string               `json:"currency"`
-	TotalMinor   int64                `json:"total_minor"`
-	PaidMinor    int64                `json:"paid_minor"`
-	BalanceMinor int64                `json:"balance_minor"`
+	Number       string `json:"number"`
+	BusinessName string `json:"business_name"`
+	// LogoURL opens the practice's logo for a few minutes: long enough to
+	// load the page it is on.
+	LogoURL      string        `json:"logo_url,omitempty"`
+	ClientName   string        `json:"client_name"`
+	Status       InvoiceStatus `json:"status"`
+	Currency     string        `json:"currency"`
+	TotalMinor   int64         `json:"total_minor"`
+	PaidMinor    int64         `json:"paid_minor"`
+	BalanceMinor int64         `json:"balance_minor"`
+	// What the total is made of, on an invoice from a practice registered
+	// for VAT, as it was frozen at issue.
+	NetMinor     *int64               `json:"net_minor,omitempty"`
+	VATMinor     *int64               `json:"vat_minor,omitempty"`
+	VATRateBP    *int                 `json:"vat_rate_bp,omitempty"`
+	VATNumber    *string              `json:"vat_number,omitempty"`
 	IssueDate    *time.Time           `json:"issue_date,omitempty"`
 	DueDate      *time.Time           `json:"due_date,omitempty"`
 	IsOverdue    bool                 `json:"is_overdue"`
 	Notes        string               `json:"notes"`
 	Lines        []PublicInvoiceLine  `json:"lines"`
 	Instructions *PaymentInstructions `json:"payment_instructions,omitempty"`
+
+	// lang is what the page is written in. The data is the same either way.
+	lang pagelang.Lang
 }
 
 // PublicInvoiceLine is one billed item as shown to the client.
@@ -135,6 +132,8 @@ type PublicInvoiceLine struct {
 	Quantity       int    `json:"quantity"`
 	UnitPriceMinor int64  `json:"unit_price_minor"`
 	AmountMinor    int64  `json:"amount_minor"`
+	NetMinor       *int64 `json:"net_minor,omitempty"`
+	VATMinor       *int64 `json:"vat_minor,omitempty"`
 }
 
 // ResolveShareToken finds the invoice and tenant a token belongs to.
@@ -154,7 +153,7 @@ func (s *Service) ResolveShareToken(ctx context.Context, pool *db.Pool, token st
 	}
 	err = pool.Raw().QueryRow(ctx,
 		`SELECT invoice_id, tenant_id FROM invoice_lookup_by_share_token($1)`,
-		hashShareToken(token)).Scan(&invoiceID, &tenantID)
+		sharetoken.Hash(token)).Scan(&invoiceID, &tenantID)
 	if err != nil {
 		if db.IsNoRows(err) {
 			// A revoked, forged or unknown token is a 404, never a 403: the
@@ -179,7 +178,13 @@ func (s *Service) PublicView(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) (
 		return PublicInvoice{}, errs.Internal(err, "load business name")
 	}
 
+	lang, err := pagelang.ForClient(ctx, tx, invoice.ClientID)
+	if err != nil {
+		return PublicInvoice{}, err
+	}
+
 	public := PublicInvoice{
+		lang:         lang,
 		Number:       derefString(invoice.Number),
 		BusinessName: businessName,
 		ClientName:   invoice.ClientName,
@@ -188,6 +193,10 @@ func (s *Service) PublicView(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) (
 		TotalMinor:   invoice.TotalMinor,
 		PaidMinor:    invoice.PaidMinor,
 		BalanceMinor: invoice.BalanceMinor,
+		NetMinor:     invoice.NetMinor,
+		VATMinor:     invoice.VATMinor,
+		VATRateBP:    invoice.VATRateBP,
+		VATNumber:    invoice.VATNumber,
 		IssueDate:    invoice.IssueDate,
 		DueDate:      invoice.DueDate,
 		IsOverdue:    invoice.IsOverdue,
@@ -207,6 +216,8 @@ func (s *Service) PublicView(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) (
 			Quantity:       l.Quantity,
 			UnitPriceMinor: l.UnitPriceMinor,
 			AmountMinor:    l.AmountMinor,
+			NetMinor:       l.NetMinor,
+			VATMinor:       l.VATMinor,
 		})
 	}
 	return public, nil

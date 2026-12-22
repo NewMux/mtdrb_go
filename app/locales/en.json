@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "CoachPulse uses the camera to take clients' progress photos and photograph the receipts you attach to expenses.",
+    "NSPhotoLibraryUsageDescription": "CoachPulse opens only the photos you choose: a client's progress photo, an expense receipt or your logo."
+  }
+}

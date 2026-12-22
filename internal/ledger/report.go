@@ -59,8 +59,10 @@ func (s *Service) TrialBalance(ctx context.Context, tx pgx.Tx, asOf time.Time, c
 		  FROM accounts a
 		  LEFT JOIN journal_lines l ON l.account_id = a.id
 		  LEFT JOIN journal_entries e ON e.id = l.entry_id AND e.entry_date <= $1
-		 WHERE a.archived_at IS NULL
 		 GROUP BY a.id, a.code, a.name, a.type, a.slug, a.normal_balance
+		-- An archived account is out of the pickers, not out of the books:
+		-- leaving out one with postings would make the totals disagree.
+		HAVING a.archived_at IS NULL OR count(e.id) > 0
 		 ORDER BY a.code`, asOf)
 	if err != nil {
 		return TrialBalance{}, errs.Internal(err, "compute trial balance")
@@ -193,4 +195,116 @@ func (s *Service) UnearnedRevenue(ctx context.Context, tx pgx.Tx, asOf time.Time
 // Receivables is the total currently owed by clients.
 func (s *Service) Receivables(ctx context.Context, tx pgx.Tx, asOf time.Time, currency string) (money.Money, error) {
 	return s.AccountBalanceAt(ctx, tx, SlugAccountsReceivable, asOf, currency)
+}
+
+// CashLine is money that arrived in one month by one instrument.
+type CashLine struct {
+	// Month is the first of the month.
+	Month       time.Time
+	Instrument  Instrument
+	AmountMinor int64
+}
+
+// CashCollected is what clients paid, by month and instrument, net of
+// payments since reversed.
+//
+// Read from the entries payments posted, so a reversal, which carries its
+// payment's date, takes the money back out of the month it was wrongly
+// counted in. The instrument comes from the payment rather than the account,
+// because a cheque and a transfer both land in the bank account.
+func (s *Service) CashCollected(ctx context.Context, tx pgx.Tx, from, to time.Time) ([]CashLine, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT date_trunc('month', e.entry_date)::date, p.instrument::text,
+		       sum(l.debit_minor - l.credit_minor)
+		  FROM journal_entries e
+		  JOIN journal_lines l ON l.entry_id = e.id
+		  JOIN accounts a ON a.id = l.account_id AND a.type = 'asset' AND a.slug <> $3
+		  JOIN payments p ON p.id = e.source_id
+		 WHERE e.source_type = 'payment_received'
+		   AND e.entry_date >= $1 AND e.entry_date <= $2
+		 GROUP BY 1, 2
+		HAVING sum(l.debit_minor - l.credit_minor) <> 0
+		 ORDER BY 1, 2`, from, to, string(SlugAccountsReceivable))
+	if err != nil {
+		return nil, errs.Internal(err, "compute cash collected")
+	}
+	defer rows.Close()
+
+	out := []CashLine{}
+	for rows.Next() {
+		var l CashLine
+		var instrument string
+		if err := rows.Scan(&l.Month, &instrument, &l.AmountMinor); err != nil {
+			return nil, errs.Internal(err, "scan cash collected")
+		}
+		l.Instrument = Instrument(instrument)
+		out = append(out, l)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errs.Internal(err, "read cash collected")
+	}
+	return out, nil
+}
+
+// MonthFigures is one month of the practice's books.
+type MonthFigures struct {
+	Month time.Time
+	// Earned, Expenses and Collected are the month's own movement.
+	Earned    int64
+	Expenses  int64
+	Collected int64
+	// Outstanding and Unearned are positions at the end of the month: what
+	// clients still owed, and training sold but not yet delivered.
+	Outstanding int64
+	Unearned    int64
+}
+
+// MonthlySeries computes the books month by month, for count months starting
+// at first (a first of the month). A month with nothing in it is present, as
+// zeros: a gap in a chart reads as missing data.
+func (s *Service) MonthlySeries(ctx context.Context, tx pgx.Tx, first time.Time, count int) ([]MonthFigures, error) {
+	rows, err := tx.Query(ctx, `
+		WITH months AS (
+			SELECT m::date AS starts, (m + interval '1 month')::date AS ends
+			  FROM generate_series($1::date::timestamp,
+			                       $1::date::timestamp + make_interval(months => $2::int - 1),
+			                       interval '1 month') m
+		), lines AS (
+			SELECT e.entry_date, e.source_type::text AS source, a.type::text AS type,
+			       coalesce(a.slug, '') AS slug, l.debit_minor - l.credit_minor AS net
+			  FROM journal_lines l
+			  JOIN journal_entries e ON e.id = l.entry_id
+			  JOIN accounts a ON a.id = l.account_id
+			 WHERE e.entry_date < (SELECT max(ends) FROM months)
+			   AND (a.type IN ('revenue', 'expense', 'asset') OR a.slug = $4)
+		)
+		SELECT m.starts,
+		       coalesce(-sum(l.net) FILTER (WHERE l.entry_date >= m.starts AND l.type = 'revenue'), 0),
+		       coalesce(sum(l.net) FILTER (WHERE l.entry_date >= m.starts AND l.type = 'expense'), 0),
+		       coalesce(sum(l.net) FILTER (WHERE l.entry_date >= m.starts AND l.type = 'asset'
+		                                     AND l.slug <> $3 AND l.source = 'payment_received'), 0),
+		       coalesce(sum(l.net) FILTER (WHERE l.slug = $3), 0),
+		       coalesce(-sum(l.net) FILTER (WHERE l.slug = $4), 0)
+		  FROM months m
+		  LEFT JOIN lines l ON l.entry_date < m.ends
+		 GROUP BY m.starts
+		 ORDER BY m.starts`,
+		first, count, string(SlugAccountsReceivable), string(SlugDeferredRevenue))
+	if err != nil {
+		return nil, errs.Internal(err, "compute monthly figures")
+	}
+	defer rows.Close()
+
+	out := make([]MonthFigures, 0, count)
+	for rows.Next() {
+		var m MonthFigures
+		if err := rows.Scan(&m.Month, &m.Earned, &m.Expenses, &m.Collected, &m.Outstanding, &m.Unearned); err != nil {
+			return nil, errs.Internal(err, "scan monthly figures")
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errs.Internal(err, "read monthly figures")
+	}
+	return out, nil
 }

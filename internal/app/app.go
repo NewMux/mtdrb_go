@@ -17,14 +17,20 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/crm"
 	"github.com/NewMux/mtdrb_go/internal/dashboard"
 	"github.com/NewMux/mtdrb_go/internal/db"
+	"github.com/NewMux/mtdrb_go/internal/erasure"
+	"github.com/NewMux/mtdrb_go/internal/expenses"
+	"github.com/NewMux/mtdrb_go/internal/exports"
+	"github.com/NewMux/mtdrb_go/internal/insights"
 	"github.com/NewMux/mtdrb_go/internal/jobs"
 	"github.com/NewMux/mtdrb_go/internal/ledger"
 	"github.com/NewMux/mtdrb_go/internal/mail"
 	"github.com/NewMux/mtdrb_go/internal/media"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
 	"github.com/NewMux/mtdrb_go/internal/programming"
+	"github.com/NewMux/mtdrb_go/internal/reports"
 	"github.com/NewMux/mtdrb_go/internal/scheduling"
 	"github.com/NewMux/mtdrb_go/internal/settings"
+	"github.com/NewMux/mtdrb_go/internal/shares"
 	"github.com/NewMux/mtdrb_go/internal/subscription"
 	"github.com/NewMux/mtdrb_go/internal/sync"
 )
@@ -64,6 +70,9 @@ type Options struct {
 	// Storage removes a purged practice's files. Nil in entrypoints with no
 	// object storage; the purge then refuses a practice that has files.
 	Storage jobs.Storage
+	// PlanEnforcement is config.Config's switch of the same name: whether a
+	// lapsed plan locks writes.
+	PlanEnforcement bool
 }
 
 // Services is every domain service, built once.
@@ -78,13 +87,18 @@ type Services struct {
 	CRM         *crm.Service
 	Media       *media.Service
 	Billing     *billing.Service
+	Expenses    *expenses.Service
+	Reports     *reports.Service
 	Scheduling  *scheduling.Service
 	Sync        *sync.Service
 	Dashboard   *dashboard.Service
+	Insights    *insights.Service
+	Shares      *shares.Service
 
 	publicBaseURL string
 	authOptions   auth.HandlerOptions
 	purgeAfter    time.Duration
+	enforcePlans  bool
 	storage       jobs.Storage
 }
 
@@ -105,27 +119,34 @@ func New(o Options) *Services {
 	}
 	s := &Services{
 		Pool: o.Pool, Clock: wall, publicBaseURL: o.PublicBaseURL,
-		purgeAfter: o.PurgeAfter, storage: o.Storage,
+		purgeAfter: o.PurgeAfter, storage: o.Storage, enforcePlans: o.PlanEnforcement,
 		authOptions: auth.HandlerOptions{SecureCookies: o.SecureCookies},
 	}
 	s.Issuer = auth.NewTokenIssuer(o.JWTSigningKey, o.AccessTokenTTL, o.RefreshTokenTTL, wall)
 
-	// Signup provisions the tenant's chart of accounts and exercise library
-	// in the same transaction that creates the tenant: a tenant that cannot
-	// post is not a usable one.
+	// Signup provisions the tenant's chart of accounts in the same
+	// transaction that creates the tenant: a tenant that cannot post is not a
+	// usable one. The same transaction seeds what a new trainer needs on day
+	// one: an exercise library to build from and session types to book. So
+	// Billing and Scheduling are built before Auth, which seeds through them.
 	s.Ledger = ledger.NewService(wall)
 	s.Programming = programming.NewService(wall)
-	s.Auth = auth.NewService(o.Pool, s.Issuer, s.Ledger, s.Programming, wall, argon).
+	s.Billing = billing.NewService(s.Ledger, wall)
+	s.Expenses = expenses.NewService(s.Ledger, wall)
+	s.Reports = reports.NewService(s.Billing, s.Ledger, wall)
+	s.Scheduling = scheduling.NewService(s.Billing, s.Ledger, wall)
+	s.Auth = auth.NewService(o.Pool, s.Issuer, s.Ledger,
+		auth.LibrarySeeders{s.Programming, s.Scheduling}, wall, argon).
 		WithSecurity(auth.Security{ColumnKey: o.ColumnKey, Mailer: o.Mailer, AppURL: o.AppURL, PurgeAfter: o.PurgeAfter})
 
 	s.CRM = crm.NewService(wall, o.ColumnKey)
 	if o.Presigner != nil {
 		s.Media = media.NewService(o.Presigner, wall, o.PresignTTL)
 	}
-	s.Billing = billing.NewService(s.Ledger, wall)
-	s.Scheduling = scheduling.NewService(s.Billing, s.Ledger, wall)
 	s.Sync = sync.NewService(wall)
 	s.Dashboard = dashboard.NewService(s.Billing, s.Ledger, wall)
+	s.Insights = insights.NewService(s.Ledger, wall)
+	s.Shares = shares.NewService(wall)
 	return s
 }
 
@@ -134,6 +155,7 @@ func New(o Options) *Services {
 func (s *Services) Jobs() []jobs.Job {
 	return []jobs.Job{
 		jobs.PackageExpiry(s.Billing),
+		jobs.RecurringInvoices(s.Billing, s.enforcePlans),
 		jobs.Housekeeping(),
 		jobs.AccountPurge(s.purgeAfter, s.storage),
 	}
@@ -143,26 +165,35 @@ func (s *Services) Jobs() []jobs.Job {
 func (s *Services) Handlers() api.Deps {
 	pool := s.Pool
 	deps := api.Deps{
-		Auth:         auth.NewHandler(s.Auth, s.authOptions),
-		Settings:     settings.NewHandler(pool, s.Clock),
-		Catalog:      catalog.NewHandler(pool, s.Clock),
-		Subscription: subscription.NewHandler(pool, s.Clock),
-		Clock:        s.Clock,
-		CRM:          crm.NewHandler(s.CRM, pool),
-		Scheduling:   scheduling.NewHandler(s.Scheduling, s.Billing, pool),
-		Billing:      billing.NewHandler(s.Billing, pool, s.publicBaseURL),
-		Programming:  programming.NewHandler(s.Programming, pool),
+		Auth:            auth.NewHandler(s.Auth, s.authOptions),
+		Settings:        settings.NewHandler(pool, s.Clock),
+		Catalog:         catalog.NewHandler(pool, s.Clock),
+		Subscription:    subscription.NewHandler(pool, s.Clock, s.enforcePlans),
+		Clock:           s.Clock,
+		PlanEnforcement: s.enforcePlans,
+		CRM:             crm.NewHandler(s.CRM, pool),
+		Scheduling:      scheduling.NewHandler(s.Scheduling, s.Billing, pool, s.publicBaseURL),
+		Billing:         billing.NewHandler(s.Billing, pool, s.publicBaseURL),
+		Expenses:        expenses.NewHandler(s.Expenses, pool),
+		Reports:         reports.NewHandler(s.Reports, pool),
+		Exports:         exports.NewHandler(pool, s.Clock),
+		Programming:     programming.NewHandler(s.Programming, pool),
 		Sync: sync.NewHandler(s.Sync, pool, sync.Dependencies{
 			CRM:         s.CRM,
 			Scheduling:  s.Scheduling,
 			Billing:     s.Billing,
+			Expenses:    s.Expenses,
 			Programming: s.Programming,
 		}),
 		Dashboard:   dashboard.NewHandler(s.Dashboard, pool),
+		Insights:    insights.NewHandler(s.Insights, pool),
+		Shares:      shares.NewHandler(s.Shares, pool, s.publicBaseURL),
 		TokenIssuer: s.Issuer,
 	}
 	if s.Media != nil {
 		deps.Media = media.NewHandler(s.Media, pool)
+		deps.Billing.WithLogo(s.Media.LogoURL)
+		deps.Erasure = erasure.NewHandler(erasure.NewService(s.Media, s.Clock), pool)
 	}
 	return deps
 }

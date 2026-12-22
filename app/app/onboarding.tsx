@@ -1,123 +1,243 @@
 /**
- * Setting up a new practice: five questions before the first session.
+ * Setting up a new practice: eight short pages between sign-up and Today.
  *
- * Only the ones that shape everything after them — where the practice is
- * (its week, its VAT, its clock), whether it charges VAT, where it trains,
- * what it sells, and who its first client is. Each step is saved as it is
- * answered, so closing the app halfway loses nothing and reopening it picks
- * up where the server says things stand. Anything skippable is skippable:
- * a trainer with a client waiting should be able to get to Today in five taps.
+ * Only what shapes everything after it — where the practice is (its clock,
+ * its currency, its working week), its VAT, its hours, where it trains, what
+ * it sells, how clients pay it, the units the trainer thinks in, and the first
+ * client. Every page but the practice's name can be skipped: a trainer with a
+ * client waiting should reach Today in a few taps, and the checklist on Today
+ * picks up what was skipped.
  *
- * The owner lands here until they finish; AuthGate sends them. Everything
- * here can be changed later under Settings, Locations and Packages.
+ * Each answer is saved as it is given (src/features/onboarding): the mirrored
+ * settings take it at once, the server gets it now if there is signal and on
+ * the next sync if not, and the page and the typed answers survive the app
+ * being closed. The root gate sends the owner here until they finish; Settings
+ * opens it again for anyone who wants to run through it later.
+ *
+ * Rebuilt from origin/main's onboarding in this branch's iOS idiom, with the
+ * hours and payment-details pages main lacked.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { ScrollView, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useMemo, useState } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Settings } from '@/api/account';
 import { describeError } from '@/api/describe';
+import type { PaymentMethod, Settings } from '@/api/account';
 import { createClient } from '@/features/actions';
-import { useT, type Locale, type TKey } from '@/i18n';
-import { useApp } from '@/state/app';
-import { usePreferences } from '@/state/preferences';
+import { quickGoal, saveGoal, type GoalKind } from '@/features/goals';
 import {
-  Banner, Body, Button, Caption, Card, Field, Label, NumberField, Progress, Row, Screen,
-  SegmentedChoice, Spacer, Title, Toggle,
+  COUNTRIES, defaultVatRate, defaultWeekStart, finishSetup, flushSetup, formatIban, leviesVat, loadDraft, queueSetup,
+  saveDraft, savedStep, saveStep, SETUP_STEPS, validIban, validTrn, type SetupStep,
+} from '@/features/onboarding';
+import { practiceSettings } from '@/features/plan';
+import { paymentMethods, savePaymentMethod } from '@/features/settings';
+import { cleanHours, normaliseTime, weekOrder, type Interval } from '@/features/working-hours';
+import { useT, type TKey } from '@/i18n';
+import { currencyForCountry, deviceCountry, deviceTimeZone } from '@/lib/locale';
+import { DEMO, useApp } from '@/state/app';
+import { useAttempt, useLoad } from '@/state/notice';
+import {
+  Banner, Button, Card, Field, FieldRow, HStack, IconTile, ListRow, ProgressBar, Section, Segmented,
+  Spacer, T, ToggleRow, VStack,
 } from '@/ui/components';
-import { parseMoney, parseReps } from '@/ui/format';
-import { Select } from '@/ui/pickers';
-import { space } from '@/ui/theme';
+import { currencyExponent, moneyInput, parseMoney, parseReps } from '@/ui/format';
+import { KindGrid } from '@/ui/goals';
+import type { IconName } from '@/ui/icon';
+import { latinDigits, normaliseNumber } from '@/ui/format';
+import { space, useTheme, type Hue } from '@/ui/theme';
 
-const COUNTRIES = ['AE', 'SA', 'BH', 'OM', 'QA', 'KW', 'EG', 'JO', 'GB', 'US'] as const;
-/** Where a device's clock says it is, as a first guess at the country. */
-const ZONE_COUNTRY: Record<string, string> = {
-  'Asia/Dubai': 'AE', 'Asia/Riyadh': 'SA', 'Asia/Bahrain': 'BH', 'Asia/Muscat': 'OM',
-  'Asia/Qatar': 'QA', 'Asia/Kuwait': 'KW', 'Africa/Cairo': 'EG', 'Asia/Amman': 'JO',
-  'Europe/London': 'GB',
+const PLACE_KINDS = ['studio', 'gym', 'outdoor', 'online'] as const;
+
+const STEP_ICON: Record<SetupStep, { icon: IconName; hue: Hue }> = {
+  practice: { icon: 'globe', hue: 'tint' },
+  tax: { icon: 'receipt', hue: 'orange' },
+  hours: { icon: 'clock', hue: 'indigo' },
+  location: { icon: 'location', hue: 'red' },
+  offer: { icon: 'cart', hue: 'green' },
+  payment: { icon: 'bank', hue: 'teal' },
+  units: { icon: 'scale', hue: 'purple' },
+  client: { icon: 'personAdd', hue: 'pink' },
 };
-const STEPS = ['practice', 'vat', 'location', 'offer', 'client'] as const;
-type Step = (typeof STEPS)[number];
 
-function deviceZone(): string | undefined {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
-  } catch {
-    return undefined;
-  }
+/** Everything typed so far, kept on the device so a closed app resumes. */
+interface Draft {
+  business: string;
+  country: string | null;
+  currency: string;
+  timezone: string;
+  registered: boolean;
+  trn: string;
+  rate: string;
+  inclusive: boolean;
+  /** Weekday ("0" Sunday) to its one interval, or absent for a day off. */
+  hours: Record<string, Interval>;
+  place: string;
+  placeKind: (typeof PLACE_KINDS)[number];
+  offerName: string;
+  offerSessions: string;
+  offerPrice: string;
+  offerDays: string;
+  holder: string;
+  bank: string;
+  iban: string;
+  instructions: string;
+  /** The payment method these answers are saved as, once there is one. */
+  methodId?: string;
+  /** Its other details (SWIFT and so on), which this page does not ask for. */
+  methodDetails?: PaymentMethod['details'];
+  clientName: string;
+  clientPhone: string;
+  /** A goal kind (lose_weight…), or a trainer's own words from an older draft. */
+  clientGoal: string;
+}
+
+/** The goals a first client usually has: six cards fit the last page of the wizard. */
+const WIZARD_GOALS: GoalKind[] = ['lose_weight', 'gain_muscle', 'get_stronger', 'endurance', 'general_health', 'rehab'];
+
+/** A working week to start from: 06:00 to 20:00, the country's weekdays. */
+function defaultHours(weekStart: number): Record<string, Interval> {
+  const out: Record<string, Interval> = {};
+  weekOrder(weekStart).slice(0, 5).forEach((day) => { out[day] = ['06:00', '20:00']; });
+  return out;
 }
 
 /** Basis points as the percentage people type: 500 is "5". */
-function percent(bp: number): string {
-  return String(bp / 100);
-}
+const percent = (bp: number) => String(bp / 100);
 
 export default function OnboardingScreen() {
   const i18n = useT();
   const { t } = i18n;
-  const { api, db, account, syncNow, touch } = useApp();
-  const preferences = usePreferences();
+  const { api, db, account, prefs, setPrefs, syncNow, touch, updateAccount } = useApp();
   const router = useRouter();
+  // Opened from Settings rather than sent by the gate: there is somewhere to
+  // go back to, so the first page offers Close.
+  const { from } = useLocalSearchParams<{ from?: string }>();
   const insets = useSafeAreaInsets();
-  const currency = account?.currency ?? 'AED';
+  const { c } = useTheme();
 
-  const [step, setStep] = useState<Step>('practice');
+  const attempt = useAttempt();
+  const [step, setStep] = useState<SetupStep | null>(null);
+  const [draft, setDraftState] = useState<Draft | null>(null);
+  const [locked, setLocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const [queued, setQueued] = useState(false);
 
-  // Practice
-  const [business, setBusiness] = useState('');
-  const [country, setCountry] = useState<string | null>(ZONE_COUNTRY[deviceZone() ?? ''] ?? null);
-  // VAT
-  const [registered, setRegistered] = useState<'yes' | 'no'>('no');
-  const [trn, setTrn] = useState('');
-  const [rate, setRate] = useState('5');
-  const [inclusive, setInclusive] = useState(true);
-  // First place, first offer, first client
-  const [place, setPlace] = useState('');
-  const [offerName, setOfferName] = useState('');
-  const [offerSessions, setOfferSessions] = useState('10');
-  const [offerPrice, setOfferPrice] = useState('');
-  const [offerDays, setOfferDays] = useState('90');
-  const [clientName, setClientName] = useState('');
-  const [clientPhone, setClientPhone] = useState('');
-
-  useEffect(() => {
-    let cancelled = false;
-    api.get<Settings>('/v1/settings')
-      .then((s) => {
-        if (cancelled) return;
-        setSettings(s);
-        setBusiness(s.business_name);
-        if (s.country) setCountry(s.country);
-        setRegistered(s.vat_registered ? 'yes' : 'no');
-        setTrn(s.trn ?? '');
-        setRate(percent(s.vat_rate_bp));
-        setInclusive(s.prices_include_vat);
-      })
-      .catch((cause: unknown) => { if (!cancelled) setError(describeError(cause, i18n)); });
-    return () => { cancelled = true; };
+  // Start from, in order: what was typed last time, the server's settings
+  // (when there is signal), the mirrored row, and what the device says.
+  useLoad(async (gone) => {
+    if (!db) return;
+    const saved = await loadDraft<Draft>(db);
+    const local = await practiceSettings(db);
+    const banks = (await paymentMethods(db)).filter((m) => m.kind === 'bank_transfer');
+    const bank = banks.find((m) => m.id === saved.methodId) ?? banks[0];
+    const remote = DEMO ? null : await api.get<Settings>('/v1/settings').catch(() => null);
+    const country = saved.country ?? remote?.country ?? local?.country ?? deviceCountry() ?? null;
+    const weekStart = remote?.week_start ?? local?.week_start ?? defaultWeekStart(country);
+    const name = account?.display_name ?? '';
+    const fresh: Draft = {
+      business: remote?.business_name ?? local?.business_name ?? '',
+      country,
+      currency: remote?.currency ?? local?.currency ?? account?.currency ?? 'USD',
+      timezone: remote?.timezone ?? deviceTimeZone() ?? local?.timezone ?? 'UTC',
+      registered: remote?.vat_registered ?? false,
+      trn: remote?.trn ?? '',
+      rate: percent(remote?.vat_rate_bp ?? defaultVatRate(country ?? '')),
+      inclusive: remote?.prices_include_vat ?? true,
+      hours: (remote?.working_hours && Object.keys(remote.working_hours).length > 0)
+        ? Object.fromEntries(Object.entries(remote.working_hours).map(([d, list]) => [d, list[0] as Interval]))
+        : defaultHours(weekStart),
+      place: t('onboarding.placeDefault'),
+      placeKind: 'studio',
+      offerName: t('onboarding.offerDefault'),
+      offerSessions: '10',
+      offerPrice: '',
+      offerDays: '90',
+      holder: name,
+      bank: '',
+      iban: '',
+      instructions: '',
+      clientName: '',
+      clientPhone: '',
+      clientGoal: '',
+    };
+    if (gone()) return;
+    setLocked(remote?.currency_locked ?? false);
+    // The bank details saved on this device win over a draft left half way
+    // through: Settings may have changed or removed them since, and the old
+    // answers must not go back over an IBAN that was corrected.
+    setDraftState({
+      ...fresh, ...saved,
+      methodId: bank?.id,
+      methodDetails: bank?.details,
+      ...(bank ? {
+        holder: bank.details?.account_holder ?? '',
+        bank: bank.details?.bank_name ?? '',
+        iban: formatIban(bank.details?.iban ?? ''),
+        instructions: bank.instructions,
+      } : {}),
+    });
+    setStep(await savedStep(db));
     // Once, on arrival.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api]);
+  }, [db]);
 
-  useEffect(() => { setOfferName(t('onboarding.offerDefault')); setPlace(t('onboarding.placeDefault')); }, [t]);
+  const set = (patch: Partial<Draft>) => {
+    setDraftState((d) => {
+      const next = { ...(d as Draft), ...patch };
+      if (db) void attempt(() => saveDraft(db, next));
+      return next;
+    });
+  };
 
-  const countryOptions = useMemo(
-    () => COUNTRIES.map((c) => ({ value: c, label: t(`countries.${c}` as TKey) })),
-    [t],
-  );
-  const index = STEPS.indexOf(step);
-  const next = () => setStep(STEPS[Math.min(index + 1, STEPS.length - 1)]!);
+  const index = step ? SETUP_STEPS.indexOf(step) : 0;
+  const total = SETUP_STEPS.length;
 
-  const run = async (work: () => Promise<void>) => {
+  const goTo = async (next: SetupStep) => {
+    setError(null);
+    setStep(next);
+    if (db) await attempt(() => saveStep(db, next));
+  };
+  const advance = () => goTo(SETUP_STEPS[Math.min(index + 1, total - 1)]!);
+  const back = () => goTo(SETUP_STEPS[Math.max(index - 1, 0)]!);
+
+  /**
+   * Saves one page's answer and moves on.
+   *
+   * With signal the server answers before the page turns, so a refusal (a TRN
+   * it will not take, a currency already used) is shown on the page it
+   * belongs to. Without signal the answer waits in the queue and the page
+   * turns anyway; the next sync sends it.
+   */
+  const commit = async (requests: Parameters<typeof queueSetup>[1][], after?: () => Promise<void>) => {
+    if (!db) return;
     setBusy(true);
     setError(null);
     try {
-      await work();
+      const keys = new Set<string>();
+      for (const request of requests) keys.add(await queueSetup(db, request));
+      let earlier: string | null = null;
+      if (!DEMO) {
+        const result = await flushSetup(db, api);
+        // This page's own answer refused: stay, so it can be answered again.
+        const own = result.refused.find((r) => keys.has(r.request.key));
+        if (own) {
+          setError(describeError(own.error, i18n));
+          touch();
+          return;
+        }
+        // An answer from an earlier page, queued without signal, refused
+        // now: this page's answer went through, so move on (answering it
+        // again would send it twice) and say what the server would not take.
+        const first = result.refused[0]?.error;
+        earlier = first ? describeError(first, i18n) : null;
+        setQueued(result.offline);
+      }
+      if (after) await after();
+      touch();
+      await advance();
+      if (earlier) setError(t('onboarding.earlierRefused', { reason: earlier }));
     } catch (cause) {
       setError(describeError(cause, i18n));
     } finally {
@@ -125,178 +245,372 @@ export default function OnboardingScreen() {
     }
   };
 
-  const savePractice = () => run(async () => {
-    const saved = await api.patch<Settings>('/v1/settings', {
-      business_name: business.trim(),
-      ...(country ? { country } : {}),
-      language: preferences.locale,
-      ...(deviceZone() ? { timezone: deviceZone() } : {}),
+  const countryOptions = useMemo(() => COUNTRIES.map((code) => ({ code, label: t(`countries.${code}` as TKey) })), [t]);
+
+  if (!step || !draft) {
+    return <View style={{ flex: 1, backgroundColor: c.bg }} />;
+  }
+
+  const currency = draft.currency.trim().toUpperCase();
+  const currencyOk = /^[A-Z]{3}$/.test(currency);
+
+  /* ─────────────────────────────── pages ─────────────────────────────── */
+
+  const savePractice = () => commit([{
+    method: 'PATCH',
+    path: '/v1/settings',
+    body: {
+      business_name: draft.business.trim(),
+      timezone: draft.timezone.trim(),
+      ...(draft.country ? { country: draft.country } : {}),
+      ...(!locked && currency !== account?.currency ? { currency } : {}),
+    },
+  }], async () => {
+    if (!locked && currency !== account?.currency) await updateAccount({ currency });
+    // The country decides the rate the next page starts from.
+    if (draft.country && !draft.registered) set({ rate: percent(defaultVatRate(draft.country)) });
+  });
+
+  const rateBp = Math.round(Number(normaliseNumber(draft.rate)) * 100);
+  const taxOk = !draft.registered || (validTrn(draft.country, draft.trn) && Number.isFinite(rateBp) && rateBp >= 0 && rateBp <= 10000);
+  const saveTax = () => commit([{
+    method: 'PATCH',
+    path: '/v1/settings',
+    body: draft.registered
+      ? { vat_registered: true, trn: draft.trn, vat_rate_bp: rateBp, prices_include_vat: draft.inclusive }
+      : { vat_registered: false, prices_include_vat: draft.inclusive },
+  }]);
+
+  const weekStart = defaultWeekStart(draft.country);
+  const hoursChecked = cleanHours(Object.fromEntries(Object.entries(draft.hours).map(([d, i]) => [d, [i]])));
+  const saveHours = () => {
+    if (!hoursChecked.ok) return;
+    void commit([{ method: 'PATCH', path: '/v1/settings', body: { working_hours: hoursChecked.hours } }]);
+  };
+
+  const savePlace = () => commit([{
+    method: 'POST', path: '/v1/locations', body: { name: draft.place.trim(), kind: draft.placeKind },
+  }]);
+
+  const price = parseMoney(draft.offerPrice, currency);
+  const sessions = parseReps(draft.offerSessions);
+  const days = draft.offerDays.trim() === '' ? null : parseReps(draft.offerDays);
+  const offerOk = draft.offerName.trim() !== '' && price !== null && price > 0 && !!sessions && sessions > 0
+    && (draft.offerDays.trim() === '' || (days !== null && days > 0));
+  const saveOffer = () => commit([{
+    method: 'POST',
+    path: '/v1/package-offers',
+    body: {
+      name: draft.offerName.trim(), kind: 'session_pack', credits: sessions, price_minor: price,
+      price_includes_vat: draft.inclusive, ...(days ? { validity_days: days } : {}),
+    },
+  }]);
+
+  const ibanOk = validIban(draft.iban);
+  const paymentOk = ibanOk && draft.holder.trim() !== '';
+  // Queued like any record, so it is on this device's Payment Details at once.
+  // Answering this page again changes the same method; it never adds a second.
+  const savePayment = () => commit([], async () => {
+    if (!db) return;
+    const methodId = await savePaymentMethod(db, {
+      id: draft.methodId,
+      kind: 'bank_transfer',
+      label: draft.bank.trim() || t('onboarding.payment.label'),
+      details: { ...draft.methodDetails, account_holder: draft.holder, bank_name: draft.bank, iban: draft.iban },
+      instructions: draft.instructions,
+      isDefault: true,
     });
-    setSettings(saved);
-    // The country set the VAT rate; show it on the next step.
-    setRate(percent(saved.vat_rate_bp));
-    next();
+    set({ methodId });
+    void syncNow();
   });
 
-  const saveVat = () => run(async () => {
-    const bp = Math.round(Number(rate.replace(',', '.')) * 100);
-    if (!Number.isFinite(bp)) throw new Error(t('onboarding.rateInvalid'));
-    const saved = await api.patch<Settings>('/v1/settings', registered === 'yes'
-      ? { vat_registered: true, trn, vat_rate_bp: bp, prices_include_vat: inclusive }
-      : { vat_registered: false, prices_include_vat: inclusive });
-    setSettings(saved);
-    next();
-  });
-
-  const savePlace = () => run(async () => {
-    await api.post('/v1/locations', { name: place.trim(), kind: 'studio' });
-    next();
-  });
-
-  const saveOffer = () => run(async () => {
-    const price = parseMoney(offerPrice, currency);
-    const sessions = parseReps(offerSessions);
-    const days = offerDays.trim() === '' ? null : parseReps(offerDays);
-    if (price === null || !sessions) throw new Error(t('packages.priceInvalid'));
-    await api.post('/v1/package-offers', {
-      name: offerName.trim(), kind: 'session_pack', credits: sessions, price_minor: price,
-      price_includes_vat: inclusive, ...(days ? { validity_days: days } : {}),
-    });
-    next();
-  });
-
-  const finish = () => run(async () => {
-    // Offline-first like any other client: queued now, sent with the rest.
-    if (db && clientName.trim() !== '') {
-      await createClient(db, clientName.trim(), { phone: clientPhone.trim() || undefined });
+  const finish = async (withClient = true) => {
+    if (!db) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // Offline-first like any other client: queued now, sent with the rest.
+      if (withClient && draft.clientName.trim() !== '') {
+        const clientId = await createClient(db, draft.clientName.trim(), {
+          phone: draft.clientPhone.trim() || undefined,
+        });
+        // A goal with its kind only; the target is set on their profile.
+        const goal = quickGoal(draft.clientGoal, t);
+        if (goal) await saveGoal(db, { ...goal, clientId });
+      }
+      await finishSetup(db);
+      touch();
+      if (!DEMO) {
+        await flushSetup(db, api);
+        void syncNow();
+      }
+      router.replace('/');
+    } catch (cause) {
+      setError(describeError(cause, i18n));
+    } finally {
+      setBusy(false);
     }
-    await api.post('/v1/settings/onboarded', {});
-    await syncNow();
-    touch();
-    router.replace('/');
-  });
+  };
 
-  const skip = () => { setError(null); next(); };
+  const skippable = step !== 'practice';
 
   return (
-    <Screen>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
-        contentContainerStyle={{ padding: space.xl, paddingTop: insets.top + space.xl, flexGrow: 1 }}
+        contentContainerStyle={{ paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.xxl, flexGrow: 1 }}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
         <View style={{ width: '100%', maxWidth: 560, alignSelf: 'center' }}>
-          <Caption>{t('onboarding.stepOf', { n: index + 1, total: STEPS.length })}</Caption>
-          <Spacer size={space.sm} />
-          <Progress value={(index + 1) / STEPS.length} />
-          <Spacer size={space.xl} />
-          <Title>{t(`onboarding.${step}.title` as TKey)}</Title>
-          <Spacer size={space.xs} />
-          <Body muted>{t(`onboarding.${step}.body` as TKey)}</Body>
-          <Spacer size={space.xl} />
+          {/* Back, where we are, and Skip. */}
+          <HStack justify="space-between" style={{ paddingHorizontal: space.sm, minHeight: 44 }}>
+            {index > 0
+              ? <Button label={t('common.back')} icon="chevronLeft" variant="plain" size="medium" onPress={() => { void back(); }} />
+              : from === 'settings' && router.canGoBack()
+                ? <Button label={t('common.close')} variant="plain" size="medium" onPress={() => router.back()} />
+                : <View style={{ width: 44 }} />}
+            <T variant="footnote" tone="label2" weight="600">{t('onboarding.stepOf', { n: index + 1, total })}</T>
+            {skippable
+              ? <Button label={t('onboarding.skip')} variant="plain" size="medium" onPress={() => { void (step === 'client' ? finish(false) : advance()); }} />
+              : <View style={{ width: 44 }} />}
+          </HStack>
+          <View style={{ paddingHorizontal: space.xl, marginTop: space.xs }}>
+            <ProgressBar value={(index + 1) / total} />
+          </View>
 
-          {error ? <><Banner tone="danger" message={error} /><Spacer /></> : null}
+          <View style={{ paddingHorizontal: space.xl, marginTop: space.xl }}>
+            <IconTile icon={STEP_ICON[step].icon} hue={STEP_ICON[step].hue} size={52} />
+            <Spacer size={space.lg} />
+            <T variant="largeTitle">{t(`onboarding.${step}.title` as TKey)}</T>
+            <T variant="body" tone="label2" style={{ marginTop: 6 }}>{t(`onboarding.${step}.body` as TKey)}</T>
+          </View>
+
+          {error ? <Banner message={error} tone="red" style={{ marginHorizontal: space.lg, marginTop: space.lg }} /> : null}
+          {queued && !error ? (
+            <Banner message={t('onboarding.queued')} tone="gray" icon="offline" style={{ marginHorizontal: space.lg, marginTop: space.lg }} />
+          ) : null}
 
           {step === 'practice' ? (
             <>
-              <Field label={t('business.businessName')} value={business} onChangeText={setBusiness} autoCapitalize="words" />
-              <Spacer />
-              <Select label={t('business.country')} value={country} options={countryOptions} onChange={setCountry} />
-              <Spacer />
-              <Label>{t('syncScreen.language')}</Label>
-              <Spacer size={space.sm} />
-              <SegmentedChoice
-                options={[{ value: 'en', label: t('prefs.english') }, { value: 'ar', label: t('prefs.arabic') }] as const}
-                value={preferences.locale}
-                onChange={(l: Locale) => preferences.setLocale(l)}
-              />
-              {preferences.restartPending ? (
-                <><Spacer size={space.sm} /><Banner tone="muted" message={t('prefs.restartBody')} action={{ label: t('prefs.restart'), onPress: preferences.restart }} /></>
-              ) : null}
-              <Spacer size={space.xl} />
-              <Button tone="primary" label={t('onboarding.continue')} onPress={() => { void savePractice(); }} busy={busy} disabled={business.trim() === '' || !settings} />
+              <Section>
+                <FieldRow first label={t('business.businessName')} value={draft.business} onChangeText={(business) => set({ business })} autoCapitalize="words" placeholder={t('onboarding.required')} />
+              </Section>
+              <Section title={t('business.country')} footer={t('business.countryHint')}>
+                {countryOptions.map((o, i) => (
+                  <ListRow
+                    key={o.code}
+                    first={i === 0}
+                    title={o.label}
+                    accessory={draft.country === o.code ? 'check' : 'none'}
+                    onPress={() => set({
+                      country: o.code,
+                      // A practice moving country before any money exists
+                      // keeps its books in that country's currency.
+                      ...(!locked ? { currency: currencyForCountry(o.code) ?? draft.currency } : {}),
+                    })}
+                  />
+                ))}
+              </Section>
+              <Section footer={locked ? t('business.currencyLocked') : t('onboarding.practice.currencyHint')}>
+                {locked
+                  ? <ListRow first title={t('business.currency')} value={currency} accessory="none" />
+                  : <FieldRow first label={t('business.currency')} value={draft.currency} onChangeText={(v) => set({ currency: v.toUpperCase().slice(0, 3) })} autoCapitalize="none" />}
+                <FieldRow label={t('business.timezone')} value={draft.timezone} onChangeText={(timezone) => set({ timezone })} autoCapitalize="none" />
+              </Section>
+              <Footer>
+                <Button label={t('onboarding.continue')} variant="filled" full busy={busy}
+                  disabled={draft.business.trim() === '' || !currencyOk || draft.timezone.trim() === ''}
+                  onPress={() => { void savePractice(); }} />
+              </Footer>
             </>
           ) : null}
 
-          {step === 'vat' ? (
+          {step === 'tax' ? (
             <>
-              <SegmentedChoice
-                options={[{ value: 'no', label: t('onboarding.vat.notRegistered') }, { value: 'yes', label: t('onboarding.vat.registered') }] as const}
-                value={registered}
-                onChange={setRegistered}
-              />
-              {registered === 'yes' ? (
-                <>
-                  <Spacer />
-                  <Field label={t('onboarding.vat.trn')} value={trn} onChangeText={setTrn} keyboardType="number-pad" autoCapitalize="none" hint={t('onboarding.vat.trnHint')} />
-                  <Spacer />
-                  <Row><NumberField label={t('onboarding.vat.rate')} value={rate} onChangeText={setRate} /></Row>
-                </>
+              {!leviesVat(draft.country) ? (
+                <Banner tone="green" message={t('onboarding.tax.noVat', { country: draft.country ? t(`countries.${draft.country}` as TKey) : '' })} style={{ marginHorizontal: space.lg, marginTop: space.xl }} />
               ) : null}
-              <Spacer />
-              <Toggle label={t('packages.includesVat')} hint={t('packages.includesVatHint')} value={inclusive} onChange={setInclusive} />
-              <Spacer size={space.xl} />
-              <Button tone="primary" label={t('onboarding.continue')} onPress={() => { void saveVat(); }} busy={busy}
-                disabled={registered === 'yes' && trn.replace(/\D/g, '').length !== 15} />
+              <Section>
+                <ToggleRow first title={t('onboarding.tax.registered')} subtitle={t('onboarding.tax.registeredHint')} value={draft.registered} onChange={(registered) => set({ registered })} />
+                {draft.registered ? (
+                  <>
+                    <FieldRow label={t('onboarding.tax.trn')} value={draft.trn} onChangeText={(trn) => set({ trn: latinDigits(trn) })} keyboardType="number-pad" autoCapitalize="none" placeholder="100…" />
+                    <FieldRow label={t('onboarding.tax.rate')} value={draft.rate} onChangeText={(rate) => set({ rate })} keyboardType="decimal-pad" suffix="%" />
+                  </>
+                ) : null}
+                <ToggleRow title={t('packages.includesVat')} subtitle={t('packages.includesVatHint')} value={draft.inclusive} onChange={(inclusive) => set({ inclusive })} />
+              </Section>
+              {draft.registered && draft.trn.trim() !== '' && !validTrn(draft.country, draft.trn)
+                ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>{t('onboarding.tax.trnHint')}</T>
+                : null}
+              <Footer>
+                <Button label={t('onboarding.continue')} variant="filled" full busy={busy} disabled={!taxOk} onPress={() => { void saveTax(); }} />
+              </Footer>
+            </>
+          ) : null}
+
+          {step === 'hours' ? (
+            <>
+              <Section footer={t('business.hoursFormat')}>
+                {weekOrder(weekStart).map((day, i) => {
+                  const interval = draft.hours[day];
+                  return (
+                    <View key={day}>
+                      <ToggleRow
+                        first={i === 0}
+                        title={t(`weekdays.${day}` as TKey)}
+                        subtitle={interval ? undefined : t('business.dayOff')}
+                        value={!!interval}
+                        onChange={(on) => {
+                          const hours = { ...draft.hours };
+                          if (on) hours[day] = ['06:00', '20:00']; else delete hours[day];
+                          set({ hours });
+                        }}
+                      />
+                      {interval ? (
+                        <HStack gap={0}>
+                          <View style={{ flex: 1 }}>
+                            <FieldRow compact label={t('business.from')} value={interval[0]} keyboardType="numbers-and-punctuation" autoCapitalize="none"
+                              onChangeText={(v) => set({ hours: { ...draft.hours, [day]: [v, interval[1]] } })} />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <FieldRow compact label={t('business.to')} value={interval[1]} keyboardType="numbers-and-punctuation" autoCapitalize="none"
+                              onChangeText={(v) => set({ hours: { ...draft.hours, [day]: [interval[0], v] } })} />
+                          </View>
+                        </HStack>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </Section>
+              {!hoursChecked.ok
+                ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>
+                    {t('onboarding.hours.invalid', { day: t(`weekdays.${hoursChecked.day}` as TKey) })}
+                  </T>
+                : null}
+              <Footer>
+                <Button label={t('onboarding.continue')} variant="filled" full busy={busy} disabled={!hoursChecked.ok}
+                  onPress={() => {
+                    // Typed as "9" or "930"; stored the way the server wants.
+                    set({ hours: Object.fromEntries(Object.entries(draft.hours).map(([d, [a, b]]) => [d, [normaliseTime(a) ?? a, normaliseTime(b) ?? b] as Interval])) });
+                    saveHours();
+                  }} />
+              </Footer>
             </>
           ) : null}
 
           {step === 'location' ? (
             <>
-              <Field label={t('locations.name')} value={place} onChangeText={setPlace} autoCapitalize="words" />
-              <Spacer size={space.xs} />
-              <Caption>{t('onboarding.location.later')}</Caption>
-              <Spacer size={space.xl} />
-              <Button tone="primary" label={t('onboarding.continue')} onPress={() => { void savePlace(); }} busy={busy} disabled={place.trim() === ''} />
-              <Spacer size={space.sm} />
-              <Button tone="quiet" label={t('onboarding.skip')} onPress={skip} />
+              <Section footer={t('onboarding.location.later')}>
+                <FieldRow first label={t('locations.name')} value={draft.place} onChangeText={(place) => set({ place })} autoCapitalize="words" />
+              </Section>
+              <View style={{ marginHorizontal: space.lg, marginTop: space.lg }}>
+                <Segmented
+                  options={PLACE_KINDS.map((k) => ({ value: k, label: t(`locations.kind.${k}` as TKey) }))}
+                  value={draft.placeKind}
+                  onChange={(placeKind) => set({ placeKind })}
+                />
+              </View>
+              <Footer>
+                <Button label={t('onboarding.continue')} variant="filled" full busy={busy} disabled={draft.place.trim() === ''} onPress={() => { void savePlace(); }} />
+              </Footer>
             </>
           ) : null}
 
           {step === 'offer' ? (
             <>
-              <Field label={t('packages.name')} value={offerName} onChangeText={setOfferName} />
-              <Spacer />
-              <Row style={{ gap: space.md }}>
-                <NumberField label={t('packages.credits')} value={offerSessions} onChangeText={setOfferSessions} />
-                <NumberField label={t('packages.price', { currency })} value={offerPrice} onChangeText={setOfferPrice} />
-              </Row>
-              <Spacer />
-              <Row><NumberField label={t('packages.validity')} value={offerDays} onChangeText={setOfferDays} /></Row>
-              <Spacer size={space.xl} />
-              <Button tone="primary" label={t('onboarding.continue')} onPress={() => { void saveOffer(); }} busy={busy}
-                disabled={offerName.trim() === '' || offerPrice.trim() === ''} />
-              <Spacer size={space.sm} />
-              <Button tone="quiet" label={t('onboarding.skip')} onPress={skip} />
+              <Section footer={t('packages.validityHint')}>
+                <FieldRow first label={t('packages.name')} value={draft.offerName} onChangeText={(offerName) => set({ offerName })} />
+                <FieldRow label={t('packages.credits')} value={draft.offerSessions} onChangeText={(offerSessions) => set({ offerSessions })} keyboardType="number-pad" />
+                <FieldRow label={t('onboarding.offer.price')} value={draft.offerPrice} onChangeText={(offerPrice) => set({ offerPrice })} keyboardType="decimal-pad"
+                  placeholder={moneyInput(0, currency)} suffix={currency} />
+                <FieldRow label={t('onboarding.offer.days')} value={draft.offerDays} onChangeText={(offerDays) => set({ offerDays })} keyboardType="number-pad" />
+              </Section>
+              {draft.offerPrice.trim() !== '' && price === null
+                ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>
+                    {t('onboarding.offer.priceInvalid', { places: currencyExponent(currency) })}
+                  </T>
+                : null}
+              <Footer>
+                <Button label={t('onboarding.continue')} variant="filled" full busy={busy} disabled={!offerOk} onPress={() => { void saveOffer(); }} />
+              </Footer>
+            </>
+          ) : null}
+
+          {step === 'payment' ? (
+            <>
+              <Section footer={t('onboarding.payment.footer')}>
+                <FieldRow first label={t('onboarding.payment.holder')} value={draft.holder} onChangeText={(holder) => set({ holder })} autoCapitalize="words" />
+                <FieldRow label={t('onboarding.payment.bank')} value={draft.bank} onChangeText={(bank) => set({ bank })} autoCapitalize="words" placeholder={t('onboarding.payment.optional')} />
+                <FieldRow compact label={t('paymentMethods.iban')} value={draft.iban} onChangeText={(iban) => set({ iban: formatIban(iban) })} figures autoCapitalize="none" placeholder="AE07 0331 …" />
+              </Section>
+              {draft.iban.trim() !== '' && !ibanOk
+                ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>{t('onboarding.payment.ibanInvalid')}</T>
+                : null}
+              <Section title={t('onboarding.payment.instructions')}>
+                <View style={{ padding: space.md }}>
+                  <Field value={draft.instructions} onChangeText={(instructions) => set({ instructions })} multiline
+                    placeholder={t('onboarding.payment.instructionsPlaceholder')} />
+                </View>
+              </Section>
+              <Footer>
+                <Button label={t('onboarding.continue')} variant="filled" full busy={busy} disabled={!paymentOk} onPress={() => { void savePayment(); }} />
+              </Footer>
+            </>
+          ) : null}
+
+          {step === 'units' ? (
+            <>
+              <View style={{ marginHorizontal: space.lg, marginTop: space.xl }}>
+                <Segmented
+                  options={[{ value: 'kg', label: t('onboarding.units.kg') }, { value: 'lb', label: t('onboarding.units.lb') }] as const}
+                  value={prefs.units}
+                  onChange={(units) => setPrefs({ units })}
+                />
+                <T variant="footnote" tone="label2" style={{ marginTop: space.sm, marginHorizontal: space.xs }}>{t('onboarding.units.hint')}</T>
+              </View>
+              <Footer>
+                <Button label={t('onboarding.continue')} variant="filled" full onPress={() => { void advance(); }} />
+              </Footer>
             </>
           ) : null}
 
           {step === 'client' ? (
             <>
-              <Field label={t('onboarding.client.name')} value={clientName} onChangeText={setClientName} autoCapitalize="words" />
-              <Spacer />
-              <Field label={t('onboarding.client.phone')} value={clientPhone} onChangeText={setClientPhone} keyboardType="phone-pad" autoCapitalize="none" />
-              <Spacer size={space.xs} />
-              <Caption>{t('onboarding.client.import')}</Caption>
-              <Spacer size={space.xl} />
-              <Card tone="raised">
-                <Body>{t('onboarding.readyTitle')}</Body>
-                <Spacer size={space.xs} />
-                <Caption>{t('onboarding.readyBody')}</Caption>
+              <Section footer={t('onboarding.client.offline')}>
+                <FieldRow first label={t('onboarding.client.name')} value={draft.clientName} onChangeText={(clientName) => set({ clientName })} autoCapitalize="words" />
+                <FieldRow label={t('onboarding.client.phone')} value={draft.clientPhone} onChangeText={(clientPhone) => set({ clientPhone })} keyboardType="phone-pad" figures autoCapitalize="none" />
+              </Section>
+              <T variant="footnote" tone="label2" weight="600" style={{ marginHorizontal: space.xl, marginTop: space.xl, marginBottom: space.sm }}>
+                {t('onboarding.client.goal').toUpperCase()}
+              </T>
+              <KindGrid
+                kinds={WIZARD_GOALS}
+                value={WIZARD_GOALS.find((k) => k === draft.clientGoal) ?? null}
+                onChange={(kind) => set({ clientGoal: draft.clientGoal === kind ? '' : kind })}
+              />
+              <T variant="footnote" tone="label2" style={{ marginHorizontal: space.xl, marginTop: space.sm }}>{t('onboarding.client.goalHint')}</T>
+              <Card style={{ marginHorizontal: space.lg, marginTop: space.xl }}>
+                <VStack gap={4}>
+                  <T variant="headline">{t('onboarding.readyTitle')}</T>
+                  <T variant="subhead" tone="label2">{t('onboarding.readyBody')}</T>
+                </VStack>
               </Card>
-              <Spacer />
-              <Button tone="primary" label={clientName.trim() ? t('onboarding.finishWithClient') : t('onboarding.finish')}
-                onPress={() => { void finish(); }} busy={busy} />
-            </>
-          ) : null}
-
-          {index > 0 ? (
-            <>
-              <Spacer size={space.sm} />
-              <Button tone="quiet" label={t('onboarding.back')} onPress={() => { setError(null); setStep(STEPS[index - 1]!); }} />
+              <Footer>
+                <Button
+                  label={draft.clientName.trim() ? t('onboarding.finishWithClient') : t('onboarding.finish')}
+                  variant="filled" full busy={busy}
+                  onPress={() => { void finish(); }}
+                />
+              </Footer>
             </>
           ) : null}
         </View>
       </ScrollView>
-    </Screen>
+    </KeyboardAvoidingView>
   );
+}
+
+function Footer({ children }: { children: React.ReactNode }) {
+  return <View style={{ paddingHorizontal: space.lg, marginTop: space.xl }}>{children}</View>;
 }

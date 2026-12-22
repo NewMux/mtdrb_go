@@ -13,29 +13,10 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/tenancy"
 )
 
-// RequireFeature refuses a route the caller's plan does not include.
-func RequireFeature(f Feature) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			principal, err := tenancy.RequireTrainer(r.Context())
-			if err != nil {
-				httpx.Error(w, r, err)
-				return
-			}
-			state := FromPrincipal(principal)
-			if !state.Allows(f) {
-				httpx.Error(w, r, errs.Forbidden(errs.CodeFeatureNotInPlan,
-					"%s is part of the Pro plan", f).
-					WithMeta("feature", string(f)).
-					WithMeta("plan", string(state.Effective())))
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-}
-
-// ReadOnlyWhenLapsed refuses writes from a lapsed account.
+// ReadOnlyWhenLapsed refuses writes from a lapsed account, when enforce is
+// on. With it off (PLAN_ENFORCEMENT's default, while the app has no way to
+// pay) it lets everything through: locking a trainer out of their own sync
+// with nothing they can do about it is worse than any unpaid trial.
 //
 // Mounted over everything a trainer changes, sync push included, and not
 // over the endpoints a lapsed trainer still needs: signing in and out,
@@ -43,7 +24,10 @@ func RequireFeature(f Feature) func(http.Handler) http.Handler {
 // refused whole, before any operation is looked at, so the device's outbox
 // keeps its operations waiting rather than parking each one as refused — they
 // send themselves once the plan is renewed.
-func ReadOnlyWhenLapsed(c clock.Clock) func(http.Handler) http.Handler {
+func ReadOnlyWhenLapsed(c clock.Clock, enforce bool) func(http.Handler) http.Handler {
+	if !enforce {
+		return func(next http.Handler) http.Handler { return next }
+	}
 	if c == nil {
 		c = clock.System{}
 	}
@@ -69,16 +53,19 @@ func ReadOnlyWhenLapsed(c clock.Clock) func(http.Handler) http.Handler {
 
 // Handler exposes the plan to its owner.
 type Handler struct {
-	pool  *db.Pool
-	clock clock.Clock
+	pool    *db.Pool
+	clock   clock.Clock
+	enforce bool
 }
 
-// NewHandler builds the subscription handler.
-func NewHandler(pool *db.Pool, c clock.Clock) *Handler {
+// NewHandler builds the subscription handler. enforce is the same switch the
+// route guard is given, so the summary never reports a lock the guard does
+// not apply.
+func NewHandler(pool *db.Pool, c clock.Clock, enforce bool) *Handler {
 	if c == nil {
 		c = clock.System{}
 	}
-	return &Handler{pool: pool, clock: c}
+	return &Handler{pool: pool, clock: c, enforce: enforce}
 }
 
 // Routes returns the subscription subtree.
@@ -97,7 +84,7 @@ func (h *Handler) summary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.pool.InTenantTx(r.Context(), principal.TenantID, func(tx pgx.Tx) error {
-		summary, err := Summarise(r.Context(), tx, principal.TenantID, h.clock.Now())
+		summary, err := Summarise(r.Context(), tx, principal.TenantID, h.clock.Now(), h.enforce)
 		if err != nil {
 			return err
 		}
@@ -119,7 +106,7 @@ func (h *Handler) setCancel(cancel bool) http.HandlerFunc {
 			if err := SetCancelAtPeriodEnd(r.Context(), tx, principal.TenantID, cancel); err != nil {
 				return err
 			}
-			summary, err := Summarise(r.Context(), tx, principal.TenantID, h.clock.Now())
+			summary, err := Summarise(r.Context(), tx, principal.TenantID, h.clock.Now(), h.enforce)
 			if err != nil {
 				return err
 			}

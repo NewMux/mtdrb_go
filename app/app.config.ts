@@ -44,12 +44,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     android: {
       ...config.android,
-      adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#121212' },
+      adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#007AFF' },
     },
     web: { ...config.web, favicon: './assets/favicon.png' },
     plugins: [
       ...(config.plugins ?? []),
-      ['expo-splash-screen', { image: './assets/splash-icon.png', imageWidth: 160, backgroundColor: '#121212' }],
+      ['expo-splash-screen', { image: './assets/splash-icon.png', imageWidth: 160, backgroundColor: '#007AFF' }],
     ],
     extra: {
       ...config.extra,

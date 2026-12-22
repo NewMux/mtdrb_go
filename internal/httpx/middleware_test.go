@@ -1,11 +1,16 @@
 package httpx
 
 import (
+	"bytes"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ratelimit"
 )
 
@@ -71,5 +76,21 @@ func TestRateLimitIsPerCaller(t *testing.T) {
 	}
 	if code := call("198.51.100.8"); code != http.StatusOK {
 		t.Errorf("another caller was limited too: %d", code)
+	}
+}
+
+// The address of a shared page is all that protects it, so a log line must
+// not be another way in.
+func TestSharedPageTokensStayOutOfTheLog(t *testing.T) {
+	var log bytes.Buffer
+	h := AccessLog(slog.New(slog.NewTextHandler(&log, nil)))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Error(w, r, errs.Internal(errors.New("boom"), "render"))
+	}))
+	for _, path := range []string{"/public/reports/s3cret-token", "/public/invoices/s3cret-token/", "/v1/clients"} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	}
+	if got := log.String(); strings.Contains(got, "s3cret") || !strings.Contains(got, "/public/reports/[token]") ||
+		!strings.Contains(got, "path=/v1/clients") {
+		t.Errorf("log = %s", got)
 	}
 }

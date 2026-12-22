@@ -53,7 +53,7 @@ func Recoverer(next http.Handler) http.Handler {
 				// is consistent; what remains is to report and record it.
 				logger.From(r.Context()).ErrorContext(r.Context(), "panic recovered",
 					slog.Any("panic", rec),
-					slog.String("path", r.URL.Path),
+					slog.String("path", loggedPath(r.URL.Path)),
 					slog.String("stack", string(debug.Stack())),
 				)
 				Error(w, r, errs.Internal(nil, "unhandled panic"))
@@ -93,15 +93,15 @@ func AccessLog(base *slog.Logger) func(http.Handler) http.Handler {
 			reqLogger := base.With(
 				slog.String("request_id", RequestIDFrom(r.Context())),
 				slog.String("method", r.Method),
-				slog.String("path", r.URL.Path),
+				slog.String("path", loggedPath(r.URL.Path)),
 			)
 			ctx := logger.Into(r.Context(), reqLogger)
 
 			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rec, r.WithContext(ctx))
 
-			// Query strings can carry share tokens, so the raw URL is never
-			// logged — only the path.
+			// Query strings can carry secrets, so the raw URL is never logged
+			// — only the path, with a share token taken out of it.
 			reqLogger.InfoContext(ctx, "request",
 				slog.Int("status", rec.status),
 				slog.Int("bytes", rec.bytes),
@@ -109,6 +109,21 @@ func AccessLog(base *slog.Logger) func(http.Handler) http.Handler {
 			)
 		})
 	}
+}
+
+// loggedPath is a request's path as the log may keep it. A shared page's
+// address is the whole of its protection, so a log line carrying the token
+// would let anyone who reads the logs open the page.
+func loggedPath(path string) string {
+	rest, public := strings.CutPrefix(path, "/public/")
+	if !public {
+		return path
+	}
+	kind, token, _ := strings.Cut(rest, "/")
+	if token == "" {
+		return path
+	}
+	return "/public/" + kind + "/[token]"
 }
 
 // CORS applies a strict allowlist. Wildcards are rejected in production by

@@ -12,7 +12,7 @@ func TestSensitiveKindsAreClassifiedByDefault(t *testing.T) {
 			t.Errorf("%s classified as %q, want sensitive", k, got)
 		}
 	}
-	for _, k := range []Kind{KindExerciseDemo, KindOther} {
+	for _, k := range []Kind{KindExerciseDemo, KindOther, KindLogo} {
 		if got := sensitivityFor(k); got != Standard {
 			t.Errorf("%s classified as %q, want standard", k, got)
 		}
@@ -64,7 +64,7 @@ func TestEveryAllowedTypeHasAnExtension(t *testing.T) {
 func TestEveryKindHasLimitsAndTypes(t *testing.T) {
 	kinds := []Kind{
 		KindProgressPhoto, KindReceipt, KindSignature,
-		KindFormCheckVideo, KindExerciseDemo, KindOther,
+		KindFormCheckVideo, KindExerciseDemo, KindOther, KindLogo,
 	}
 	for _, k := range kinds {
 		if _, ok := maxBytes[k]; !ok {

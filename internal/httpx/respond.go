@@ -71,7 +71,7 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 		body.Message = "an unexpected error occurred"
 		logger.From(ctx).ErrorContext(ctx, "request failed",
 			slog.String("error", err.Error()),
-			slog.String("path", r.URL.Path),
+			slog.String("path", loggedPath(r.URL.Path)),
 			slog.String("method", r.Method),
 			slog.String("request_id", reqID),
 		)

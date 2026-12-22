@@ -62,6 +62,9 @@ type harness struct {
 type harnessOptions struct {
 	clock  clock.Clock
 	mailer mail.Sender
+	// enforcePlans turns PLAN_ENFORCEMENT on, as a deployment that can sell
+	// the plan would.
+	enforcePlans bool
 }
 
 func newHarness(t *testing.T) *harness {
@@ -108,6 +111,7 @@ func newHarnessWith(t *testing.T, o harnessOptions) *harness {
 		PublicBaseURL:   cfg.PublicBaseURL,
 		Mailer:          o.mailer,
 		AppURL:          "https://app.coachpulse.test",
+		PlanEnforcement: o.enforcePlans,
 	})
 	srv := api.New(cfg, pool, slog.New(slog.DiscardHandler), services.Handlers())
 
@@ -190,6 +194,28 @@ func TestHealthAndReadiness(t *testing.T) {
 	}
 	if status, body := h.do(http.MethodGet, "/readyz", "", nil); status != http.StatusOK || body["status"] != "ready" {
 		t.Errorf("readyz = %d %v", status, body)
+	}
+}
+
+// A new trainer can book someone on day one: signup seeds the session types
+// the booking sheet offers, in the same transaction as the tenant.
+func TestSignupSeedsBookableSessionTypes(t *testing.T) {
+	h := newHarness(t)
+	token := h.signup("fresh@gym.io")
+
+	status, body := h.do(http.MethodGet, "/v1/sessions/session-types", token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list session types = %d %v", status, body)
+	}
+	types, _ := body["session_types"].([]any)
+	names := map[string]bool{}
+	for _, raw := range types {
+		names[raw.(map[string]any)["name"].(string)] = true
+	}
+	for _, want := range []string{"1-on-1", "Duo", "Assessment"} {
+		if !names[want] {
+			t.Errorf("session type %q was not seeded; got %v", want, names)
+		}
 	}
 }
 
@@ -322,6 +348,17 @@ func TestParQAndWaiverFlowOverHTTP(t *testing.T) {
 	}
 	if parq["requires_clearance"] != true {
 		t.Error("a yes answer did not set requires_clearance")
+	}
+
+	// The doctor's note arrives, and the clearance is recorded.
+	status, cleared := h.do(http.MethodPost,
+		fmt.Sprintf("/v1/clients/%s/parq/%s/clearance", clientID, parq["id"]), token, nil)
+	if status != http.StatusOK || cleared["cleared_at"] == nil {
+		t.Fatalf("record clearance = %d %v", status, cleared)
+	}
+	status, latest := h.do(http.MethodGet, "/v1/clients/"+clientID+"/parq", token, nil)
+	if status != http.StatusOK || latest["cleared_at"] == nil {
+		t.Errorf("the latest PAR-Q does not show the clearance: %d %v", status, latest)
 	}
 
 	status, waiver := h.do(http.MethodPost, "/v1/waivers", token, map[string]any{
@@ -492,7 +529,7 @@ func TestJourneyAOverHTTP(t *testing.T) {
 	clientID := client["id"].(string)
 
 	status, sessionType := h.do(http.MethodPost, "/v1/sessions/session-types", token, map[string]any{
-		"name": "1-on-1", "duration_minutes": 60, "capacity": 1, "credit_cost": 1,
+		"name": "PT hour", "duration_minutes": 60, "capacity": 1, "credit_cost": 1,
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create session type = %d %v", status, sessionType)
@@ -584,7 +621,7 @@ func TestBufferConflictOverHTTP(t *testing.T) {
 	_, client := h.do(http.MethodPost, "/v1/clients", token, map[string]any{"full_name": "Client A"})
 	clientID := client["id"].(string)
 	_, sessionType := h.do(http.MethodPost, "/v1/sessions/session-types", token, map[string]any{
-		"name": "1-on-1", "duration_minutes": 60, "capacity": 1, "credit_cost": 1,
+		"name": "PT hour", "duration_minutes": 60, "capacity": 1, "credit_cost": 1,
 	})
 	typeID := sessionType["id"].(string)
 
@@ -859,6 +896,40 @@ func TestIdempotentPaymentReplay(t *testing.T) {
 	}
 }
 
+// A payment entered in error is reversed, not deleted: the invoice is owed
+// again, and the list shows the payment and its correction.
+func TestReversingAPaymentOverHTTP(t *testing.T) {
+	h := newHarness(t)
+	token := h.signup("coach@gym.io")
+	invoiceID, _ := h.issueSharedInvoice(token)
+
+	status, paid := h.do(http.MethodPost, "/v1/invoices/"+invoiceID+"/payments", token,
+		map[string]any{"amount_minor": 20000, "instrument": "cash"})
+	if status != http.StatusCreated {
+		t.Fatalf("record payment = %d %v", status, paid)
+	}
+	paymentID := paid["payment"].(map[string]any)["id"].(string)
+
+	path := "/v1/invoices/" + invoiceID + "/payments/" + paymentID + "/reverse"
+	status, reversed := h.do(http.MethodPost, path, token, map[string]any{"reason": "recorded on the wrong invoice"})
+	if status != http.StatusOK {
+		t.Fatalf("reverse = %d %v", status, reversed)
+	}
+	invoice := reversed["invoice"].(map[string]any)
+	if invoice["paid_minor"].(float64) != 0 || invoice["status"] != "issued" {
+		t.Errorf("after reversal: paid %v, status %v; want 0, issued", invoice["paid_minor"], invoice["status"])
+	}
+
+	if status, _ := h.do(http.MethodPost, path, token, map[string]any{}); status != http.StatusConflict {
+		t.Errorf("a second reversal = %d, want 409", status)
+	}
+
+	status, list := h.do(http.MethodGet, "/v1/invoices/"+invoiceID+"/payments", token, nil)
+	if status != http.StatusOK || len(list["payments"].([]any)) != 2 {
+		t.Errorf("payments after a reversal = %d %v, want the payment and its correction", status, list)
+	}
+}
+
 // Reusing a key for a different request is a client bug, and treating it as a
 // replay would silently drop a real payment.
 func TestIdempotencyKeyReusedForADifferentRequestIsRefused(t *testing.T) {
@@ -987,6 +1058,21 @@ func TestProgrammingOverHTTP(t *testing.T) {
 			}); status != http.StatusOK {
 			t.Fatalf("log set %d = %d %v", set, status, logged)
 		}
+	}
+
+	// A fourth, ticked by mistake, is taken away again.
+	_, mistake := h.do(http.MethodPost, "/v1/workouts/"+workoutID+"/sets", token,
+		map[string]any{"exercise_id": squatID, "set_index": 4, "reps": 1, "load_grams": 900000})
+	if status, body := h.do(http.MethodDelete, "/v1/workouts/"+workoutID+"/sets/"+mistake["id"].(string), token, nil); status != http.StatusNoContent {
+		t.Fatalf("delete set = %d %v", status, body)
+	}
+	if _, body := h.do(http.MethodGet, "/v1/workouts/"+workoutID, token, nil); len(body["sets"].([]any)) != 3 {
+		t.Errorf("the workout holds %v after the deletion, want 3 sets", body["sets"])
+	}
+	// With no prescription in the slot, a swap has to say what it replaces.
+	if status, body := h.do(http.MethodPut, "/v1/workouts/"+workoutID+"/slots/"+squatID+"/exercise", token,
+		map[string]any{"exercise_id": squatID}); status != http.StatusUnprocessableEntity && status != http.StatusBadRequest {
+		t.Errorf("a swap from nothing = %d %v, want it refused", status, body)
 	}
 
 	status, completed := h.do(http.MethodPost, "/v1/workouts/"+workoutID+"/complete", token,

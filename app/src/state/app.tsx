@@ -9,19 +9,34 @@
  */
 
 import React, {
-  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
+  createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState,
 } from 'react';
 import { AppState as RNAppState, type AppStateStatus } from 'react-native';
 import Constants from 'expo-constants';
+import { getLocales } from 'expo-localization';
 
+import { describeError } from '@/api/describe';
 import { ApiClient, NetworkError } from '@/api/client';
-import type { Account } from '@/api/types';
+import type { Account, SessionResponse } from '@/api/types';
 import { openDatabase } from '@/db';
 import { getMeta, setMeta, type Database } from '@/db/types';
-import { forgetPractice } from '@/db/forget';
+import { forgetWhenQuiet } from '@/db/forget';
+import { adoptDevice, checkNewPractice, claimDevice } from '@/db/owner';
+import { currentI18n, type Locale } from '@/i18n';
+import { resolveLanguage, type LanguagePreference } from '@/i18n/language';
+import { isRTL } from '@/i18n/plural';
+import { needsRestart, restartInto } from '@/lib/direction';
+import { deviceTimeZone } from '@/lib/locale';
+import { clearSharedFiles } from '@/lib/share-file';
 import { isWeb, secureTokens } from '@/auth/tokens';
 import { synchronise, type SyncReport } from '@/sync/engine';
+import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
+import { flushSetup, markSetupNeeded, pendingSetup } from '@/features/onboarding';
+import { withPracticeCurrency } from '@/features/settings';
+import { useReadFailure } from '@/state/notice';
 import * as outbox from '@/sync/outbox';
+import { photoCounts, sweepPhotoFiles, uploadPhotos } from '@/features/photos';
+import { photoFiles } from '@/lib/photo-files';
 
 /** How often a foregrounded app tries to drain the outbox. */
 const SYNC_INTERVAL_MS = 45_000;
@@ -30,34 +45,51 @@ const SYNC_INTERVAL_MS = 45_000;
  * A build with no server behind it.
  *
  * Not a mock: every screen already reads local SQLite, so this is the real app
- * seeded from a recording of the real server (see src/demo/replay.ts). What it
- * cannot do is anything the server decides next — burn a credit, recognise
- * revenue, settle an invoice — so those stay queued, exactly as they would on
- * a phone with no signal.
+ * with the sync engine idle. What it cannot do is anything the server decides
+ * — burn a credit, recognise revenue, settle an invoice — so those stay
+ * queued, exactly as they would on a phone with no signal.
  */
 export const DEMO = process.env.EXPO_PUBLIC_DEMO === '1';
 
-type DemoModule = typeof import('@/demo/replay');
-type DemoKit = { module: DemoModule; recording: import('@/demo/replay').Recording };
+const ACCOUNT_KEY = 'auth.account';
+const PREFS_KEY = 'ui.prefs';
+/**
+ * Set once someone has chosen "Explore with Sample Data" in a demo build. Not
+ * under auth.* or sync.*: the demo practice is not a real one to forget.
+ */
+const DEMO_ENTERED_KEY = 'demo.entered';
+/** The direction last restarted into, so a phone that refuses it is asked once, not for ever. */
+const DIRECTION_KEY = 'ui.direction';
 
 /**
- * The replay and its recording, in a demo build only.
+ * Device-local preferences.
  *
- * A require on the inlined flag, as in src/db/index.ts: a normal build drops
- * the branch, and with it half a megabyte of fixture.
+ * Kept on the device rather than the server: a trainer who wants dark mode on
+ * the gym tablet and light on their phone should get both.
  */
-function loadDemo(): DemoKit | null {
-  if (process.env.EXPO_PUBLIC_DEMO !== '1') return null;
-  /* eslint-disable @typescript-eslint/no-var-requires */
-  return {
-    module: require('@/demo/replay') as DemoModule,
-    recording: require('@/demo/fixtures/recording.json') as DemoKit['recording'],
-  };
-  /* eslint-enable @typescript-eslint/no-var-requires */
+export interface Prefs {
+  /** 'system' follows the phone's languages (src/i18n/language.ts). */
+  language: LanguagePreference;
+  theme: 'system' | 'light' | 'dark';
+  units: 'kg' | 'lb';
+  /** Default rest between working sets, in seconds. */
+  restSeconds: number;
 }
 
-const ACCOUNT_KEY = 'auth.account';
+export const DEFAULT_PREFS: Prefs = { language: 'system', theme: 'system', units: 'kg', restSeconds: 90 };
 const LAST_SYNC_KEY = 'sync.last_at';
+
+/**
+ * Read once: a phone whose language changes restarts the app itself on iOS,
+ * and on Android the next launch picks it up, with the layout to match.
+ */
+const deviceLanguages: string[] = (() => {
+  try {
+    return getLocales().map((l) => l.languageTag);
+  } catch {
+    return [];
+  }
+})();
 
 export interface SyncState {
   running: boolean;
@@ -66,8 +98,6 @@ export interface SyncState {
   pending: number;
   failed: number;
   error: string | null;
-  /** The plan has lapsed: everything queued waits for a renewal. */
-  inactive: boolean;
 }
 
 interface AppContextValue {
@@ -91,23 +121,56 @@ interface AppContextValue {
   revision: number;
   /** Tells open screens their data changed. */
   touch: () => void;
-  /** Throws an ApiError `mfa_required` when a second factor is needed. */
-  signIn: (email: string, password: string) => Promise<void>;
-  /** Finishes a sign-in that stopped for a code. */
-  completeMfa: (mfaToken: string, code: string) => Promise<void>;
-  signUp: (input: {
-    email: string; password: string; display_name: string;
-    business_name?: string; currency?: string; timezone?: string;
-  }) => Promise<void>;
-  signOut: () => Promise<void>;
   /**
-   * Deletes the account on the server, then everything of it on this device.
-   * Resolves with when the practice is removed for good (for an owner).
+   * Signs in. Throws UnsentWorkError (src/db/owner) when the account is from
+   * another practice and the device holds the last one's unsent work; call
+   * again with `discardUnsent` once the trainer has agreed to drop it.
    */
-  deleteAccount: (password: string) => Promise<{ scope: 'practice' | 'user'; purge_after?: string }>;
-  /** Keeps the stored account in step after a profile change. */
-  updateAccount: (patch: Partial<Account>) => Promise<void>;
+  signIn: (email: string, password: string, options?: { discardUnsent?: boolean }) => Promise<void>;
+  signUp: (input: SignUpInput, options?: { discardUnsent?: boolean }) => Promise<void>;
+  /**
+   * The second half of a sign-in with two-step on: the token `signIn`'s
+   * refusal carried, and the code from the trainer's phone.
+   */
+  verifyMfa: (mfaToken: string, code: string, options?: { discardUnsent?: boolean }) => Promise<void>;
+  /**
+   * Ends the session and takes the practice's data off this device.
+   * `keepUnsent` leaves it all in place, for a trainer who chose to come back
+   * for work the server has not taken yet.
+   */
+  signOut: (options?: { keepUnsent?: boolean }) => Promise<void>;
+  /** Deletes the account on the server, then everything of it here. */
+  deleteAccount: (password: string) => Promise<void>;
+  /**
+   * Opens the sample practice. Only a demo build has one; the welcome pages
+   * offer it there and nowhere else.
+   */
+  enterDemo: () => Promise<void>;
+  /**
+   * Changes the stored account after the server changed what it describes —
+   * the practice's currency, set during set-up before any money exists.
+   */
+  updateAccount: (patch: Partial<Pick<Account, 'currency' | 'display_name' | 'email'>>) => Promise<void>;
   syncNow: () => Promise<SyncReport | null>;
+  prefs: Prefs;
+  setPrefs: (patch: Partial<Omit<Prefs, 'language'>>) => void;
+  /** The language in use, the phone's or the one chosen. */
+  locale: Locale;
+  /**
+   * Whether choosing `language` turns the layout round, which on a phone
+   * restarts the app: worth asking first.
+   */
+  languageRestarts: (language: LanguagePreference) => boolean;
+  /** Changes the language, restarting where the layout has to turn round. */
+  setLanguage: (language: LanguagePreference) => Promise<void>;
+}
+
+export interface SignUpInput {
+  email: string;
+  password: string;
+  display_name: string;
+  business_name?: string;
+  currency?: string;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -123,7 +186,7 @@ const AppContext = createContext<AppContextValue | null>(null);
  * EXPO_PUBLIC_ is Expo's own convention: it is inlined at build time, so this
  * works in a release build too.
  */
-export function baseUrl(): string {
+function baseUrl(): string {
   const fromEnv = process.env.EXPO_PUBLIC_API_URL;
   if (fromEnv) return fromEnv.replace(/\/+$/, '');
 
@@ -137,9 +200,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const [prefs, setPrefsState] = useState<Prefs>(DEFAULT_PREFS);
   const [sync, setSync] = useState<SyncState>({
     running: false, offline: false, lastSyncAt: null, pending: 0, failed: 0, error: null,
-    inactive: false,
   });
 
   // Held in a ref so the API client, built once, can reach the current setter
@@ -147,24 +210,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // refresh promise that keeps concurrent 401s from spending the token twice.
   const signedOut = useRef<() => void>(() => {});
 
-  const demo = useMemo(loadDemo, []);
   const api = useMemo(
-    () => demo
-      ? new demo.module.DemoApi(demo.recording)
-      : new ApiClient({
-        baseUrl: baseUrl(),
-        tokens: secureTokens,
-        onSignedOut: () => signedOut.current(),
-        cookieTransport: isWeb,
-      }),
-    [demo],
+    () => new ApiClient({
+      baseUrl: baseUrl(),
+      tokens: secureTokens,
+      // Without it a reload of the web build ends the session and leaves the
+      // practice's data in the browser with nobody signed in to clear it.
+      cookieTransport: isWeb,
+      onSignedOut: () => signedOut.current(),
+    }),
+    [],
   );
 
   const touch = useCallback(() => setRevision((r) => r + 1), []);
 
   const refreshCounts = useCallback(async (database: Database) => {
-    const counts = await outbox.counts(database);
-    setSync((s) => ({ ...s, pending: counts.pending, failed: counts.failed }));
+    // A badge is not worth a failure: the last count stands until the next.
+    try {
+      const counts = await waiting(database);
+      setSync((s) => ({ ...s, ...counts }));
+    } catch (cause) {
+      console.warn('failed:', cause);
+    }
   }, []);
 
   // Open the database and restore the signed-in account, in that order: the
@@ -184,11 +251,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       if (cancelled) return;
 
-      if (demo) {
-        await demo.module.replay(database, api as InstanceType<DemoModule['DemoApi']>);
+      const storedPrefs = await getMeta(database, PREFS_KEY);
+      let restored = DEFAULT_PREFS;
+      if (storedPrefs) {
+        try {
+          restored = { ...DEFAULT_PREFS, ...(JSON.parse(storedPrefs) as Partial<Prefs>) };
+        } catch {
+          // A corrupt preference blob is not worth failing a launch over.
+        }
+      }
+      if (cancelled) return;
+      setPrefsState(restored);
+
+      // The phone's language changed since the last launch, or this is the
+      // first one on an Arabic phone: turn round before anything is drawn.
+      const rtl = isRTL(resolveLanguage(restored.language, deviceLanguages));
+      if (needsRestart(rtl) && (await getMeta(database, DIRECTION_KEY)) !== String(rtl)) {
+        await setMeta(database, DIRECTION_KEY, String(rtl));
+        try {
+          await restartInto(rtl);
+          return;
+        } catch {
+          // No way to restart here. The words are still right; the layout
+          // follows at the next launch.
+        }
+      } else if (!needsRestart(rtl)) {
+        await setMeta(database, DIRECTION_KEY, '');
+      }
+
+      if (DEMO) {
+        await seedDemo(database);
+        const entered = await getMeta(database, DEMO_ENTERED_KEY);
         if (cancelled) return;
         setDb(database);
-        setAccount(demo.recording.account);
+        // The welcome pages first, the way a real first launch looks; once
+        // the visitor has gone in, a reload goes straight back in.
+        if (entered) setAccount(DEMO_ACCOUNT);
         await refreshCounts(database);
         setReady(true);
         return;
@@ -203,43 +301,92 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Both halves must be present. A stored account with no token would show
       // a roster the app cannot refresh; a token with no account has nobody to
       // show it to.
-      if (stored && token) setAccount(JSON.parse(stored) as Account);
+      if (stored && token) {
+        const known = JSON.parse(stored) as Account;
+        // A device signed in before it learned whose data it holds: the
+        // signed-in account's, by definition.
+        await adoptDevice(database, known);
+        if (cancelled) return;
+        setAccount(known);
+      }
       setSync((s) => ({ ...s, lastSyncAt: lastSync }));
       await refreshCounts(database);
       setReady(true);
-    })();
+    })().catch((cause: unknown) => {
+      // It opened and then could not be read. Said on screen, because the
+      // alternative is a launch that never ends.
+      if (cancelled) return;
+      setFatal(cause instanceof Error ? cause.message : String(cause));
+      setReady(true);
+    });
     return () => { cancelled = true; };
-  }, [refreshCounts, demo, api]);
+  }, [refreshCounts]);
 
-  const syncNow = useCallback(async (): Promise<SyncReport | null> => {
+  const signedIn = useRef(false);
+  useEffect(() => { signedIn.current = account !== null; }, [account]);
+
+  // The sync now running, so signing out can wait for it: a page of rows
+  // written after the practice was cleared would put its clients back.
+  const inFlight = useRef<Promise<unknown>>(Promise.resolve());
+
+  const runSync = useCallback(async (): Promise<SyncReport | null> => {
     if (!db || !account) return null;
     // Nothing to sync with. The outbox still fills up, which is the point:
     // the badge shows what would be sent.
     if (DEMO) {
-      const counts = await outbox.counts(db);
+      const counts = await waiting(db);
       setSync((s) => ({ ...s, ...counts, running: false, offline: true, error: null }));
       return null;
     }
 
     setSync((s) => ({ ...s, running: true, error: null }));
+    // The practice set-up answered offline goes first: the settings it
+    // carries (the zone, the currency) are what the pull that follows should
+    // already reflect.
+    const setup = await flushSetup(db, api).catch(() => null);
     const report = await synchronise(db, api);
+    if (!report.error && setup?.refused.length) {
+      report.error = setup.refused[0]!.error.message;
+      report.cause = setup.refused[0]!.error;
+    }
     const at = new Date().toISOString();
     if (!report.offline) await setMeta(db, LAST_SYNC_KEY, at);
 
-    const counts = await outbox.counts(db);
+    const counts = await waiting(db);
     setSync({
       running: false,
       offline: report.offline,
       lastSyncAt: report.offline ? null : at,
       pending: counts.pending,
       failed: counts.failed,
-      error: report.error ?? null,
-      inactive: report.inactive ?? false,
+      error: report.error ? describeError(report.cause ?? new Error(report.error), currentI18n()) : null,
     });
     // Rows arrived, so anything on screen is now stale.
-    if (report.pulled > 0 || report.pushed > 0) touch();
+    if (report.pulled > 0 || report.pushed > 0 || setup?.refused.length) touch();
+
+    // Photos last, over a connection that just worked, and only once the rest
+    // is on screen: the day's work is lines of text and must not wait behind
+    // megabytes.
+    if (!report.offline) {
+      const landed = await uploadPhotos(db, api, photoFiles).catch(() => 0);
+      report.pushed += landed;
+      await refreshCounts(db);
+      if (landed > 0) touch();
+    }
     return report;
-  }, [db, account, api, touch]);
+  }, [db, account, api, touch, refreshCounts]);
+
+  const syncNow = useCallback((): Promise<SyncReport | null> => {
+    const run = runSync().catch((cause: unknown) => {
+      // The server's failures come back in the report. This is the device's
+      // own, and it must not leave the badge turning for ever.
+      console.warn('failed:', cause);
+      setSync((s) => ({ ...s, running: false, error: describeError(cause, currentI18n()) }));
+      return null;
+    });
+    inFlight.current = Promise.allSettled([inFlight.current, run]);
+    return run;
+  }, [runSync]);
 
   // Keep the mirror honest: on sign-in, on a timer, and whenever the trainer
   // brings the app back to the foreground — which is the moment they are most
@@ -270,68 +417,182 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (db) await setMeta(db, ACCOUNT_KEY, next ? JSON.stringify(next) : '');
   }, [db]);
 
-  const signIn = useCallback(async (email: string, password: string) => {
+  // Money is written in the account's currency, so it follows the practice's.
+  useEffect(() => {
+    if (!db || !account || DEMO) return;
+    let cancelled = false;
+    void withPracticeCurrency(db, account).then((next) => {
+      if (next && !cancelled) return persistAccount(next);
+      return undefined;
+    }).catch((cause) => console.warn('failed:', cause));
+    return () => { cancelled = true; };
+  }, [db, account, revision, persistAccount]);
+
+  /**
+   * Makes this device the new account's before anything syncs (src/db/owner).
+   *
+   * If the trainer has not yet agreed to drop another practice's unsent
+   * work, the new session is ended again — its tokens must not sit on a device
+   * whose outbox belongs to someone else — and the question goes to the
+   * screen.
+   */
+  const enter = useCallback(async (next: Account, discardUnsent: boolean, newPractice = false) => {
+    // The sign-in screen is shown only once the database is open.
+    if (!db) throw new Error(currentI18n().t('errors.storage'));
+    let outcome: 'kept' | 'wiped';
+    try {
+      outcome = await claimDevice(db, next, { discardUnsent });
+    } catch (cause) {
+      await api.logout().catch(() => undefined);
+      throw cause;
+    }
+    if (outcome === 'wiped') {
+      setSync((s) => ({ ...s, lastSyncAt: null, error: null }));
+      await refreshCounts(db);
+      touch();
+    }
+    // Before the account is published, so the root gate's first look at it
+    // already sends the owner of a brand-new practice to set it up.
+    if (newPractice) await markSetupNeeded(db);
+    await persistAccount(next);
+  }, [db, api, persistAccount, refreshCounts, touch]);
+
+  const signIn = useCallback(async (email: string, password: string, options: { discardUnsent?: boolean } = {}) => {
     const session = await api.login(email, password);
-    await persistAccount(session.account);
-  }, [api, persistAccount]);
+    await enter(session.account, options.discardUnsent === true);
+  }, [api, enter]);
 
-  const completeMfa = useCallback(async (mfaToken: string, code: string) => {
-    const session = await api.verifyMfa(mfaToken, code);
-    await persistAccount(session.account);
-  }, [api, persistAccount]);
+  const verifyMfa = useCallback(async (mfaToken: string, code: string, options: { discardUnsent?: boolean } = {}) => {
+    const session: SessionResponse = await api.verifyMfa(mfaToken, code);
+    await enter(session.account, options.discardUnsent === true);
+  }, [api, enter]);
 
-  const signUp = useCallback(async (input: {
-    email: string; password: string; display_name: string;
-    business_name?: string; currency?: string; timezone?: string;
-  }) => {
-    const session = await api.signup(input);
-    await persistAccount(session.account);
-  }, [api, persistAccount]);
+  const signUp = useCallback(async (input: SignUpInput, options: { discardUnsent?: boolean } = {}) => {
+    // The device's zone, so the server's "today", "this month" and repeats
+    // run on the trainer's clock rather than UTC.
+    const timezone = deviceTimeZone();
+    // Asked before the account exists (src/db/owner checkNewPractice): asked
+    // after, agreeing would repeat a sign-up the server already took.
+    if (!db) throw new Error(currentI18n().t('errors.storage'));
+    await checkNewPractice(db, options);
+    const session = await api.signup({ ...input, ...(timezone ? { timezone } : {}) });
+    await enter(session.account, options.discardUnsent === true, true);
+  }, [api, db, enter]);
+
+  /** Takes the practice off this device, once nothing is still writing to it. */
+  const erase = useCallback(async () => {
+    if (!db) return;
+    signedIn.current = false;
+    await forgetWhenQuiet(db, inFlight.current, () => signedIn.current);
+    // Exported files too. A file the system will not let go of must not stop
+    // the sign-out.
+    try { clearSharedFiles(); } catch { /* the system empties the cache */ }
+    await sweepPhotoFiles(db, photoFiles).catch(() => undefined);
+    setAccount(null);
+    setSync({ running: false, offline: false, lastSyncAt: null, pending: 0, failed: 0, error: null });
+    touch();
+  }, [db, touch]);
 
   /**
    * Signs out.
    *
-   * The local mirror is deliberately *not* wiped. A trainer who signs out with
-   * unsent attendance in the outbox has real work queued on this device, and
-   * dropping it to be tidy would lose money that was actually earned. The
-   * tokens go; the evidence stays.
+   * The practice's data goes with the session: a phone handed to someone else
+   * must not still hold its clients' names, health answers and measurements.
+   * The one exception is the trainer's own choice (`keepUnsent`). Work still
+   * in the outbox is real work, and dropping it to be tidy would lose money
+   * that was actually earned, so Settings asks first; what is kept stays
+   * marked as this practice's, and another practice signing in starts clean
+   * (src/db/owner).
+   *
+   * The server session is ended too, so the refresh token cannot be used
+   * again. With no signal that cannot happen, and signing out still does.
    */
-  const signOut = useCallback(async () => {
-    // Ending the session on the server matters most on the web, where the
-    // refresh cookie would otherwise sign the next reload straight back in.
-    // Best effort: signing out with no signal still signs this device out.
-    try {
-      await api.logout();
-    } catch {
-      await secureTokens.clear();
+  const signOut = useCallback(async ({ keepUnsent = false }: { keepUnsent?: boolean } = {}) => {
+    if (DEMO) {
+      if (db) await db.execute('DELETE FROM meta WHERE key = ?', [DEMO_ENTERED_KEY]);
+      setAccount(null);
+      return;
     }
-    await persistAccount(null);
-  }, [api, persistAccount]);
+    await api.logout().catch(() => undefined);
+    await secureTokens.clear();
+    if (keepUnsent) await persistAccount(null);
+    else await erase();
+  }, [api, db, persistAccount, erase]);
 
   const deleteAccount = useCallback(async (password: string) => {
-    const result = await api.post<{ scope: 'practice' | 'user'; purge_after?: string }>(
-      '/v1/session/delete-account', { password });
-    // The server has revoked every session; what remains is this device.
+    await api.post('/v1/session/delete-account', { password });
     await secureTokens.clear();
-    if (db) await forgetPractice(db);
-    await persistAccount(null);
-    return result;
-  }, [api, db, persistAccount]);
+    await erase();
+  }, [api, erase]);
 
-  const updateAccount = useCallback(async (patch: Partial<Account>) => {
-    if (account) await persistAccount({ ...account, ...patch });
+  const enterDemo = useCallback(async () => {
+    if (!DEMO || !db) return;
+    await setMeta(db, DEMO_ENTERED_KEY, new Date().toISOString());
+    setAccount(DEMO_ACCOUNT);
+  }, [db]);
+
+  const updateAccount = useCallback(async (patch: Partial<Pick<Account, 'currency' | 'display_name' | 'email'>>) => {
+    if (!account) return;
+    const next = { ...account, ...patch };
+    if (DEMO) { setAccount(next); return; }
+    await persistAccount(next);
   }, [account, persistAccount]);
 
   signedOut.current = () => { void persistAccount(null); };
 
+  const locale = resolveLanguage(prefs.language, deviceLanguages);
+
+  const languageRestarts = useCallback(
+    (language: LanguagePreference) => needsRestart(isRTL(resolveLanguage(language, deviceLanguages))), []);
+
+  const setLanguage = useCallback(async (language: LanguagePreference) => {
+    const next = { ...prefs, language };
+    // Written before the restart, which would otherwise come up in the old one.
+    if (db) await setMeta(db, PREFS_KEY, JSON.stringify(next));
+    const rtl = isRTL(resolveLanguage(language, deviceLanguages));
+    if (needsRestart(rtl)) {
+      if (db) await setMeta(db, DIRECTION_KEY, String(rtl));
+      try {
+        await restartInto(rtl);
+        return;
+      } catch {
+        // As at launch: the words now, the layout at the next one.
+      }
+    }
+    setPrefsState(next);
+  }, [db, prefs]);
+
+  const setPrefs = useCallback((patch: Partial<Prefs>) => {
+    setPrefsState((current) => {
+      const next = { ...current, ...patch };
+      // The choice holds until the app closes either way.
+      if (db) setMeta(db, PREFS_KEY, JSON.stringify(next)).catch((cause) => console.warn('failed:', cause));
+      return next;
+    });
+  }, [db]);
+
   const value = useMemo<AppContextValue>(
     () => ({
-      db, api, account, ready, fatal, sync, revision, touch, signIn, completeMfa, signUp, signOut, deleteAccount, updateAccount, syncNow,
+      db, api, account, ready, fatal, sync, revision, touch, signIn, verifyMfa, signUp, signOut,
+      deleteAccount, enterDemo, updateAccount,
+      syncNow, prefs, setPrefs, locale, languageRestarts, setLanguage,
     }),
-    [db, api, account, ready, fatal, sync, revision, touch, signIn, completeMfa, signUp, signOut, deleteAccount, updateAccount, syncNow],
+    [db, api, account, ready, fatal, sync, revision, touch, signIn, verifyMfa, signUp, signOut,
+      deleteAccount, enterDemo, updateAccount,
+      syncNow, prefs, setPrefs, locale, languageRestarts, setLanguage],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+/** What this device still has to send: the outbox, photos, and settings answered offline. */
+async function waiting(db: Database): Promise<{ pending: number; failed: number }> {
+  const counts = await outbox.counts(db);
+  const photos = await photoCounts(db);
+  return {
+    pending: counts.pending + photos.waiting + (await pendingSetup(db)).length,
+    failed: counts.failed + photos.failed,
+  };
 }
 
 export function useApp(): AppContextValue {
@@ -358,7 +619,8 @@ export function useQuery<T>(
   run: (db: Database) => Promise<T>,
   deps: React.DependencyList = [],
 ): QueryResult<T> {
-  const { db, revision } = useApp();
+  // The language too: names, dates and nudges come out of a query in words.
+  const { db, revision, locale } = useApp();
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
@@ -385,68 +647,56 @@ export function useQuery<T>(
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [db, revision, local, ...deps]);
+  }, [db, revision, local, locale, ...deps]);
 
   const reload = useCallback(() => setLocal((n) => n + 1), []);
-  return { data, loading, error, reload };
+  // Said by the screen itself, whatever the caller does with `error`: a query
+  // that failed and one that found nothing both leave `data` empty.
+  useReadFailure(useId(), error, reload);
+  // Still loading, as far as a screen can say: "not on this device" would be
+  // untrue of a row that could not be read.
+  return { data, loading: loading || (error !== null && data === null), error, reload };
 }
 
 export interface RemoteResult<T> {
   data: T | null;
   loading: boolean;
-  /** True when the last attempt failed for want of a connection — the ordinary case offline. */
+  /** No connection: this is the server's to answer, so there is nothing to show. */
   offline: boolean;
   error: Error | null;
   reload: () => void;
 }
 
 /**
- * Reads something only the server can answer — a P&L, a VAT return.
- *
- * The sibling of `useQuery` for numbers that are ledger arithmetic and
- * meaningless stale. A connection failure is reported as `offline` rather
- * than as an error, so the screen can say "needs a connection" once instead
- * of showing a fault; anything else is a real error and surfaces as one.
- * The last good answer is kept while a reload is in flight.
+ * Reads something only the server knows — the signed-in devices, whether
+ * two-step is on. Not cached: a stale answer about who is signed in to an
+ * account is worse than none. The demo, which has no server, shows `sample`.
  */
-export function useRemote<T>(
-  run: (api: ApiClient) => Promise<T>,
-  deps: React.DependencyList = [],
-): RemoteResult<T> {
-  const { api, revision } = useApp();
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [offline, setOffline] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
-  const [local, setLocal] = useState(0);
-
-  const runRef = useRef(run);
-  runRef.current = run;
+export function useRemote<T>(load: (api: ApiClient) => Promise<T>, sample: T): RemoteResult<T> {
+  const { api } = useApp();
+  const [state, setState] = useState<Omit<RemoteResult<T>, 'reload'>>({
+    data: DEMO ? sample : null, loading: !DEMO, offline: false, error: null,
+  });
+  const [attempt, setAttempt] = useState(0);
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   useEffect(() => {
+    if (DEMO) return;
     let cancelled = false;
-    setLoading(true);
-    runRef.current(api)
-      .then((result) => {
-        if (cancelled) return;
-        setData(result);
-        setOffline(false);
-        setError(null);
-      })
+    setState((s) => ({ ...s, loading: true }));
+    loadRef.current(api)
+      .then((data) => { if (!cancelled) setState({ data, loading: false, offline: false, error: null }); })
       .catch((cause: unknown) => {
         if (cancelled) return;
-        if (cause instanceof NetworkError) {
-          setOffline(true);
-          setError(null);
-        } else {
-          setError(cause instanceof Error ? cause : new Error(String(cause)));
-        }
-      })
-      .finally(() => { if (!cancelled) setLoading(false); });
+        setState((s) => ({
+          ...s, loading: false, offline: cause instanceof NetworkError,
+          error: cause instanceof Error ? cause : new Error(String(cause)),
+        }));
+      });
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, revision, local, ...deps]);
+  }, [api, attempt]);
 
-  const reload = useCallback(() => setLocal((n) => n + 1), []);
-  return { data, loading, offline, error, reload };
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  return { ...state, reload };
 }

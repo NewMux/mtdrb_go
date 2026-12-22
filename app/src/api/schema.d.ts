@@ -960,12 +960,20 @@ export interface paths {
         put?: never;
         /**
          * Add a place
-         * @description The first place a practice adds is its primary. Counts against the plan's location limit (`plan_limit_reached`).
+         * @description The first place a practice adds is its primary. There is no limit on how many a practice has.
          */
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -1170,7 +1178,15 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -1398,6 +1414,159 @@ export interface paths {
         };
         trace?: never;
     };
+    "/v1/settings/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or remove the practice's logo
+         * @description Owner only. The picture is uploaded first (POST /v1/media/uploads with
+         *     kind `logo`: a JPEG, PNG or WebP up to 5 MB). It is printed at the top
+         *     of invoices, those already shared included, so anyone holding an
+         *     invoice's link can see it. The file it replaces is deleted.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description Null removes the logo
+                         */
+                        media_id: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description The logo as it now stands */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            logo_media_id: string | null;
+                        };
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/calendar-feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the calendar is being shared
+         * @description Owner only. The address itself is never given again.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The feed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CalendarFeed"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        /**
+         * Make a new calendar address
+         * @description Owner only. Answers with the address once, and closes the one before
+         *     it. Clients' first names are left out unless asked for, and so is the
+         *     place when it is a client's home.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @default false */
+                        include_client_names?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The feed, with its `url` */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CalendarFeed"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        /** Stop sharing the calendar */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The feed, off */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CalendarFeed"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/onboarded": {
         parameters: {
             query?: never;
@@ -1445,7 +1614,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The plan, its limits and what is used of them */
+        /** Where the practice stands with the plan */
         get: {
             parameters: {
                 query?: never;
@@ -1564,10 +1733,30 @@ export interface paths {
          *     tombstone: the row comes back with `deleted_at` set, and the client
          *     drops it locally.
          *
+         *     Collections: settings, payment_methods, tags, clients (with `tag_ids`,
+         *     and with `erased_at` when the device must forget them), biometric_entries,
+         *     progress_photos (never their addresses; empty for a portal session),
+         *     client_goals, client_notes, client_injuries (structured, ADR 0007),
+         *     parq_responses (answers without their follow-up detail),
+         *     waivers (every version, with its text), waiver_signatures (with
+         *     `drawn`, never the strokes, the signed text or the address), packages,
+         *     credit_transactions, session_types, locations, package_offers,
+         *     sessions, session_attendees, invoices, payments, expenses,
+         *     expense_categories (the expense accounts, without their codes),
+         *     exercises, programs,
+         *     program_assignments, workout_sessions, set_logs, workout_exercises
+         *     (swaps and exercise notes). Encrypted medical notes and share-token
+         *     hashes are never sent.
+         *
          *     The cursor is opaque and tracks progress **per collection**. A single
          *     global sequence cannot work — a page that fills its budget on one
          *     collection would advance the shared cursor past rows in another, and
          *     those rows would never be delivered again.
+         *
+         *     A row is numbered when it is written, not when its transaction
+         *     commits, so a pull stops just below the oldest transaction still
+         *     writing. Rows above that wait for the next pull rather than being
+         *     stepped over; nothing committed out of order is ever skipped.
          */
         get: {
             parameters: {
@@ -1626,6 +1815,14 @@ export interface paths {
          *     Returns `200` even when some operations conflict: the batch was
          *     processed, and each operation carries its own outcome. A blanket
          *     non-2xx would make the outbox retry the ones that succeeded.
+         *
+         *     Every operation is applied once. The server remembers each applied
+         *     operation `id` (for 30 days) with its result, and a replay — the
+         *     outbox resending a batch whose acknowledgement it lost — is answered
+         *     `applied` with that same result rather than applied again. An
+         *     operation that conflicted or was rejected is not remembered, so it can
+         *     be retried. An `id` reused for a different operation type is rejected
+         *     with `operation_id_reused`.
          */
         post: {
             parameters: {
@@ -1842,7 +2039,10 @@ export interface paths {
          * Update a client
          * @description Omitting a field leaves it unchanged; sending `null` clears it. The two
          *     are genuinely different, which is why nullable fields are distinguished
-         *     rather than coalesced.
+         *     rather than coalesced. `full_name`, `status` and `notes` cannot be
+         *     empty, and `null` for them leaves them unchanged (send `""` to empty
+         *     the notes). Archive or pause a client by setting `status`; archived
+         *     clients keep their history and can be made active again.
          */
         patch: {
             parameters: {
@@ -1932,6 +2132,783 @@ export interface paths {
                         "application/json": components["schemas"]["BiometricEntry"];
                     };
                 };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/biometrics/{entryID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                entryID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a measurement entered in error
+         * @description A measurement is corrected by removing it and recording it again.
+         *     Idempotent.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    entryID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * File an uploaded progress photo
+         * @description The picture is uploaded first (POST /v1/media/uploads with kind
+         *     `progress_photo` and this `client_id`, then the PUT). This call checks
+         *     that it arrived and files it under a pose and a day, in one step.
+         *     Idempotent on `id`, so an interrupted upload is simply tried again.
+         *
+         *     Photos are private to the practice: they are on no shared page, and a
+         *     portal session cannot list, open or delete them. Devices learn of them
+         *     through sync (`progress_photos`), which carries no address: ask
+         *     GET /v1/media/{objectID}/download for one.
+         *
+         *     `409 upload_incomplete` until the picture is in storage.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description Minted by the device
+                         */
+                        id: string;
+                        /** Format: uuid */
+                        media_id: string;
+                        pose: components["schemas"]["PhotoPose"];
+                        /**
+                         * Format: date
+                         * @description Not in the future
+                         */
+                        taken_on: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Filed */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressPhoto"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/photos/{photoID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                photoID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a photo and its file
+         * @description The picture is removed from storage. There is no undo.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    photoID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Correct a photo's pose or day
+         * @description Fields left out are left alone.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    photoID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        pose?: components["schemas"]["PhotoPose"];
+                        /** Format: date */
+                        taken_on?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The photo as it now stands */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressPhoto"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase a client for a privacy request
+         * @description Owner only, and it works on a lapsed plan. It cannot be undone.
+         *
+         *     Removes the person: contact details, health answers, medical notes,
+         *     signatures, photos and every other file, measurements, workouts,
+         *     programme assignments, goals, notes, injuries, shared pages, draft
+         *     invoices, and the free text on their invoices, payments and
+         *     attendance. Bookings not yet marked are cancelled without charge.
+         *
+         *     Keeps the books: issued invoices, payments, packages, credits and
+         *     attended sessions stay as they are, under the name "Erased client",
+         *     and no ledger entry changes. An unpaid invoice can still be settled.
+         *
+         *     Devices are told through sync: the `clients` row arrives with
+         *     `erased_at` set, and records a device had queued about the client are
+         *     refused as `not_found`. A payment or an attendance mark is a fact for
+         *     the books and is still taken, without its notes or reference. Repeating the call answers with the first
+         *     erasure's time.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The client's name, typed again to confirm. Case and spacing do not matter. */
+                        full_name: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description What was removed and what was kept */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Erasure"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A client's goals
+         * @description Active goals first, nearest deadline first, then the achieved and
+         *     abandoned ones. Progress is not stored and not returned: it is worked
+         *     out from the measurements, the lifting log and attendance wherever it
+         *     is shown, so it can never disagree with them.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Goals */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            goals?: components["schemas"]["Goal"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/goals/{goalID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                goalID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Create or replace a goal
+         * @description An upsert at the id the device minted: the whole goal, last write
+         *     wins (ADR 0004). `status` applies only when the goal is new; later
+         *     it moves through the status endpoint, so an edit cannot reopen a goal
+         *     another device marked achieved. With `baseline_value` and
+         *     `target_value` both set, `direction` is taken from them. An id that
+         *     belongs to another practice is an `id_already_used` conflict.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    goalID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GoalInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Goal"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        /**
+         * Remove a goal entered by mistake
+         * @description A soft delete, so devices hear about it on their next pull.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    goalID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/goals/{goalID}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                goalID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a goal achieved, abandoned or active again
+         * @description Marking an achieved goal achieved again keeps the first `achieved_at`.
+         *     Any other status clears it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    goalID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        status: components["schemas"]["GoalStatus"];
+                        /**
+                         * Format: date-time
+                         * @description When the goal was achieved; defaults to now, and a moment in the future is taken as now.
+                         */
+                        achieved_at?: string | null;
+                        /**
+                         * Format: date
+                         * @description A day instead of a moment (stored as midnight UTC); `achieved_at` wins when both are sent.
+                         */
+                        achieved_on?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Goal"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A client's coach notes
+         * @description The trainer's timeline on this client: pinned notes first, then the
+         *     newest first. Trainer-private; a portal session never reads them.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Notes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            notes?: components["schemas"]["Note"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/notes/{noteID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                noteID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Write or replace a note
+         * @description An upsert at the id the device minted: the whole note, last write
+         *     wins (ADR 0004). A note already removed stays removed and is
+         *     returned as it was. `session_id` must be a session the client is
+         *     booked on and `workout_id` one of the client's workouts.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    noteID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NoteInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Note"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        /**
+         * Remove a note
+         * @description A soft delete, so devices hear about it on their next pull.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    noteID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/injuries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A client's injury log
+         * @description Active and recovering injuries first, the most severe first, then the
+         *     resolved ones as history. Trainer-private.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Injuries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            injuries?: components["schemas"]["Injury"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/injuries/{injuryID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                injuryID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record or replace an injury
+         * @description An upsert at the id the device minted: the whole injury, last write
+         *     wins. `status` and `resolved_on` apply only when the injury is new;
+         *     afterwards status moves through the status endpoint, so a stale edit
+         *     can neither reopen a resolved injury nor close one that flared up.
+         *     `avoid_categories` and `avoid_exercise_ids` are stored sorted and
+         *     without duplicates. Diagnoses and history belong in the encrypted
+         *     medical notes: `description` is a short coaching note (ADR 0007).
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    injuryID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["InjuryInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Injury"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        /**
+         * Remove an injury entered by mistake
+         * @description A soft delete. A healed injury is resolved instead and stays as history.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    injuryID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/injuries/{injuryID}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                injuryID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark an injury active, recovering or resolved
+         * @description Resolving keeps the first `resolved_on` if it was already resolved;
+         *     any other status clears it. A day after today is today, and a day
+         *     before the injury started is the day it started.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    injuryID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        status: components["schemas"]["InjuryStatus"];
+                        /**
+                         * Format: date
+                         * @description Defaults to today.
+                         */
+                        resolved_on?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Injury"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
             };
         };
         delete?: never;
@@ -2186,17 +3163,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        name: string;
-                        duration_minutes: number;
-                        /**
-                         * @description 1 is one-to-one
-                         * @default 1
-                         */
-                        capacity?: number;
-                        /** @default 1 */
-                        credit_cost?: number;
-                    };
+                    "application/json": components["schemas"]["SessionTypeInput"];
                 };
             };
             responses: {
@@ -2209,6 +3176,130 @@ export interface paths {
                         "application/json": components["schemas"]["SessionType"];
                     };
                 };
+                400: components["responses"]["BadRequest"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/session-types/{typeID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                typeID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Create or replace a session type
+         * @description Last write wins. Sessions already booked keep their times; the length
+         *     applies to what is booked or moved from now on. The credit cost is
+         *     read when a session is marked. An archived type stays archived.
+         *     `409 session_type_exists` when another active type has the name.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    typeID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SessionTypeInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SessionType"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        /**
+         * Stop offering a session type
+         * @description Archived, never deleted: booked sessions and offers keep pointing at
+         *     it. Idempotent. `409 last_session_type` for the only one left.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    typeID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Archived */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SessionType"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/session-types/{typeID}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                typeID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offer an archived session type again */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    typeID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Active */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SessionType"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
             };
         };
         delete?: never;
@@ -2513,9 +3604,9 @@ export interface paths {
         put?: never;
         /**
          * Void an invoice
-         * @description A draft simply goes; an issued invoice gets a reversing journal entry
-         *     and its package is voided with it. Refused with
-         *     `invalid_state_transition` once anything has been paid against it or
+         * @description An issued invoice gets a reversing journal entry and its package is
+         *     voided with it. Refused with `invalid_state_transition` for a draft,
+         *     which is deleted instead, and once anything has been paid against it or
          *     any of its credits trained off — clawing back delivered training would
          *     corrupt both ledgers.
          */
@@ -2743,6 +3834,10 @@ export interface paths {
          *
          *     Paying more than is owed is refused with `overpayment`: a negative
          *     receivable is not a real position.
+         *
+         *     `id` is optional and device-minted. Given, it makes the payment itself
+         *     idempotent: a payment with that id already on this invoice is
+         *     answered, not recorded again, whatever the invoice's status now.
          */
         post: {
             parameters: {
@@ -2764,6 +3859,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /** Format: uuid */
+                        id?: string;
                         amount_minor: number;
                         currency?: string;
                         instrument: components["schemas"]["PaymentInstrument"];
@@ -2789,6 +3886,373 @@ export interface paths {
                 };
                 409: components["responses"]["Conflict"];
                 422: components["responses"]["Unprocessable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invoices/{invoiceID}/payments/{paymentID}/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoiceID: string;
+                paymentID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reverse a payment entered in error
+         * @description Payments are append-only. A reversal records a compensating payment
+         *     (`reverses_id` set, the original's `reversed_by` pointing at it) and
+         *     reverses the original's journal entry; neither row counts as money
+         *     received from then on, and the invoice's status follows what remains.
+         *
+         *     `id` is optional and device-minted, for the compensating row. A
+         *     payment already reversed is a `invalid_state_transition` conflict,
+         *     unless `id` names that very reversal, which is answered as a replay.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    invoiceID: string;
+                    paymentID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id?: string;
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Reversed. `payment` is the original, now naming its reversal. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            payment?: components["schemas"]["Payment"];
+                            invoice?: components["schemas"]["Invoice"];
+                        };
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recurring-invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invoices that repeat */
+        get: {
+            parameters: {
+                query?: {
+                    client_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Soonest first; those that have ended last */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            recurring_invoices: components["schemas"]["RecurringInvoice"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Set an invoice to repeat
+         * @description At six in the practice's morning on each date the worker writes the
+         *     draft, or issues it when `auto_issue` is on. One that starts today, or
+         *     up to a week ago, is made at once. An older start only sets the
+         *     pattern: nothing is billed for the dates gone by.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RecurringInvoiceInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecurringInvoice"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recurring-invoices/{recurringID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recurringID: string;
+            };
+            cookie?: never;
+        };
+        /** One repeating invoice */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    recurringID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The repeating invoice */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecurringInvoice"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        /**
+         * Create or replace a repeating invoice
+         * @description Whole, and the last write wins. The client cannot be changed. A day
+         *     already billed is never billed again.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    recurringID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RecurringInvoiceInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecurringInvoice"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        post?: never;
+        /**
+         * Stop it for good
+         * @description The invoices it made stay.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    recurringID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recurring-invoices/{recurringID}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recurringID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    recurringID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Paused */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecurringInvoice"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recurring-invoices/{recurringID}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recurringID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start it again
+         * @description From the next date on; those missed while paused are not billed.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    recurringID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Running */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecurringInvoice"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
             };
         };
         delete?: never;
@@ -2826,6 +4290,849 @@ export interface paths {
                         "application/json": components["schemas"]["Receivables"];
                     };
                 };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/expenses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List expenses, newest first
+         * @description Voided expenses are included, with `voided_at` set.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    category?: string;
+                    limit?: number;
+                    offset?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Expenses */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            expenses?: components["schemas"]["Expense"][];
+                        };
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        /**
+         * Record an expense
+         * @description Posts DR the category's expense account, CR cash, bank or wallet by
+         *     `instrument`. Send a device-minted `id`: the same expense arriving
+         *     again is answered with the first. A receipt must already be uploaded
+         *     and confirmed (POST /v1/media/uploads with kind `receipt`).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ExpenseInput"];
+                };
+            };
+            responses: {
+                /** @description Recorded and posted */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Expense"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/expenses/{expenseID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                expenseID: string;
+            };
+            cookie?: never;
+        };
+        /** One expense */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    expenseID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Expense */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Expense"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/expenses/{expenseID}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                expenseID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void an expense entered in error
+         * @description Expenses are never edited. A void posts the reversing entry on the
+         *     expense's own date, so the month it was wrongly counted in is put
+         *     right. Voiding one already void changes nothing.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    expenseID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Voided */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Expense"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/expenses/{expenseID}/receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                expenseID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Attach, replace or remove an expense's receipt
+         * @description A photo needs a connection and an expense does not, so one recorded offline gets its receipt here afterwards. Null removes it.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    expenseID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        media_id: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Expense"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/expense-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What an expense can be filed under
+         * @description Each category is an expense account in the ledger.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Categories */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            categories?: components["schemas"]["ExpenseCategory"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a category of your own
+         * @description A name already in use, in any letter case, is a `category_exists` conflict.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id?: string;
+                        name: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ExpenseCategory"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/profit-and-loss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What was earned and spent over a period
+         * @description Revenue is what was earned by delivering sessions, not what was
+         *     invoiced or collected. An account that came to nothing over the period
+         *     (an expense entered and voided) is left out.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProfitAndLoss"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/trial-balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every account's position at a date
+         * @description The accountant's check that the books balance: `balanced` is always
+         *     true, because the database refuses an entry that does not.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Defaults to today in the practice's timezone. */
+                    as_of?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TrialBalance"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/receivables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who owes what, and for how long
+         * @description The aged totals of GET /v1/receivables with the invoices and clients
+         *     behind them. Invoices are the most overdue first; clients the largest
+         *     balance first.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReceivablesDetail"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/cash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Money collected, by month and instrument
+         * @description Net of payments since reversed, which leave the month they were
+         *     wrongly counted in. Every month of the period is listed. At most ten
+         *     years.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CashReport"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The last few months side by side
+         * @description Oldest first, this month last. `earned`, `expenses` and `collected`
+         *     are each month's own movement; `outstanding` and `unearned` are where
+         *     things stood at the end of it.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    months?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportsOverview"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/journal.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every ledger line of a period
+         * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+         *     the practice's own calendar dates. One row per journal line, with its account. Amounts are given as
+         *     a decimal in the currency's precision and again in minor units; a
+         *     correction is its own negative row on the date of what it corrects.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file, as an attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/invoices.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every invoice issued in a period
+         * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+         *     the practice's own calendar dates. Void invoices are included, so the numbering has no gaps; drafts are not. An invoice with VAT has its
+         *     net, rate, VAT and the VAT number printed on it; others leave those
+         *     cells empty. Amounts are given as
+         *     a decimal in the currency's precision and again in minor units; a
+         *     correction is its own negative row on the date of what it corrects.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file, as an attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/payments.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Payments received in a period
+         * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+         *     the practice's own calendar dates. Reversals are included. Amounts are given as
+         *     a decimal in the currency's precision and again in minor units; a
+         *     correction is its own negative row on the date of what it corrects.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file, as an attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/expenses.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Expenses of a period
+         * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+         *     the practice's own calendar dates. Voids are included. Amounts are given as
+         *     a decimal in the currency's precision and again in minor units; a
+         *     correction is its own negative row on the date of what it corrects.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file, as an attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/sessions.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sessions of a period, one row per client
+         * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+         *     the practice's own calendar dates. Coaching notes are not included. Amounts are given as
+         *     a decimal in the currency's precision and again in minor units; a
+         *     correction is its own negative row on the date of what it corrects.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file, as an attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who might be leaving, and how the practice is doing
+         * @description Everything is worked out when asked for and nothing is stored. Money is
+         *     the ledger's: a client's revenue is what was recognised on their own
+         *     journal entries, and the parts add up to the profit and loss total.
+         *
+         *     A client is at risk when they are active and have not trained for
+         *     `inactive_after_days` with nothing booked; or attended a third fewer
+         *     sessions or worse in the last four weeks than in the four before (three
+         *     or more); or hold a pack ending within 14 days; or are at or under the
+         *     practice's low-balance threshold having bought a pack before.
+         *
+         *     Retention is the share of clients who trained in one month and again in
+         *     the next, over the finished months of the period. "Trained" is a
+         *     session attended or a workout logged.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Calendar months */
+                    months?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The insights */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Insights"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
             };
         };
         put?: never;
@@ -2964,11 +5271,22 @@ export interface paths {
             };
         };
         put?: never;
-        /** Add a settlement method */
+        /**
+         * Add a settlement method
+         * @description Owner only. An IBAN is checked against its check digits.
+         */
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -2987,6 +5305,8 @@ export interface paths {
                         "application/json": components["schemas"]["PaymentMethod"];
                     };
                 };
+                400: components["responses"]["BadRequest"];
+                403: components["responses"]["Forbidden"];
             };
         };
         delete?: never;
@@ -3297,6 +5617,10 @@ export interface paths {
          * @description Upserts on (workout, exercise, set index). Correcting a mistyped weight
          *     does not create a second set three, and an outbox replay converges
          *     rather than accumulating.
+         *
+         *     Only live sets hold a place: a set that was deleted and done again is
+         *     a new set. A `program_exercise_id` that is not in the programme this
+         *     workout follows is dropped, not refused.
          */
         post: {
             parameters: {
@@ -3330,6 +5654,170 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workouts/{workoutID}/sets/{setID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workoutID: string;
+                setID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a set logged by mistake
+         * @description The set leaves the workout, the client's history and their records.
+         *     Removing one that is already gone succeeds. Other devices receive the
+         *     row with `deleted_at` set.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workoutID: string;
+                    setID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workouts/{workoutID}/slots/{slotID}/exercise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workoutID: string;
+                /** @description The prescription's id */
+                slotID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Swap the exercise performed in a slot, for this workout
+         * @description The prescription (sets, reps, rest) stays, and the programme is not
+         *     edited. Sets already logged stay on the exercise they were performed
+         *     with. Naming the prescribed exercise swaps the slot back.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workoutID: string;
+                    /** @description The prescription's id */
+                    slotID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        exercise_id: string;
+                        /**
+                         * Format: uuid
+                         * @description The exercise it replaces; read from the programme when absent.
+                         */
+                        swapped_from_exercise_id?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description The slot */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkoutExercise"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workouts/{workoutID}/slots/{slotID}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workoutID: string;
+                /** @description The prescription's id, or the exercise's when it was added on the floor */
+                slotID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Write the note on one exercise of a workout
+         * @description Last write wins; an empty note clears it. It never changes the exercise in the slot.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workoutID: string;
+                    /** @description The prescription's id, or the exercise's when it was added on the floor */
+                    slotID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        exercise_id: string;
+                        notes: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The slot */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkoutExercise"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workouts/{workoutID}/exercises/{exerciseID}/clone-previous": {
         parameters: {
             query?: never;
@@ -3348,6 +5836,10 @@ export interface paths {
          *     **not completed**, so the trainer confirms each as it is actually done
          *     — prefilled numbers that silently counted as performed would put lifts
          *     in a client's history that never happened. Warm-ups are skipped.
+         *
+         *     Sets already in this workout are left alone: with one set done, last
+         *     time's second and third come in after it. `sets` holds only those
+         *     added, so a repeated call answers with none.
          */
         post: {
             parameters: {
@@ -3570,7 +6062,7 @@ export interface paths {
         };
         /**
          * A shared invoice
-         * @description The only unauthenticated surface that carries a practice's data. Serves HTML to a browser and JSON
+         * @description Serves HTML to a browser and JSON
          *     when `Accept` asks for it.
          *
          *     The payload is deliberately narrow — the bill and how to pay it, and
@@ -3596,6 +6088,423 @@ export interface paths {
                     content: {
                         "text/html": string;
                         "application/json": components["schemas"]["PublicInvoice"];
+                    };
+                };
+                /** @description No such link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workouts/{workoutID}/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workoutID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint a link to a workout's recap
+         * @description The recap is taken now and does not change afterwards: a note typed on
+         *     the workout next week never reaches a page already sent. The trainer's
+         *     own notes stay out unless `include_notes` asks for them.
+         *
+         *     The URL is returned **once**; only the token's hash is stored. Calling
+         *     again replaces the previous link to the same workout. The link closes
+         *     after 90 days, when revoked, or when the workout or client is deleted.
+         *     Trainer only, and only for a completed workout.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workoutID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The trainer's words to the client */
+                        message?: string;
+                        /** @default false */
+                        include_notes?: boolean;
+                        duration_minutes?: number | null;
+                        units?: components["schemas"]["DisplayUnits"];
+                    };
+                };
+            };
+            responses: {
+                /** @description The link */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NewShareLink"];
+                    };
+                };
+                /** @description No such workout */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description `invalid_state_transition`: the workout is not finished */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/progress-report/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint a link to a client's month
+         * @description Attendance, training totals, personal records, goals and how
+         *     measurements moved, each as it stood at the end of the month (or today,
+         *     for the month still running), in the practice's time zone. A snapshot,
+         *     like a recap; the link closes after a year, when revoked, or when the
+         *     client is deleted. Calling again replaces the previous link to the same
+         *     month.
+         *
+         *     Goals of kind `rehab` are never on the page: that a client is injured
+         *     is medical.
+         *
+         *     Refused for a month that has not started or in which nothing was
+         *     recorded.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date
+                         * @description Any day in the month
+                         */
+                        month: string;
+                        message?: string;
+                        /**
+                         * @description Also decides goals on weight, body fat and circumferences.
+                         * @default true
+                         */
+                        include_measurements?: boolean;
+                        units?: components["schemas"]["DisplayUnits"];
+                    };
+                };
+            };
+            responses: {
+                /** @description The link */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NewShareLink"];
+                    };
+                };
+                /** @description No such client */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/share-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A client's links that still open
+         * @description Newest first. A link's address cannot be shown again, because it was never stored.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Links */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            share_links: components["schemas"]["ShareLink"][];
+                        };
+                    };
+                };
+                /** @description No such client */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/share-links/{linkID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                linkID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Close a link
+         * @description The page stops opening at once and its stored copy is erased. Works on
+         *     a lapsed plan too: a trainer can always take back what they sent.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    linkID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Closed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No open link with that id */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/workouts/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A shared workout recap
+         * @description HTML to a browser, JSON when `Accept` asks for it. A first name and the
+         *     workout, and nothing else about the client. Revoked, expired and forged
+         *     tokens are all the same 404. Rate limited per address.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The recap */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                        "application/json": components["schemas"]["WorkoutRecap"];
+                    };
+                };
+                /** @description No such link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/calendar/{token}.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The practice's calendar, for a calendar app to subscribe to
+         * @description RFC 5545, one VEVENT per session from 30 days ago to 180 days ahead;
+         *     cancelled ones are kept as `STATUS:CANCELLED`. Read-only. Answers 304
+         *     to a matching `If-None-Match`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The calendar */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/calendar": string;
+                    };
+                };
+                /** @description Unchanged */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such address */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/reports/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A shared progress report
+         * @description As the recap above, for a client's month.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                        "application/json": components["schemas"]["ProgressReport"];
                     };
                 };
                 /** @description No such link */
@@ -3692,7 +6601,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete a tag, removing it from every client */
+        /**
+         * Delete a tag, removing it from every client
+         * @description The tag is kept as a removed row (`deleted_at`) so devices hear it is gone, and its name is free for a new tag.
+         */
         delete: {
             parameters: {
                 query?: never;
@@ -3838,6 +6750,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/clients/{clientID}/parq/{responseID}/clearance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                responseID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record medical clearance for a flagged PAR-Q
+         * @description Stamps `cleared_at`, which clears the "needs clearance" flag on every
+         *     device at its next pull. Recording it again keeps the first time.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    responseID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The questionnaire, cleared */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ParQResponse"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/clients/{clientID}/waivers": {
         parameters: {
             query?: never;
@@ -3894,7 +6853,7 @@ export interface paths {
         put?: never;
         /**
          * Record a client's signature
-         * @description The exact text signed is copied onto the signature, so a later revision of the waiver cannot change what was agreed to.
+         * @description The exact text signed is copied onto the signature, so a later revision of the waiver cannot change what was agreed to. A client signs each waiver version once; a second signature is an `already_signed` conflict.
          */
         post: {
             parameters: {
@@ -3912,6 +6871,12 @@ export interface paths {
                         signed_name: string;
                         /** Format: uuid */
                         signature_media_id?: string | null;
+                        /**
+                         * @description A signature drawn on the device, as SVG path data (M, L, Q,
+                         *     C, Z and numbers only). Kept on the server as evidence and
+                         *     never sent to devices; signatures report only `drawn`.
+                         */
+                        signature_svg?: string | null;
                     };
                 };
             };
@@ -4163,7 +7128,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete an object and its bytes */
+        /**
+         * Delete an object and its bytes
+         * @description A progress photo's row goes with it. The practice's logo is refused:
+         *     it is changed through PUT /v1/settings/logo.
+         */
         delete: {
             parameters: {
                 query?: never;
@@ -4472,11 +7441,44 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Create or replace a payment method
+         * @description Owner only. Last write wins, and an archived method stays as it was.
+         *     Invoices already issued keep the instructions they printed.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    methodID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PaymentMethod"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PaymentMethod"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
+            };
+        };
         post?: never;
         /**
          * Archive a payment method
-         * @description Invoices already issued keep the instructions they printed.
+         * @description Owner only. Invoices already issued keep the instructions they printed.
          */
         delete: {
             parameters: {
@@ -4496,6 +7498,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                403: components["responses"]["Forbidden"];
             };
         };
         options?: never;
@@ -5056,10 +8059,16 @@ export interface components {
             overdue_invoice?: boolean;
             inactive_client?: boolean;
             programme_ending?: boolean;
+            /** @description Days without training before a client counts as inactive; 0 means 21 */
             inactive_after_days?: number;
         };
         Settings: {
             business_name?: string;
+            /**
+             * Format: uuid
+             * @description Printed on invoices. Changed through PUT /v1/settings/logo.
+             */
+            logo_media_id?: string | null;
             currency?: string;
             /** @description True once money has been recorded */
             currency_locked?: boolean;
@@ -5082,6 +8091,12 @@ export interface components {
             allow_overdraft?: boolean;
             no_show_is_billable?: boolean;
             low_balance_threshold?: number;
+            /** @description Days to pay when an invoice names no due date. Null, none is set. */
+            invoice_due_days?: number | null;
+            /** @description Printed under the payment details of invoices issued from now on. */
+            invoice_note?: string;
+            /** @description The practice's own words, printed on invoices issued from now on. */
+            cancellation_policy?: string;
             vat_registered?: boolean;
             /** @description Tax registration number */
             trn?: string | null;
@@ -5108,12 +8123,19 @@ export interface components {
             week_start?: number;
             working_hours?: components["schemas"]["WorkingHours"];
             targets?: components["schemas"]["Targets"];
+            /** @description Merged with what is stored; one left out is unchanged. */
             automations?: components["schemas"]["Automations"];
             session_timeout_days?: number;
             buffer_minutes?: number;
             allow_overdraft?: boolean;
             no_show_is_billable?: boolean;
             low_balance_threshold?: number;
+            /** @description Null clears it; leaving it out changes nothing. */
+            invoice_due_days?: number | null;
+            /** @description Printed under the payment details of invoices issued from now on. */
+            invoice_note?: string;
+            /** @description The practice's own words, printed on invoices issued from now on. */
+            cancellation_policy?: string;
             /** @description Needs a TRN */
             vat_registered?: boolean;
             /** @description Fifteen digits; beginning 100 in the UAE, beginning and ending 3 in Saudi Arabia. Spaces and dashes are ignored; empty clears it. */
@@ -5122,33 +8144,24 @@ export interface components {
             prices_include_vat?: boolean;
         };
         Subscription: {
-            /** @enum {string} */
-            plan?: "trial" | "starter" | "pro";
             /**
-             * @description Whose entitlements apply — Pro during a trial.
+             * @description Both are the same, whole product; the plan records whether the practice is trying it or paying for it.
              * @enum {string}
              */
-            effective_plan?: "starter" | "pro";
+            plan: "trial" | "pro";
             /** @enum {string} */
-            status?: "active" | "past_due" | "cancelled";
+            status: "active" | "past_due" | "cancelled";
             /** Format: date-time */
             trial_ends_at?: string | null;
+            /** @description Whole days left, rounded up. Null unless on trial and `enforced`, so an app shows no countdown to a lock that never comes. */
             trial_days_left?: number | null;
             /** Format: date */
             renews_on?: string | null;
-            cancel_at_period_end?: boolean;
-            /** @description Read-only until renewed */
-            lapsed?: boolean;
-            features?: ("shop" | "analytics" | "insights" | "automations")[];
-            /** @description Caps by resource; a resource absent here is unlimited. */
-            limits?: {
-                active_clients?: number;
-                locations?: number;
-            };
-            usage?: {
-                active_clients?: number;
-                locations?: number;
-            };
+            cancel_at_period_end: boolean;
+            /** @description Whether this deployment makes a lapsed plan read-only (`PLAN_ENFORCEMENT`). Off until the plan can be bought in the app. */
+            enforced: boolean;
+            /** @description Read-only until renewed. Never true unless `enforced`. */
+            lapsed: boolean;
         };
         SignupRequest: {
             /** Format: email */
@@ -5193,8 +8206,118 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /** @enum {string} */
-        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "client.create" | "client.update" | "biometrics.record";
+        /**
+         * @description session.book carries `id` and `attendee_ids` (one per `client_ids`
+         *     entry) minted by the device, so a session booked offline can be
+         *     marked offline in the same batch. A clash with an existing booking,
+         *     including the tenant's buffer, is a `scheduling_conflict` conflict.
+         *
+         *     session.reschedule takes `session_id` and `starts_at`; session.cancel
+         *     takes `session_id` and is idempotent — re-cancelling succeeds.
+         *
+         *     payment.record takes `invoice_id`, `amount_minor`, `currency`,
+         *     `instrument`, `received_on`, `reference`, `notes` and an optional
+         *     device-minted `id` for the payment. payment.reverse takes
+         *     `payment_id`, `reason` and an optional device-minted `id` for the
+         *     compensating row (see POST /v1/invoices/{invoiceID}/payments/{paymentID}/reverse).
+         *
+         *     biometrics.delete takes `id` and `client_id`, and is idempotent.
+         *
+         *     expense.record carries a whole expense (`ExpenseInput`) with its
+         *     device-minted `id` and its `spent_on`, both required here, and posts
+         *     as POST /v1/expenses does. expense.void takes `expense_id` and an
+         *     optional `reason`, and is idempotent.
+         *
+         *     attendance.mark on an attendee of a cancelled session is a
+         *     `session_cancelled` conflict.
+         *
+         *     program.save carries a programme document in the shape of the
+         *     `programs` sync row's `structure` (blocks → days → prescriptions,
+         *     every level with a device-minted `id`) plus `name`, `description`,
+         *     `is_template`, `archived` and `removed_ids`: the block, day and
+         *     prescription ids the device deleted since it last saved or pulled
+         *     the programme. Exactly those are removed, and anything else the
+         *     server holds that the document does not mention (another device's
+         *     additions, or a structure this device never pulled) is kept. Without
+         *     `removed_ids` the document is taken as whole and rows it omits are
+         *     removed, except that an empty document over a programme that has
+         *     blocks is a `stale_program` conflict. Workouts logged against a
+         *     removed day keep their history with the reference cleared. An id
+         *     belonging to another programme is an `id_already_used` conflict.
+         *
+         *     program.assign takes `id`, `program_id`, `client_id` and `starts_on`,
+         *     and completes whatever programme the client was following.
+         *
+         *     goal.save carries a whole goal (`GoalInput`) with its device-minted
+         *     `id` and `client_id`; it is the same upsert as
+         *     PUT /v1/clients/{clientID}/goals/{goalID}, last write wins.
+         *     goal.status takes `goal_id`, `status` and an optional `achieved_at`
+         *     (or `achieved_on`, a day); with neither, the goal is achieved at the
+         *     operation's `queued_at`, when the trainer marked it. A goal.save with
+         *     `deleted: true`, or any goal.save of a goal already removed, only
+         *     removes it: a removed goal never comes back.
+         *
+         *     note.save carries a whole note (`NoteInput`) with its device-minted
+         *     `id` and `client_id`, as PUT /v1/clients/{clientID}/notes/{noteID};
+         *     without `noted_at` a new note is dated at the operation's `queued_at`
+         *     and an edited one keeps its date, and a moment ahead of the server's clock is now. The author is the trainer
+         *     who pushed it. note.delete takes `note_id` and is idempotent.
+         *
+         *     injury.save carries a whole injury (`InjuryInput`) with its
+         *     device-minted `id` and `client_id`, as
+         *     PUT /v1/clients/{clientID}/injuries/{injuryID}; with `deleted: true`,
+         *     or for an injury already removed, it only removes it. injury.status
+         *     takes `injury_id`, `status` and an optional `resolved_on` (default:
+         *     the day of `queued_at`).
+         *
+         *     recurring_invoice.save carries a whole repeating invoice
+         *     (`RecurringInvoiceInput`) with its device-minted `id`, as
+         *     PUT /v1/recurring-invoices/{recurringID}. recurring_invoice.pause
+         *     takes `id` and `paused`; recurring_invoice.delete takes `id`.
+         *
+         *     client.create takes the device-minted `id`, `full_name` and any of
+         *     `email`, `phone`, `date_of_birth`, `status`, `emergency_contact_name`,
+         *     `emergency_contact_phone`, `allow_overdraft`, `default_rate_minor`,
+         *     `notes`, `language` and `tag_ids`. Medical notes never travel through sync
+         *     (ADR 0003). client.update takes `client_id` and only the fields that
+         *     changed, as PATCH /v1/clients/{clientID} does: a field left out is left
+         *     alone and `null` clears it, except that `null` for `full_name`,
+         *     `status` or `notes` leaves them alone (older apps send it to mean "not
+         *     this one"). Archiving and pausing a client are edits of `status`.
+         *
+         *     parq.submit takes the device-minted `id`, `client_id`, `answers` (all
+         *     seven questions, `question` and `yes` only — follow-up detail is
+         *     medical free text and is not accepted offline) and an optional
+         *     `completed_at`, defaulting to `queued_at`. `requires_clearance` is
+         *     derived on the server. parq.clear takes `response_id`, `client_id`
+         *     and an optional `cleared_at` (default `queued_at`); clearing twice
+         *     keeps the first moment. A moment ahead of the server's clock is now.
+         *
+         *     waiver.publish takes the device-minted `id`, `title` and `body`, as
+         *     POST /v1/waivers: a title already in use becomes its next version and
+         *     retires the old one. waiver.sign takes the device-minted `id`,
+         *     `waiver_id`, `client_id`, `signed_name`, an optional `signature_svg`
+         *     (SVG path data — M, L, Q, C, Z and numbers — at most 32 KB) and an
+         *     optional `signed_at` (default `queued_at`). The waiver's text is
+         *     copied onto the signature on the server. A client who already signed
+         *     that waiver on another device is answered with the first signature.
+         *
+         *     session_type.save takes a device-minted `id` and the fields of
+         *     SessionTypeInput, as PUT /v1/sessions/session-types/{typeID};
+         *     session_type.archive takes `session_type_id` and `archived` (false
+         *     puts it back). payment_method.save takes a device-minted `id` and a
+         *     whole PaymentMethod, as PUT /v1/payment-methods/{methodID};
+         *     payment_method.archive takes `payment_method_id`. Both are idempotent,
+         *     and the payment method ones are the owner's alone.
+         *
+         *     tag.save takes the device-minted `id`, `name` and `colour`, and
+         *     creates or renames the tag (last write wins; a name already used is a
+         *     `tag_exists` conflict, and a save of a removed tag changes nothing).
+         *     tag.delete takes `tag_id` and is idempotent. client.set_tags takes
+         *     `client_id` and the whole set of `tag_ids`.
+         * @enum {string}
+         */
+        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.delete_set" | "workout.swap_exercise" | "workout.note_exercise" | "workout.complete" | "payment.record" | "payment.reverse" | "expense.record" | "expense.void" | "recurring_invoice.save" | "recurring_invoice.pause" | "recurring_invoice.delete" | "client.create" | "client.update" | "biometrics.record" | "biometrics.delete" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "session_type.save" | "session_type.archive" | "payment_method.save" | "payment_method.archive" | "program.save" | "program.assign";
         PushResult: {
             applied?: number;
             /**
@@ -5221,6 +8344,12 @@ export interface components {
         };
         /** @enum {string} */
         ClientStatus: "lead" | "active" | "paused" | "archived";
+        /**
+         * @description What the client reads: the invoice, recap and report pages opened from
+         *     a link are in it. Null follows the practice.
+         * @enum {string|null}
+         */
+        ClientLanguage: "en" | "ar" | null;
         Client: {
             /** Format: uuid */
             id?: string;
@@ -5237,6 +8366,7 @@ export interface components {
             allow_overdraft?: boolean | null;
             default_rate_minor?: number | null;
             notes?: string;
+            language?: components["schemas"]["ClientLanguage"];
             tags?: components["schemas"]["Tag"][];
             /** Format: int64 */
             server_seq?: number;
@@ -5254,6 +8384,7 @@ export interface components {
             allow_overdraft?: boolean | null;
             default_rate_minor?: number | null;
             notes?: string;
+            language?: components["schemas"]["ClientLanguage"];
             tag_ids?: string[];
         };
         Tag: {
@@ -5261,6 +8392,221 @@ export interface components {
             id?: string;
             name?: string;
             colour?: string | null;
+        };
+        /** @enum {string} */
+        GoalKind: "lose_weight" | "gain_muscle" | "get_stronger" | "endurance" | "mobility" | "rehab" | "general_health" | "sport_performance" | "custom";
+        /**
+         * @description Decides the unit of every value on the goal: body_weight and lift_1rm
+         *     in grams (lift_1rm is estimated one-rep max on `exercise_id`),
+         *     body_fat in basis points (1550 is 15.50%), sessions_per_week as a
+         *     count, circumference in millimetres at `site`, distance_time in
+         *     seconds over `distance_metres`, custom in whole `custom_unit`s.
+         * @enum {string}
+         */
+        GoalMetric: "body_weight" | "body_fat" | "lift_1rm" | "sessions_per_week" | "circumference" | "distance_time" | "custom";
+        /** @enum {string} */
+        GoalStatus: "active" | "achieved" | "abandoned";
+        GoalInput: {
+            kind: components["schemas"]["GoalKind"];
+            metric: components["schemas"]["GoalMetric"];
+            /**
+             * @description Which way is better. Inferred from the baseline and target when both are set.
+             * @enum {string}
+             */
+            direction?: "increase" | "decrease";
+            title: string;
+            /**
+             * Format: uuid
+             * @description Required for lift_1rm.
+             */
+            exercise_id?: string | null;
+            /** @description Required for circumference. */
+            site?: string | null;
+            /** @description Required for distance_time. */
+            distance_metres?: number | null;
+            custom_unit?: string;
+            baseline_value?: number | null;
+            target_value?: number | null;
+            /**
+             * @description The latest value, for a measure nothing else records (a run time,
+             *     a custom target). Measured goals leave it null; their progress
+             *     comes from the measurements, the log and attendance.
+             */
+            current_value?: number | null;
+            /** Format: date */
+            current_on?: string | null;
+            /**
+             * Format: date
+             * @description Defaults to today.
+             */
+            starts_on?: string;
+            /** Format: date */
+            target_date?: string | null;
+            status?: components["schemas"]["GoalStatus"];
+            notes?: string;
+            /** @description Removes the goal (a soft delete). */
+            deleted?: boolean;
+        };
+        Goal: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            client_id?: string;
+            kind?: components["schemas"]["GoalKind"];
+            metric?: components["schemas"]["GoalMetric"];
+            /** @enum {string} */
+            direction?: "increase" | "decrease";
+            title?: string;
+            /** Format: uuid */
+            exercise_id?: string | null;
+            site?: string | null;
+            distance_metres?: number | null;
+            custom_unit?: string;
+            baseline_value?: number | null;
+            target_value?: number | null;
+            current_value?: number | null;
+            /** Format: date */
+            current_on?: string | null;
+            /** Format: date */
+            starts_on?: string;
+            /** Format: date */
+            target_date?: string | null;
+            status?: components["schemas"]["GoalStatus"];
+            /** Format: date-time */
+            achieved_at?: string | null;
+            notes?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        /** @enum {string} */
+        NoteKind: "note" | "check_in" | "session";
+        NoteInput: {
+            kind?: components["schemas"]["NoteKind"];
+            body: string;
+            pinned?: boolean;
+            /** Format: uuid */
+            session_id?: string | null;
+            /** Format: uuid */
+            workout_id?: string | null;
+            /**
+             * Format: date-time
+             * @description When the trainer wrote it. Defaults to now for a new note and to the moment it already has for an edit; a moment in the future is now.
+             */
+            noted_at?: string | null;
+        };
+        Note: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            client_id?: string;
+            kind?: components["schemas"]["NoteKind"];
+            body?: string;
+            pinned?: boolean;
+            /** Format: uuid */
+            session_id?: string | null;
+            /** Format: uuid */
+            workout_id?: string | null;
+            /** Format: uuid */
+            author_id?: string | null;
+            /** Format: date-time */
+            noted_at?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        /** @enum {string} */
+        InjuryStatus: "active" | "recovering" | "resolved";
+        /** @enum {string} */
+        BodyArea: "neck" | "shoulder" | "upper_back" | "lower_back" | "chest" | "elbow" | "wrist_hand" | "abdomen" | "hip" | "groin" | "hamstring" | "quadriceps" | "knee" | "calf" | "ankle_foot" | "other";
+        InjuryInput: {
+            body_area: components["schemas"]["BodyArea"];
+            /**
+             * @default none
+             * @enum {string}
+             */
+            side: "left" | "right" | "both" | "none";
+            title: string;
+            /** @description A short coaching note. Diagnoses and history belong in the encrypted medical notes. */
+            description?: string;
+            /**
+             * @description 1 mild
+             * @default 1
+             */
+            severity: number;
+            status?: components["schemas"]["InjuryStatus"];
+            /** @description Movement patterns to keep away from. */
+            avoid_categories?: components["schemas"]["ExerciseCategory"][];
+            /** @description Named exercises to avoid, from the practice's library. */
+            avoid_exercise_ids?: string[];
+            /**
+             * Format: date
+             * @description The trainer's own calendar day; not after today in any time zone.
+             */
+            onset_on?: string | null;
+            /**
+             * Format: date
+             * @description For a new injury entered as resolved.
+             */
+            resolved_on?: string | null;
+            /** @description Removes the injury (a soft delete). */
+            deleted?: boolean;
+        };
+        Injury: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            client_id?: string;
+            body_area?: components["schemas"]["BodyArea"];
+            /** @enum {string} */
+            side?: "left" | "right" | "both" | "none";
+            title?: string;
+            description?: string;
+            severity?: number;
+            status?: components["schemas"]["InjuryStatus"];
+            avoid_categories?: components["schemas"]["ExerciseCategory"][];
+            avoid_exercise_ids?: string[];
+            /** Format: date */
+            onset_on?: string | null;
+            /** Format: date */
+            resolved_on?: string | null;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        /**
+         * @description A prescription that a client's active or recovering injury says to
+         *     avoid. A warning, never a refusal.
+         */
+        Contraindication: {
+            /** Format: uuid */
+            prescription_id?: string;
+            /** Format: uuid */
+            exercise_id?: string;
+            exercise_name?: string;
+            category?: components["schemas"]["ExerciseCategory"];
+            /** Format: uuid */
+            day_id?: string;
+            day_name?: string;
+            /** Format: uuid */
+            injury_id?: string;
+            injury_title?: string;
+            body_area?: components["schemas"]["BodyArea"];
+            severity?: number;
+            /**
+             * @description exercise when the injury names it, else pattern.
+             * @enum {string}
+             */
+            reason?: "pattern" | "exercise";
         };
         BiometricEntry: {
             /** Format: uuid */
@@ -5272,11 +8618,64 @@ export interface components {
             weight_grams?: number | null;
             /** @description Basis points — 1550 is 15.50%. */
             body_fat_bp?: number | null;
-            /** @description Millimetres, keyed by site. */
+            /**
+             * @description Millimetres (1 to 3000), keyed by site: `waist`, `hips`, `chest`,
+             *     `arm`, `thigh`, or a place of the trainer's own ("left calf"),
+             *     stored in lower case.
+             */
             circumferences?: {
                 [key: string]: number;
             };
             notes?: string;
+        };
+        /** @enum {string} */
+        PhotoPose: "front" | "side" | "back";
+        ProgressPhoto: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            client_id?: string;
+            /** Format: uuid */
+            media_id?: string;
+            pose?: components["schemas"]["PhotoPose"];
+            /** Format: date */
+            taken_on?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        Erasure: {
+            /** Format: uuid */
+            client_id: string;
+            /** Format: date-time */
+            erased_at: string;
+            removed: {
+                files: number;
+                photos: number;
+                measurements: number;
+                workouts: number;
+                programs: number;
+                goals: number;
+                notes: number;
+                injuries: number;
+                health_answers: number;
+                signatures: number;
+                shared_pages: number;
+                draft_invoices: number;
+                /** @description Sessions not yet marked that were cancelled */
+                bookings: number;
+            };
+            kept: {
+                invoices: number;
+                /** @description Of those */
+                open_invoices: number;
+                payments: number;
+                packages: number;
+                unused_credits: number;
+                /** @description Sessions already marked */
+                sessions: number;
+            };
         };
         BiometricInput: {
             /** Format: date */
@@ -5295,6 +8694,24 @@ export interface components {
             duration_minutes?: number;
             capacity?: number;
             credit_cost?: number;
+            colour?: string | null;
+            /**
+             * Format: date-time
+             * @description Set once it is no longer offered; absent while it is.
+             */
+            archived_at?: string | null;
+        };
+        SessionTypeInput: {
+            name: string;
+            duration_minutes: number;
+            /**
+             * @description 1 is one-to-one
+             * @default 1
+             */
+            capacity: number;
+            /** @description Credits a session costs each client; 0 is free */
+            credit_cost?: number;
+            /** @example #0E7C86 */
             colour?: string | null;
         };
         /** @description A booked slot on the calendar. */
@@ -5395,6 +8812,186 @@ export interface components {
         };
         /** @enum {string} */
         InvoiceStatus: "draft" | "issued" | "partially_paid" | "settled" | "void";
+        /**
+         * Format: int64
+         * @description The amount without VAT. Present, with the VAT, only on an invoice
+         *     issued while the practice was registered for VAT. Prices include VAT,
+         *     so each line's VAT is its amount x rate / (1 + rate), rounded half up
+         *     to the minor unit, and the invoice's is the sum of its lines'.
+         */
+        InvoiceNet: number;
+        RecurringLine: {
+            /** @enum {string} */
+            kind: "package" | "service";
+            description: string;
+            quantity: number;
+            /** Format: int64 */
+            unit_price_minor: number;
+            package_credits?: number;
+            /** @description Counted from the day each invoice is issued */
+            credits_expire_days?: number;
+        };
+        RecurringInvoiceInput: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            client_id: string;
+            lines: components["schemas"]["RecurringLine"][];
+            notes?: string;
+            /** @enum {string} */
+            cadence: "weekly" | "monthly";
+            /** @default 1 */
+            every: number;
+            /**
+             * Format: date
+             * @description The first date, which sets the day of every later one. The 31st is the last day of a shorter month.
+             */
+            starts_on: string;
+            /** Format: date */
+            ends_on?: string | null;
+            /**
+             * @description Issue it
+             * @default false
+             */
+            auto_issue: boolean;
+            /** @description Counted from the day each invoice is issued. Null follows the practice's invoice_due_days */
+            due_days?: number | null;
+            /** Format: uuid */
+            payment_method_id?: string | null;
+        };
+        RecurringInvoice: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            client_id: string;
+            currency: string;
+            lines: components["schemas"]["RecurringLine"][];
+            /** Format: int64 */
+            total_minor: number;
+            notes: string;
+            /** @enum {string} */
+            cadence: "weekly" | "monthly";
+            every: number;
+            /** Format: date */
+            starts_on: string;
+            /** Format: date */
+            ends_on: string | null;
+            /**
+             * Format: date
+             * @description Null when there are no more to come
+             */
+            next_run_on: string | null;
+            /** Format: date */
+            last_run_on: string | null;
+            auto_issue: boolean;
+            due_days: number | null;
+            /** Format: uuid */
+            payment_method_id: string | null;
+            /** Format: date-time */
+            paused_at: string | null;
+            /**
+             * @description Why the last date did not go as planned: the client was not active,
+             *     so it was paused; the practice's plan had lapsed, so it was not
+             *     billed; or it could not be issued, so the draft is waiting.
+             * @enum {string|null}
+             */
+            problem: "client_inactive" | "plan_lapsed" | "left_as_draft" | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: int64 */
+            server_seq: number;
+        };
+        CalendarFeed: {
+            active: boolean;
+            include_client_names: boolean;
+            /** Format: date-time */
+            created_at: string | null;
+            /**
+             * Format: uri
+             * @description Only in the answer to making it
+             */
+            url?: string;
+        };
+        AtRiskClient: {
+            /** Format: uuid */
+            client_id: string;
+            client_name: string;
+            reasons: {
+                /** @enum {string} */
+                kind: "inactive" | "falling_attendance" | "pack_expiring" | "low_credits";
+                /** @description Since they last trained, or until the pack ends */
+                days?: number;
+                credits?: number;
+                /** @description Sessions attended in the last four weeks */
+                recent?: number;
+                /** @description And in the four before them */
+                previous?: number;
+            }[];
+        };
+        Insights: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            currency: string;
+            inactive_after_days: number;
+            at_risk: components["schemas"]["AtRiskClient"][];
+            months: {
+                /** Format: date */
+                month: string;
+                /** @description Trained at least once in it */
+                clients: number;
+                /** @description Of those */
+                returned: number;
+                /** @description Trained the month before */
+                previous: number;
+            }[];
+            retention: {
+                /** @description 0 to 1 */
+                rate: number | null;
+                returned: number;
+                of: number;
+            };
+            /** @description First to last day trained. Clients still training count as far as they have got. */
+            lifetime: {
+                average_days: number | null;
+                clients: number;
+            };
+            attendance: {
+                completed: number;
+                no_shows: number;
+                late_cancels: number;
+                no_show_rate: number | null;
+                late_cancel_rate: number | null;
+            };
+            /** @description Busiest first, on the practice's own clock */
+            busiest_hours: {
+                /** @description 0 is Sunday */
+                weekday: number;
+                hour: number;
+                sessions: number;
+            }[];
+            revenue: {
+                /** Format: int64 */
+                total_minor: number;
+                /**
+                 * Format: int64
+                 * @description Revenue no client's record explains
+                 */
+                unattributed_minor: number;
+                /** Format: int64 */
+                per_client_minor: number | null;
+                clients: {
+                    /** Format: uuid */
+                    client_id: string;
+                    client_name: string;
+                    /** Format: int64 */
+                    revenue_minor: number;
+                }[];
+            };
+        };
         Invoice: {
             /** Format: uuid */
             id?: string;
@@ -5405,8 +9002,26 @@ export interface components {
             number?: string | null;
             status?: components["schemas"]["InvoiceStatus"];
             currency?: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description What the client pays
+             */
             total_minor?: number;
+            net_minor?: components["schemas"]["InvoiceNet"];
+            /**
+             * Format: int64
+             * @description Held for the tax authority; never counted as revenue
+             */
+            vat_minor?: number;
+            /** @description The rate in basis points as it stood at issue */
+            vat_rate_bp?: number;
+            /** @description The practice's VAT number as it stood at issue */
+            vat_number?: string;
+            /**
+             * Format: uuid
+             * @description The repeating invoice that made it
+             */
+            recurring_invoice_id?: string;
             /** Format: int64 */
             paid_minor?: number;
             /** Format: int64 */
@@ -5442,7 +9057,10 @@ export interface components {
             methods?: components["schemas"]["PaymentMethod"][];
             /** @description What the client should write on the transfer — the invoice number. */
             reference?: string;
+            /** @description The practice's `invoice_note` as it stood on the day of issue. */
             note?: string;
+            /** @description The practice's policy as it stood on the day of issue. */
+            cancellation_policy?: string;
         } | null;
         InvoiceLine: {
             /** Format: uuid */
@@ -5460,6 +9078,9 @@ export interface components {
             unit_price_minor?: number;
             /** Format: int64 */
             amount_minor?: number;
+            net_minor?: components["schemas"]["InvoiceNet"];
+            /** Format: int64 */
+            vat_minor?: number;
             package_credits?: number | null;
             /** Format: date */
             credits_expire_on?: string | null;
@@ -5536,6 +9157,21 @@ export interface components {
             received_on?: string;
             reference?: string;
             notes?: string;
+            /** Format: uuid */
+            journal_entry_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The compensating payment that reversed this one.
+             */
+            reversed_by?: string | null;
+            /**
+             * Format: uuid
+             * @description Set on a compensating payment: the payment it reverses. Neither a
+             *     reversed payment nor its reversal counts as money received.
+             */
+            reverses_id?: string | null;
+            /** Format: int64 */
+            server_seq?: number;
         };
         PaymentMethod: {
             /** Format: uuid */
@@ -5559,6 +9195,7 @@ export interface components {
             };
             instructions?: string;
             is_default?: boolean;
+            sort_order?: number;
         };
         Receivables: {
             currency?: string;
@@ -5579,15 +9216,202 @@ export interface components {
                 invoice_count?: number;
             }[];
         };
+        Expense: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: date */
+            spent_on?: string;
+            /** Format: int64 */
+            amount_minor?: number;
+            currency?: string;
+            /** @description The `slug` of an ExpenseCategory. */
+            category?: string;
+            instrument?: components["schemas"]["PaymentInstrument"];
+            vendor?: string;
+            notes?: string;
+            /** Format: uuid */
+            receipt_media_id?: string | null;
+            /** Format: uuid */
+            journal_entry_id?: string;
+            /** Format: date-time */
+            voided_at?: string | null;
+            void_reason?: string;
+            /** Format: uuid */
+            void_entry_id?: string | null;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        ExpenseInput: {
+            /** Format: uuid */
+            id?: string;
+            /**
+             * Format: date
+             * @description Defaults to the practice's today. Not in the future.
+             */
+            spent_on?: string;
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description The practice's currency */
+            currency?: string;
+            category: string;
+            instrument: components["schemas"]["PaymentInstrument"];
+            vendor?: string;
+            notes?: string;
+            /** Format: uuid */
+            receipt_media_id?: string | null;
+        };
+        ExpenseCategory: {
+            /** Format: uuid */
+            id?: string;
+            /** @example expense_floor_rent */
+            slug?: string;
+            /** @example 5000 */
+            code?: string;
+            name?: string;
+            /** @description One every practice starts with. */
+            is_system?: boolean;
+            /** Format: date-time */
+            archived_at?: string | null;
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        AccountBalance: {
+            /** Format: uuid */
+            account_id?: string;
+            code?: string;
+            name?: string;
+            /** @enum {string} */
+            type?: "asset" | "liability" | "equity" | "revenue" | "expense";
+            slug?: string;
+            /** Format: int64 */
+            debits_minor?: number;
+            /** Format: int64 */
+            credits_minor?: number;
+            /**
+             * Format: int64
+             * @description Signed so that positive means more of what the account is for.
+             */
+            balance_minor?: number;
+        };
+        ProfitAndLoss: {
+            /** Format: date */
+            from?: string;
+            /** Format: date */
+            to?: string;
+            currency?: string;
+            revenue?: components["schemas"]["AccountBalance"][];
+            expenses?: components["schemas"]["AccountBalance"][];
+            /** Format: int64 */
+            gross_revenue_minor?: number;
+            /** Format: int64 */
+            operating_expenses_minor?: number;
+            /** Format: int64 */
+            net_profit_minor?: number;
+        };
+        TrialBalance: {
+            /** Format: date */
+            as_of?: string;
+            currency?: string;
+            accounts?: components["schemas"]["AccountBalance"][];
+            /** Format: int64 */
+            total_debits_minor?: number;
+            /** Format: int64 */
+            total_credits_minor?: number;
+            balanced?: boolean;
+        };
+        ReceivablesDetail: components["schemas"]["Receivables"] & {
+            invoices?: {
+                /** Format: uuid */
+                invoice_id?: string;
+                number?: string;
+                /** Format: uuid */
+                client_id?: string;
+                client_name?: string;
+                /** Format: date */
+                issue_date?: string | null;
+                /** Format: date */
+                due_date?: string | null;
+                /** Format: int64 */
+                total_minor?: number;
+                /** Format: int64 */
+                balance_minor?: number;
+                days_overdue?: number;
+            }[];
+            clients?: {
+                /** Format: uuid */
+                client_id?: string;
+                client_name?: string;
+                /** Format: int64 */
+                balance_minor?: number;
+                /** Format: int64 */
+                overdue_minor?: number;
+                invoice_count?: number;
+                oldest_days_overdue?: number;
+            }[];
+        };
+        CashByInstrument: {
+            instrument?: components["schemas"]["PaymentInstrument"];
+            /** Format: int64 */
+            amount_minor?: number;
+        };
+        CashReport: {
+            /** Format: date */
+            from?: string;
+            /** Format: date */
+            to?: string;
+            currency?: string;
+            /** Format: int64 */
+            total_minor?: number;
+            by_instrument?: components["schemas"]["CashByInstrument"][];
+            months?: {
+                /**
+                 * Format: date
+                 * @description The first of the month.
+                 */
+                month?: string;
+                /** Format: int64 */
+                total_minor?: number;
+                by_instrument?: components["schemas"]["CashByInstrument"][];
+            }[];
+        };
+        ReportsOverview: {
+            currency?: string;
+            months?: {
+                /**
+                 * Format: date
+                 * @description The first of the month.
+                 */
+                month?: string;
+                /** Format: int64 */
+                earned_minor?: number;
+                /** Format: int64 */
+                expenses_minor?: number;
+                /** Format: int64 */
+                collected_minor?: number;
+                /** Format: int64 */
+                outstanding_minor?: number;
+                /** Format: int64 */
+                unearned_minor?: number;
+            }[];
+        };
         /** @description What an unauthenticated visitor may see — the bill and how to pay it, and nothing else. */
         PublicInvoice: {
             number?: string;
             business_name?: string;
+            /** @description A short-lived address; absent without a logo */
+            logo_url?: string;
             client_name?: string;
             status?: components["schemas"]["InvoiceStatus"];
             currency?: string;
             /** Format: int64 */
             total_minor?: number;
+            net_minor?: components["schemas"]["InvoiceNet"];
+            /** Format: int64 */
+            vat_minor?: number;
+            vat_rate_bp?: number;
+            vat_number?: string;
             /** Format: int64 */
             paid_minor?: number;
             /** Format: int64 */
@@ -5605,12 +9429,146 @@ export interface components {
                 unit_price_minor?: number;
                 /** Format: int64 */
                 amount_minor?: number;
+                net_minor?: components["schemas"]["InvoiceNet"];
+                /** Format: int64 */
+                vat_minor?: number;
             }[];
             payment_instructions?: {
                 /** @description The invoice number */
                 reference?: string;
                 methods?: components["schemas"]["PaymentMethod"][];
             };
+        };
+        /**
+         * @description What the page prints loads and weights in. Stored values stay in grams.
+         * @default kg
+         * @enum {string}
+         */
+        DisplayUnits: "kg" | "lb";
+        ShareLink: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "workout" | "progress_report";
+            /** Format: uuid */
+            client_id: string;
+            /** Format: uuid */
+            workout_id: string | null;
+            /**
+             * Format: date
+             * @description The workout's day, or the first of the month reported
+             */
+            day: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        NewShareLink: components["schemas"]["ShareLink"] & {
+            /** Format: uri */
+            url: string;
+            token: string;
+        };
+        /**
+         * @description A lift whose best estimated one-rep max (Epley, sets of 1 to 12) beat
+         *     everything before it. A first attempt is not a record.
+         */
+        PersonalRecord: {
+            exercise: string;
+            /** Format: int64 */
+            load_grams: number;
+            reps: number;
+            /** Format: int64 */
+            e1rm_grams: number;
+            /** Format: int64 */
+            previous_e1rm_grams: number;
+        };
+        WorkoutRecap: {
+            business_name: string;
+            client_first_name: string;
+            message: string;
+            units: components["schemas"]["DisplayUnits"];
+            /** Format: date */
+            performed_on: string;
+            duration_minutes: number | null;
+            /** @description Working sets done */
+            sets: number;
+            /** Format: int64 */
+            volume_grams: number;
+            /** @description In the order they were done. */
+            exercises: {
+                name: string;
+                /** @description Empty unless notes were included */
+                note: string;
+                sets: {
+                    reps: number | null;
+                    load_grams: number | null;
+                    note: string;
+                }[];
+            }[];
+            records: components["schemas"]["PersonalRecord"][];
+        };
+        ProgressReport: {
+            business_name: string;
+            client_first_name: string;
+            message: string;
+            units: components["schemas"]["DisplayUnits"];
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            /** @description False while the month was still running when it was shared */
+            complete: boolean;
+            attendance: {
+                attended: number;
+                /** @description Attended, missed or cancelled late */
+                counted: number;
+            };
+            training: {
+                workouts: number;
+                sets: number;
+                /** Format: int64 */
+                volume_grams: number;
+            };
+            records: components["schemas"]["PersonalRecord"][];
+            goals: components["schemas"]["ReportGoal"][];
+            measurements: components["schemas"]["ReportMeasurement"][];
+        };
+        /**
+         * @description A goal as it stood at the end of the period. Values are in the metric's
+         *     own integer unit, except `sessions_per_week`, an average to one decimal.
+         */
+        ReportGoal: {
+            title: string;
+            /** @enum {string} */
+            metric: "body_weight" | "body_fat" | "lift_1rm" | "sessions_per_week" | "circumference" | "distance_time" | "custom";
+            exercise: string | null;
+            site: string | null;
+            distance_metres: number | null;
+            custom_unit: string;
+            start: number | null;
+            current: number | null;
+            target: number | null;
+            percent: number | null;
+            /** Format: date */
+            target_date: string | null;
+            /** Format: date */
+            achieved_on: string | null;
+        };
+        /**
+         * @description From the last reading before the period, or the first in it, to the last
+         *     in it. `from` is null when there is only one reading.
+         */
+        ReportMeasurement: {
+            /** @enum {string} */
+            metric: "body_weight" | "body_fat" | "circumference";
+            site: string | null;
+            from: number | null;
+            /** Format: date */
+            from_on: string | null;
+            to: number;
+            /** Format: date */
+            to_on: string;
         };
         /**
          * @description Movement pattern, not muscle — how a coach checks a session is balanced.
@@ -5690,6 +9648,37 @@ export interface components {
             status?: "in_progress" | "completed" | "skipped";
             notes?: string;
             sets?: components["schemas"]["SetLog"][];
+            /** @description Swaps and notes, only for the exercises that have one. */
+            exercises?: components["schemas"]["WorkoutExercise"][];
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        /**
+         * @description What happened to one place in a workout, apart from its sets: the
+         *     exercise performed there when it was swapped, and its note.
+         */
+        WorkoutExercise: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            workout_id?: string;
+            /**
+             * Format: uuid
+             * @description The prescription's id, or the exercise's own when it was added on the floor.
+             */
+            slot_id?: string;
+            /**
+             * Format: uuid
+             * @description What is performed
+             */
+            exercise_id?: string;
+            exercise_name?: string;
+            /**
+             * Format: uuid
+             * @description What was prescribed, while swapped
+             */
+            swapped_from_exercise_id?: string;
+            notes?: string;
             /** Format: int64 */
             server_seq?: number;
         };
@@ -5785,9 +9774,11 @@ export interface components {
             signed_at?: string;
             /** Format: uuid */
             signature_media_id?: string | null;
+            /** @description The client drew a signature as well as typing their name. */
+            drawn?: boolean;
         };
         /** @enum {string} */
-        MediaKind: "progress_photo" | "receipt" | "signature" | "form_check_video" | "exercise_demo" | "other";
+        MediaKind: "progress_photo" | "receipt" | "signature" | "form_check_video" | "exercise_demo" | "logo" | "other";
         MediaObject: {
             /** Format: uuid */
             id?: string;
@@ -5866,6 +9857,11 @@ export interface components {
             notes?: string;
             /** Format: int64 */
             server_seq?: number;
+            /**
+             * @description Returned by an assignment: the programme's prescriptions that the
+             *     client's current injuries say to avoid.
+             */
+            warnings?: components["schemas"]["Contraindication"][];
         };
         PreviousPerformance: {
             /** Format: uuid */
@@ -5879,9 +9875,8 @@ export interface components {
     };
     responses: {
         /**
-         * @description Not allowed. `feature_not_in_plan` (meta: `feature`, `plan`) and
-         *     `plan_limit_reached` (meta: `limit`, `max`, `plan`) are the ones the
-         *     app answers with an upgrade prompt.
+         * @description Not allowed: the caller's role or kind may not do this. The single
+         *     plan gates nothing, so no plan refusal is a 403.
          */
         Forbidden: {
             headers: {
@@ -5892,8 +9887,9 @@ export interface components {
             };
         };
         /**
-         * @description `subscription_inactive`: the trial or plan has lapsed and the account
-         *     is read-only until it is renewed. The app's outbox keeps its
+         * @description `subscription_inactive`: only where `PLAN_ENFORCEMENT` is on, the
+         *     trial or plan has lapsed and the account is read-only until it is
+         *     renewed. The app's outbox keeps its
          *     operations waiting rather than marking them refused.
          */
         PaymentRequired: {

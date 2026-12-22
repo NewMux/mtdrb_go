@@ -1,5 +1,5 @@
 import { MemoryDatabase } from './support';
-import { forgetPractice } from '@/db/forget';
+import { forgetPractice, forgetWhenQuiet } from '@/db/forget';
 import { SYNC_TABLES } from '@/db/schema';
 import { getMeta, setMeta } from '@/db/types';
 import * as outbox from '@/sync/outbox';
@@ -23,6 +23,43 @@ describe('forgetting a deleted practice', () => {
     expect(await getMeta(db, 'sync.cursor')).toBeNull();
     expect(await getMeta(db, 'auth.account')).toBeNull();
     expect(await getMeta(db, 'ui.prefs')).toBe('{"locale":"ar"}');
+    db.close();
+  });
+});
+
+describe('signing out while a sync is running', () => {
+  const count = async (db: MemoryDatabase) => (await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM clients'))?.n;
+  const lateRow = (db: MemoryDatabase) => db.execute('INSERT INTO clients (id, full_name) VALUES (?, ?)', [newId(), 'Dana']);
+
+  it('waits for it, so the page it was writing goes too', async () => {
+    const db = new MemoryDatabase();
+    const sync = new Promise((resolve) => setTimeout(resolve, 10)).then(() => lateRow(db));
+    await forgetWhenQuiet(db, sync, () => false);
+    expect(await count(db)).toBe(0);
+    db.close();
+  });
+
+  it('does not hang on a dead network, and clears again when the request lands', async () => {
+    const db = new MemoryDatabase();
+    let land = () => {};
+    const sync = new Promise<void>((resolve) => { land = resolve; }).then(() => lateRow(db));
+    await forgetWhenQuiet(db, sync, () => false, 5);
+    land();
+    await sync;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await count(db)).toBe(0);
+    db.close();
+  });
+
+  it('leaves the rows of whoever signed in meanwhile', async () => {
+    const db = new MemoryDatabase();
+    let land = () => {};
+    const sync = new Promise<void>((resolve) => { land = resolve; }).then(() => lateRow(db));
+    await forgetWhenQuiet(db, sync, () => true, 5);
+    land();
+    await sync;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await count(db)).toBe(1);
     db.close();
   });
 });

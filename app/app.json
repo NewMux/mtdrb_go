@@ -5,18 +5,15 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "coachpulse",
+    "locales": {
+      "en": "./locales/en.json",
+      "ar": "./locales/ar.json"
+    },
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "io.coachpulse.app",
-      "infoPlist": {
-        "CFBundleLocalizations": [
-          "en",
-          "ar"
-        ],
-        "CFBundleDevelopmentRegion": "en"
-      }
+      "bundleIdentifier": "io.coachpulse.app"
     },
     "android": {
       "package": "io.coachpulse.app",
@@ -29,18 +26,27 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-sqlite",
-      "expo-status-bar",
+      "expo-font",
       [
         "expo-localization",
         {
-          "supportsRTL": true
+          "supportedLocales": {
+            "ios": ["en", "ar"],
+            "android": ["en", "ar"]
+          }
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "CoachPulse uses the camera to take clients' progress photos and photograph the receipts you attach to expenses.",
+          "photosPermission": "CoachPulse opens only the photos you choose: a client's progress photo, an expense receipt or your logo.",
+          "microphonePermission": false
         }
       ]
     ],
     "extra": {
-      "apiBaseUrl": "http://localhost:8080",
-      "supportsRTL": true
+      "apiBaseUrl": "http://localhost:8080"
     }
   }
 }

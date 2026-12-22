@@ -92,6 +92,12 @@ type Config struct {
 	// AccountPurgeAfter is the grace period between an owner deleting their
 	// practice and the worker removing it for good.
 	AccountPurgeAfter time.Duration
+
+	// PlanEnforcement makes a lapsed trial or plan read-only. Off by default:
+	// there is no way to pay inside the app yet, and an account locked with
+	// no way out but an operator is worse than an unpaid trial. Turn it on
+	// only together with a store subscription that can renew the plan.
+	PlanEnforcement bool
 }
 
 // IsProduction reports whether relaxed development behaviour must be disabled.
@@ -163,6 +169,7 @@ func load(api bool) (Config, error) {
 
 		JobInterval:       l.dur("JOB_INTERVAL", time.Minute),
 		AccountPurgeAfter: l.dur("ACCOUNT_PURGE_AFTER", 30*24*time.Hour),
+		PlanEnforcement:   l.boolean("PLAN_ENFORCEMENT", false),
 
 		LegalEntity:       l.str("LEGAL_ENTITY", ""),
 		LegalAddress:      l.str("LEGAL_ADDRESS", ""),

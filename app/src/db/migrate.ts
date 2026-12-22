@@ -7,7 +7,7 @@
  *
  * The version lives in SQLite's own `PRAGMA user_version`, which is 0 on a
  * database that has never been stamped. A device from before versioning holds
- * exactly the base schema, so 0 is read as 1.
+ * the base schema, so 0 is read as 1.
  */
 
 import { BASE_SCHEMA, UPGRADES, type SchemaUpgrade, type SyncTable } from './schema';
@@ -24,10 +24,10 @@ export async function migrate(db: Database, upgrades: SchemaUpgrade[] = UPGRADES
 
   const pending = [...upgrades].sort((a, b) => a.version - b.version).filter((u) => u.version > current);
   for (const upgrade of pending) {
-    // Each step and its version stamp commit together, so a crash mid-way
+    // Each step and its resync request commit together, so a crash mid-way
     // leaves the device at a version whose statements all ran.
     await db.transaction(async () => {
-      for (const statement of upgrade.statements) await db.execute(statement);
+      for (const statement of upgrade.statements) await run(db, statement);
       if (upgrade.resync?.length) await requestResync(db, upgrade.resync);
     });
     // PRAGMA takes no bound parameters; the version is an integer we own.
@@ -38,6 +38,23 @@ export async function migrate(db: Database, upgrades: SchemaUpgrade[] = UPGRADES
     await db.execute(`PRAGMA user_version = ${current}`);
   }
   return current;
+}
+
+/**
+ * Runs one upgrade statement.
+ *
+ * SQLite has no `ADD COLUMN IF NOT EXISTS`. Before versioning, the redesigned
+ * app ran its one column addition (programs.structure) bare on every launch,
+ * so a device from that line already has the column its upgrade adds: the
+ * duplicate is recognised and passed over, and anything else still throws.
+ */
+async function run(db: Database, statement: string): Promise<void> {
+  try {
+    await db.execute(statement);
+  } catch (cause) {
+    if (/ADD COLUMN/i.test(statement) && /duplicate column/i.test(String(cause))) return;
+    throw cause;
+  }
 }
 
 /** Asks the next pull to restart these collections from the beginning. */

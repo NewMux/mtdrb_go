@@ -106,7 +106,7 @@ Then, in a browser:
 2. Add a client and sell a pack.
 3. Mark the invoice paid.
 4. Request a password reset and check the email arrives.
-5. Delete that test account (Settings → Security).
+5. Delete that test account (Settings → Delete account).
 
 **Updating.** Run `git pull`, then the same `up -d --build`. Migrations run
 first; if one fails, the old containers keep serving. Every migration can be
@@ -140,9 +140,13 @@ Also back up the `seaweedfs-data` volume. Delete dumps after 35 days.
 
 ## 4. Running it
 
-**Plans are sold by invoice** for now; there is no payment provider. A new
-practice gets a 14-day trial, after which it is read-only (nothing is lost)
-until you set a plan:
+**Nothing is sold yet.** There is one plan with the whole product, and no
+way to buy it in the app until an App Store subscription is built, so the API
+runs with `PLAN_ENFORCEMENT` off (the default): a new practice's 14-day trial
+is recorded but ends nothing, and nobody is ever locked read-only. Leave it
+off until the app can renew a plan; turning it on before then would lock
+every practice past its trial with no way out but you. The admin tool still
+reads and sets the plan state, for that day and for support:
 
 ```bash
 C="docker compose --env-file deploy/.env.production -f deploy/compose.prod.yml run --rm api"
@@ -162,7 +166,10 @@ support, or ask the owner to do it.
 - pack expiry, just after midnight in each practice's own time zone;
 - housekeeping at 03:00, which deletes expired sessions, reset links and
   old idempotency keys;
-- the purge of deleted practices at 04:00.
+- the purge of deleted practices at 04:00;
+- repeating invoices at 06:00 in each practice's own time zone. They are
+  drafted, or issued where the trainer asked for that; nothing is sent to a
+  client.
 
 Several workers can run at once; one leads.
 
@@ -172,6 +179,14 @@ every error-level log line from the API and worker is also sent to Sentry,
 redacted the same way.
 
 ## 5. The app stores
+
+The app has what both stores refuse an app without: *Delete account*
+(Settings → Delete account), links to the privacy policy and terms (at sign-up
+and in Settings), and *Forgot password*. The app is in English and
+Arabic, so list it in both: write the Arabic store text, and have a
+native-speaking coach read the app through first. Check the change of language
+on an iPhone and an Android phone: it restarts the app to turn the layout
+round, which the web build cannot show.
 
 ### Build
 
@@ -198,16 +213,18 @@ The icon is `app/assets/icon.svg`. Edit it and run
 | | App Store Connect | Play Console |
 |---|---|---|
 | Privacy policy URL | `https://app.example.com/legal/privacy` | same |
-| Account deletion | In the app: Settings → Security → Delete account | Same, plus the web link Play asks for: `https://app.example.com/dashboard/settings/security` |
+| Account deletion | In the app: Settings → Delete account | Same, plus the web link Play asks for: the web build, where signing in and opening Settings → Delete account does it |
 | Sign-in for review | A demo practice with a few clients (create one on production and put its login in the review notes) | same, under App access |
-| Payments | Plans are billed to businesses by invoice outside the app, with no purchase inside it. Say so in the review notes | No in-app products |
+| Payments | Nothing is sold: no paywall, no purchase inside the app and no link to one outside it (guideline 3.1.1). Say so in the review notes | No in-app products |
 | Encryption | Exempt (HTTPS only); already declared in the build | — |
 
 **Data declarations** (App Privacy, Play Data safety). The app collects:
 
 - contact info (name, email);
 - health and fitness data, which trainers record about their clients;
-- photos (progress photos);
+- photos (progress photos of clients, receipts and the practice's logo; the app
+  asks for the camera only when one is taken, and sees only the photos chosen
+  from the library);
 - financial info (invoices and payments recorded; no card data);
 - user content;
 - identifiers (account ID);
@@ -228,14 +245,11 @@ encrypted in transit, and all of it can be deleted.
 
 ## Not in this launch
 
-These are deliberately out, and hidden from the app so nothing half-built
-shows:
+These are deliberately out:
 
-- calendar booking;
-- the programme builder;
-- analytics, insights, tasks and the shop;
 - a payment provider;
-- data export.
+- export of everything a practice holds (the money side exports as CSV from
+  Business → Reports).
 
-`EXPO_PUBLIC_SHOW_UNBUILT=1` shows the placeholders in a build, for demos.
-[STATUS.md](STATUS.md) has the full list of what is next.
+Calendar booking and the programme builder, out of the earlier launch, are in
+the iOS 27 app. [STATUS.md](STATUS.md) has the full list of what is next.

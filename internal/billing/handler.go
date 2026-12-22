@@ -1,6 +1,8 @@
 package billing
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/logger"
 	"github.com/NewMux/mtdrb_go/internal/platform/money"
 	"github.com/NewMux/mtdrb_go/internal/tenancy"
 )
@@ -24,7 +27,14 @@ type Handler struct {
 	svc     *Service
 	pool    *db.Pool
 	baseURL string
+	logo    LogoURL
 }
+
+// LogoURL mints a short-lived address for the bound practice's logo, or "".
+type LogoURL func(ctx context.Context, tx pgx.Tx) (string, error)
+
+// WithLogo prints the practice's logo on its shared invoices.
+func (h *Handler) WithLogo(logo LogoURL) { h.logo = logo }
 
 // NewHandler builds the billing handler.
 func NewHandler(svc *Service, pool *db.Pool, baseURL string) *Handler {
@@ -47,6 +57,7 @@ func (h *Handler) InvoiceRoutes() http.Handler {
 		i.Delete("/share", h.revokeShare)
 		i.Get("/payments", h.listPayments)
 		i.Post("/payments", h.recordPayment)
+		i.Post("/payments/{paymentID}/reverse", h.reversePayment)
 	})
 	return r
 }
@@ -56,6 +67,7 @@ func (h *Handler) PaymentMethodRoutes() http.Handler {
 	r := chi.NewRouter()
 	r.Get("/", h.listPaymentMethods)
 	r.Post("/", h.createPaymentMethod)
+	r.Put("/{methodID}", h.savePaymentMethod)
 	r.Delete("/{methodID}", h.archivePaymentMethod)
 	return r
 }
@@ -67,13 +79,13 @@ func (h *Handler) ReceivablesRoutes() http.Handler {
 	return r
 }
 
-// PublicRoutes returns the unauthenticated share-link subtree.
+// PublicRoutes returns the unauthenticated subtree for shared invoices.
 //
 // Mounted outside the authenticated group: the whole point is that a client
 // with no account can open it.
 func (h *Handler) PublicRoutes() http.Handler {
 	r := chi.NewRouter()
-	r.Get("/invoices/{token}", h.publicInvoice)
+	r.Get("/{token}", h.publicInvoice)
 	return r
 }
 
@@ -348,6 +360,12 @@ func (h *Handler) publicInvoice(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
 
 	invoiceID, tenantID, err := h.svc.ResolveShareToken(r.Context(), h.pool, token)
+	if errs.KindOf(err) == errs.KindNotFound && !wantsJSON(r) {
+		// Whoever tapped this is a client, not a developer. There is nobody
+		// left to say which language they read, so their browser does.
+		renderClosedPage(w, r)
+		return
+	}
 	if err != nil {
 		httpx.Error(w, r, err)
 		return
@@ -356,8 +374,18 @@ func (h *Handler) publicInvoice(w http.ResponseWriter, r *http.Request) {
 	var public PublicInvoice
 	if err := h.pool.InTenantTx(r.Context(), tenantID, func(tx pgx.Tx) error {
 		var err error
-		public, err = h.svc.PublicView(r.Context(), tx, invoiceID)
-		return err
+		if public, err = h.svc.PublicView(r.Context(), tx, invoiceID); err != nil || h.logo == nil {
+			return err
+		}
+		// Storage being away costs the invoice its picture, not the client
+		// their bill.
+		url, err := h.logo(r.Context(), tx)
+		if err != nil {
+			logger.From(r.Context()).WarnContext(r.Context(), "logo left off a shared invoice", slog.Any("error", err))
+			return nil
+		}
+		public.LogoURL = url
+		return nil
 	}); err != nil {
 		httpx.Error(w, r, err)
 		return
@@ -392,6 +420,7 @@ func (h *Handler) recordPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		ID          *ids.ID           `json:"id"`
 		AmountMinor int64             `json:"amount_minor"`
 		Currency    string            `json:"currency"`
 		Instrument  ledger.Instrument `json:"instrument"`
@@ -416,6 +445,7 @@ func (h *Handler) recordPayment(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		in := RecordPaymentInput{
+			ID:         req.ID,
 			InvoiceID:  invoiceID,
 			Amount:     money.New(req.AmountMinor, currency),
 			Instrument: req.Instrument,
@@ -429,6 +459,40 @@ func (h *Handler) recordPayment(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		httpx.JSON(w, r, http.StatusCreated, result)
+		return nil
+	})
+}
+
+// reversePayment corrects a payment entered in error. Nothing is deleted: a
+// compensating row is recorded and the ledger entry reversed, and the invoice
+// is owed again.
+func (h *Handler) reversePayment(w http.ResponseWriter, r *http.Request) {
+	invoiceID, err := pathID(r, "invoiceID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	paymentID, err := pathID(r, "paymentID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	var req struct {
+		ID     *ids.ID `json:"id"`
+		Reason string  `json:"reason"`
+	}
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+		result, err := h.svc.ReversePayment(r.Context(), tx, tenantID, ReversePaymentInput{
+			PaymentID: paymentID, InvoiceID: &invoiceID, ID: req.ID, Reason: req.Reason, By: actor(r),
+		})
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, result)
 		return nil
 	})
 }
@@ -472,25 +536,60 @@ func (h *Handler) receivables(w http.ResponseWriter, r *http.Request) {
 // Payment methods
 // ---------------------------------------------------------------------------
 
-func (h *Handler) createPaymentMethod(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Kind         MethodKind    `json:"kind"`
-		Label        string        `json:"label"`
-		Details      MethodDetails `json:"details"`
-		Instructions string        `json:"instructions"`
-		IsDefault    bool          `json:"is_default"`
-		SortOrder    int           `json:"sort_order"`
+// methodRequest is a settlement method as the API takes it.
+type methodRequest struct {
+	Kind         MethodKind    `json:"kind"`
+	Label        string        `json:"label"`
+	Details      MethodDetails `json:"details"`
+	Instructions string        `json:"instructions"`
+	IsDefault    bool          `json:"is_default"`
+	SortOrder    int           `json:"sort_order"`
+}
+
+// withOwner is withTenant for what only the practice's owner may change:
+// where the money goes. A member who could swap the IBAN could redirect every
+// payment the practice is owed.
+func (h *Handler) withOwner(w http.ResponseWriter, r *http.Request, fn func(tx pgx.Tx, tenantID ids.ID) error) {
+	if _, err := tenancy.RequireOwner(r.Context()); err != nil {
+		httpx.Error(w, r, err)
+		return
 	}
+	h.withTenant(w, r, fn)
+}
+
+func (h *Handler) createPaymentMethod(w http.ResponseWriter, r *http.Request) {
+	var req methodRequest
 	if err := httpx.Decode(w, r, &req); err != nil {
 		httpx.Error(w, r, err)
 		return
 	}
-	h.withTenant(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+	h.withOwner(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
 		method, err := h.svc.CreatePaymentMethod(r.Context(), tx, tenantID, CreateMethodInput(req))
 		if err != nil {
 			return err
 		}
 		httpx.JSON(w, r, http.StatusCreated, method)
+		return nil
+	})
+}
+
+func (h *Handler) savePaymentMethod(w http.ResponseWriter, r *http.Request) {
+	methodID, err := pathID(r, "methodID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	var req methodRequest
+	if err := httpx.Decode(w, r, &req); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withOwner(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
+		method, err := h.svc.SavePaymentMethod(r.Context(), tx, tenantID, &methodID, CreateMethodInput(req))
+		if err != nil {
+			return err
+		}
+		httpx.JSON(w, r, http.StatusOK, method)
 		return nil
 	})
 }
@@ -515,7 +614,7 @@ func (h *Handler) archivePaymentMethod(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, err)
 		return
 	}
-	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+	h.withOwner(w, r, func(tx pgx.Tx, _ ids.ID) error {
 		if err := h.svc.ArchivePaymentMethod(r.Context(), tx, methodID); err != nil {
 			return err
 		}

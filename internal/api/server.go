@@ -16,14 +16,20 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/crm"
 	"github.com/NewMux/mtdrb_go/internal/dashboard"
 	"github.com/NewMux/mtdrb_go/internal/db"
+	"github.com/NewMux/mtdrb_go/internal/erasure"
+	"github.com/NewMux/mtdrb_go/internal/expenses"
+	"github.com/NewMux/mtdrb_go/internal/exports"
 	"github.com/NewMux/mtdrb_go/internal/httpx"
+	"github.com/NewMux/mtdrb_go/internal/insights"
 	"github.com/NewMux/mtdrb_go/internal/legal"
 	"github.com/NewMux/mtdrb_go/internal/media"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
 	"github.com/NewMux/mtdrb_go/internal/platform/ratelimit"
 	"github.com/NewMux/mtdrb_go/internal/programming"
+	"github.com/NewMux/mtdrb_go/internal/reports"
 	"github.com/NewMux/mtdrb_go/internal/scheduling"
 	"github.com/NewMux/mtdrb_go/internal/settings"
+	"github.com/NewMux/mtdrb_go/internal/shares"
 	"github.com/NewMux/mtdrb_go/internal/subscription"
 	"github.com/NewMux/mtdrb_go/internal/sync"
 )
@@ -43,16 +49,26 @@ type Deps struct {
 	Media        *media.Handler
 	Scheduling   *scheduling.Handler
 	Billing      *billing.Handler
+	Expenses     *expenses.Handler
+	Reports      *reports.Handler
+	Exports      *exports.Handler
 	Programming  *programming.Handler
 	Sync         *sync.Handler
 	Dashboard    *dashboard.Handler
 	Settings     *settings.Handler
 	Catalog      *catalog.Handler
 	Subscription *subscription.Handler
+	Insights     *insights.Handler
+	Shares       *shares.Handler
+	Erasure      *erasure.Handler
 	// TokenIssuer is used by the authentication middleware.
 	TokenIssuer *auth.TokenIssuer
 	// Clock decides when a trial has lapsed.
 	Clock clock.Clock
+	// PlanEnforcement makes a lapsed plan read-only (config PLAN_ENFORCEMENT).
+	// It travels with the handlers, from the same app.Options as the plan
+	// summary, so the guard and the summary cannot disagree.
+	PlanEnforcement bool
 }
 
 // New builds the server and its route table.
@@ -84,7 +100,7 @@ func (s *Server) routes(deps Deps) chi.Router {
 	r.Get("/healthz", s.healthz)
 	r.Get("/readyz", s.readyz)
 
-	// Shared invoice links. Mounted outside /v1 and outside authentication
+	// Shared invoices, workout recaps and progress reports. Mounted outside /v1 and outside authentication
 	// entirely: the whole point is that a client with no account can open the
 	// link their trainer sent them. Access is controlled by the unguessable
 	// token, and the payload is deliberately narrow.
@@ -92,8 +108,12 @@ func (s *Server) routes(deps Deps) chi.Router {
 	// The token cannot be guessed, but it can be tried: a caller walking
 	// random tokens gets a handful a minute, not thousands. A client opening
 	// the link their trainer sent never notices.
-	r.With(httpx.RateLimit(ratelimit.New(20, 3*time.Second, nil))).
-		Mount("/public", deps.Billing.PublicRoutes())
+	r.Route("/public", func(public chi.Router) {
+		public.Use(httpx.RateLimit(ratelimit.New(20, 3*time.Second, nil)))
+		public.Mount("/invoices", deps.Billing.PublicRoutes())
+		deps.Shares.RegisterPublic(public)
+		deps.Scheduling.RegisterPublicFeed(public)
+	})
 
 	// The privacy policy and terms, at the stable URLs the store listings
 	// and the app link to.
@@ -112,18 +132,27 @@ func (s *Server) routes(deps Deps) chi.Router {
 			private.Use(auth.Authenticate(deps.TokenIssuer))
 
 			// What a lapsed account still needs: signing in and out, its
-			// security, its settings and the plan itself.
+			// security, its settings, the plan itself, closing a page it once
+			// shared about a client, and forgetting a client who asks.
 			private.Mount("/session", deps.Auth.AuthenticatedRoutes())
 			private.Group(func(trainer chi.Router) {
 				trainer.Use(httpx.RequireTrainer)
 				trainer.Mount("/settings", deps.Settings.Routes())
 				trainer.Mount("/subscription", deps.Subscription.Routes())
+				// Read by a calendar, and closed by whoever wants it closed: both
+				// must outlast a plan.
+				deps.Scheduling.RegisterFeed(trainer)
+				deps.Shares.RegisterRevoke(trainer)
+				deps.Media.RegisterLogo(trainer)
+				deps.Erasure.Register(trainer)
 			})
 
-			// Everything below is read-only once a trial or plan has lapsed:
-			// the records stay readable, and writes wait for a renewal.
+			// Everything below is read-only once a trial or plan has lapsed,
+			// where PLAN_ENFORCEMENT is on: the records stay readable, and
+			// writes wait for a renewal. Off (the default while nothing can be
+			// bought in the app), the guard lets everything through.
 			private.Group(func(guarded chi.Router) {
-				guarded.Use(subscription.ReadOnlyWhenLapsed(deps.Clock))
+				guarded.Use(subscription.ReadOnlyWhenLapsed(deps.Clock, deps.PlanEnforcement))
 
 				// Media is reachable by both trainers and portal clients; the
 				// handler binds the portal client id so row-level security
@@ -143,19 +172,35 @@ func (s *Server) routes(deps Deps) chi.Router {
 
 					// Money endpoints carry idempotency, so the offline outbox
 					// can retry a payment without recording it twice.
+					//
+					// The practice set-up the app does on first run (its payment
+					// details, first place and first offer) carries it too: the
+					// wizard queues those requests when there is no signal and
+					// sends them later, and a retry after a lost response must
+					// not leave two IBANs or a refused duplicate place behind.
 					trainer.Group(func(m chi.Router) {
 						m.Use(httpx.Idempotent(s.pool))
 						m.Mount("/invoices", deps.Billing.InvoiceRoutes())
+						m.Mount("/recurring-invoices", deps.Billing.RecurringRoutes())
+						m.Mount("/payment-methods", deps.Billing.PaymentMethodRoutes())
+						m.Mount("/locations", deps.Catalog.LocationRoutes())
+						m.Mount("/package-offers", deps.Catalog.OfferRoutes())
+						m.Mount("/expenses", deps.Expenses.Routes())
+						m.Mount("/expense-categories", deps.Expenses.CategoryRoutes())
 					})
-					trainer.Mount("/payment-methods", deps.Billing.PaymentMethodRoutes())
 					trainer.Mount("/receivables", deps.Billing.ReceivablesRoutes())
+					// The books, read and taken away. A lapsed plan still reads and
+					// exports them: they are the trainer's records, not ours.
+					trainer.Mount("/reports", deps.Reports.Routes())
+					trainer.Mount("/exports", deps.Exports.Routes())
 					trainer.Mount("/programs", deps.Programming.ProgramRoutes())
-					trainer.Mount("/locations", deps.Catalog.LocationRoutes())
-					trainer.Mount("/package-offers", deps.Catalog.OfferRoutes())
+					deps.Shares.RegisterTrainer(trainer)
+					deps.Media.RegisterPhotos(trainer)
 
 					// Trainer-only: it carries revenue and receivables, which a
 					// portal client must never see.
 					trainer.Mount("/dashboard", deps.Dashboard.Routes())
+					trainer.Mount("/insights", deps.Insights.Routes())
 				})
 
 				// Reachable by portal clients too: logging your own sets is the

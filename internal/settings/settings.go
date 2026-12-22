@@ -24,16 +24,21 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/patch"
 )
 
 // Settings is a practice's configuration.
 type Settings struct {
-	BusinessName        string       `json:"business_name"`
+	BusinessName string `json:"business_name"`
+	// LogoMediaID is the logo printed on invoices. It is set on its own
+	// (PUT /v1/settings/logo), because it is an uploaded file.
+	LogoMediaID         *ids.ID      `json:"logo_media_id"`
 	Currency            string       `json:"currency"`
 	CurrencyLocked      bool         `json:"currency_locked"`
 	Timezone            string       `json:"timezone"`
@@ -50,6 +55,14 @@ type Settings struct {
 	AllowOverdraft      bool         `json:"allow_overdraft"`
 	NoShowIsBillable    bool         `json:"no_show_is_billable"`
 	LowBalanceThreshold int          `json:"low_balance_threshold"`
+
+	// InvoiceDueDays is how long a client has to pay when an invoice names no
+	// due date; null means invoices carry none.
+	InvoiceDueDays *int `json:"invoice_due_days"`
+	// InvoiceNote and CancellationPolicy are printed on every invoice issued
+	// from now on; the ones already issued keep the words they carried.
+	InvoiceNote        string `json:"invoice_note"`
+	CancellationPolicy string `json:"cancellation_policy"`
 
 	VATRegistered    bool    `json:"vat_registered"`
 	TRN              *string `json:"trn"`
@@ -84,25 +97,40 @@ type Automations struct {
 	InactiveAfterDays int `json:"inactive_after_days,omitempty"`
 }
 
+// AutomationsPatch changes some of them. A nil field is left as it is, so a
+// screen that knows one of these does not switch the others off by saving it.
+type AutomationsPatch struct {
+	RenewalDue        *bool `json:"renewal_due"`
+	OverdueInvoice    *bool `json:"overdue_invoice"`
+	InactiveClient    *bool `json:"inactive_client"`
+	ProgrammeEnding   *bool `json:"programme_ending"`
+	InactiveAfterDays *int  `json:"inactive_after_days"`
+}
+
 // Patch changes some settings. A nil field is left as it is.
 type Patch struct {
-	BusinessName        *string       `json:"business_name"`
-	Currency            *string       `json:"currency"`
-	Timezone            *string       `json:"timezone"`
-	Country             *string       `json:"country"`
-	Language            *string       `json:"language"`
-	DocumentLanguage    *string       `json:"document_language"`
-	Digits              *string       `json:"digits"`
-	WeekStart           *int          `json:"week_start"`
-	WorkingHours        *WorkingHours `json:"working_hours"`
-	Targets             *Targets      `json:"targets"`
-	Automations         *Automations  `json:"automations"`
-	SessionTimeoutDays  *int          `json:"session_timeout_days"`
-	BufferMinutes       *int          `json:"buffer_minutes"`
-	AllowOverdraft      *bool         `json:"allow_overdraft"`
-	NoShowIsBillable    *bool         `json:"no_show_is_billable"`
-	LowBalanceThreshold *int          `json:"low_balance_threshold"`
-	VATRegistered       *bool         `json:"vat_registered"`
+	BusinessName        *string           `json:"business_name"`
+	Currency            *string           `json:"currency"`
+	Timezone            *string           `json:"timezone"`
+	Country             *string           `json:"country"`
+	Language            *string           `json:"language"`
+	DocumentLanguage    *string           `json:"document_language"`
+	Digits              *string           `json:"digits"`
+	WeekStart           *int              `json:"week_start"`
+	WorkingHours        *WorkingHours     `json:"working_hours"`
+	Targets             *Targets          `json:"targets"`
+	Automations         *AutomationsPatch `json:"automations"`
+	SessionTimeoutDays  *int              `json:"session_timeout_days"`
+	BufferMinutes       *int              `json:"buffer_minutes"`
+	AllowOverdraft      *bool             `json:"allow_overdraft"`
+	NoShowIsBillable    *bool             `json:"no_show_is_billable"`
+	LowBalanceThreshold *int              `json:"low_balance_threshold"`
+	// InvoiceDueDays is cleared by null, which is not the same as leaving it out.
+	InvoiceDueDays     patch.Field[int] `json:"invoice_due_days"`
+	InvoiceNote        *string          `json:"invoice_note"`
+	CancellationPolicy *string          `json:"cancellation_policy"`
+
+	VATRegistered *bool `json:"vat_registered"`
 	// TRN is the tax registration number; an empty string clears it.
 	TRN              *string `json:"trn"`
 	VATRateBP        *int    `json:"vat_rate_bp"`
@@ -174,14 +202,17 @@ func Get(ctx context.Context, tx pgx.Tx, tenantID ids.ID) (Settings, error) {
 		SELECT name, default_currency, timezone, country, language, document_language, digits,
 		       week_start, working_hours, targets, automations, session_timeout_days,
 		       buffer_minutes, allow_overdraft, no_show_is_billable, low_balance_threshold,
-		       EXISTS (SELECT 1 FROM journal_entries),
-		       vat_registered, trn, vat_rate_bp, prices_include_vat, onboarded_at
+		       EXISTS (SELECT 1 FROM journal_entries)
+		         -- What repeats is priced in it, and will be billed in it unasked.
+		         OR EXISTS (SELECT 1 FROM recurring_invoices WHERE deleted_at IS NULL),
+		       vat_registered, trn, vat_rate_bp, prices_include_vat, onboarded_at,
+		       invoice_due_days, invoice_note, cancellation_policy, logo_media_id
 		  FROM tenants WHERE id = $1`, tenantID,
 	).Scan(&s.BusinessName, &s.Currency, &s.Timezone, &s.Country, &s.Language, &s.DocumentLanguage,
 		&s.Digits, &s.WeekStart, &hours, &targets, &automations, &s.SessionTimeoutDays,
 		&s.BufferMinutes, &s.AllowOverdraft, &s.NoShowIsBillable, &s.LowBalanceThreshold,
 		&s.CurrencyLocked, &s.VATRegistered, &s.TRN, &s.VATRateBP, &s.PricesIncludeVAT,
-		&s.OnboardedAt); err != nil {
+		&s.OnboardedAt, &s.InvoiceDueDays, &s.InvoiceNote, &s.CancellationPolicy, &s.LogoMediaID); err != nil {
 		return Settings{}, errs.Internal(err, "read settings")
 	}
 	s.WorkingHours = WorkingHours{}
@@ -329,11 +360,21 @@ func Update(ctx context.Context, tx pgx.Tx, tenantID ids.ID, p Patch) (Settings,
 		}
 		next.Targets = t
 	}
-	if p.Automations != nil {
-		if p.Automations.InactiveAfterDays < 0 || p.Automations.InactiveAfterDays > 365 {
-			return Settings{}, invalid("automations", "inactive after days must be 0 to 365")
+	if a := p.Automations; a != nil {
+		for dst, v := range map[*bool]*bool{
+			&next.Automations.RenewalDue: a.RenewalDue, &next.Automations.OverdueInvoice: a.OverdueInvoice,
+			&next.Automations.InactiveClient: a.InactiveClient, &next.Automations.ProgrammeEnding: a.ProgrammeEnding,
+		} {
+			if v != nil {
+				*dst = *v
+			}
 		}
-		next.Automations = *p.Automations
+		if d := a.InactiveAfterDays; d != nil {
+			if *d < 0 || *d > 365 {
+				return Settings{}, invalid("automations", "inactive after days must be 0 to 365")
+			}
+			next.Automations.InactiveAfterDays = *d
+		}
 	}
 	if p.SessionTimeoutDays != nil {
 		if *p.SessionTimeoutDays < 1 || *p.SessionTimeoutDays > 365 {
@@ -358,6 +399,22 @@ func Update(ctx context.Context, tx pgx.Tx, tenantID ids.ID, p Patch) (Settings,
 			return Settings{}, invalid("low_balance_threshold", "must be 0 to 100")
 		}
 		next.LowBalanceThreshold = *p.LowBalanceThreshold
+	}
+	if p.InvoiceDueDays.Set {
+		if v := p.InvoiceDueDays.Value; v != nil && (*v < 0 || *v > 365) {
+			return Settings{}, invalid("invoice_due_days", "must be 0 to 365")
+		}
+		next.InvoiceDueDays = p.InvoiceDueDays.Value
+	}
+	if p.InvoiceNote != nil {
+		if next.InvoiceNote = strings.TrimSpace(*p.InvoiceNote); utf8.RuneCountInString(next.InvoiceNote) > 1000 {
+			return Settings{}, invalid("invoice_note", "must be at most 1000 characters")
+		}
+	}
+	if p.CancellationPolicy != nil {
+		if next.CancellationPolicy = strings.TrimSpace(*p.CancellationPolicy); utf8.RuneCountInString(next.CancellationPolicy) > 2000 {
+			return Settings{}, invalid("cancellation_policy", "must be at most 2000 characters")
+		}
 	}
 
 	if p.VATRateBP != nil {
@@ -396,13 +453,14 @@ func Update(ctx context.Context, tx pgx.Tx, tenantID ids.ID, p Patch) (Settings,
 			document_language = $7, digits = $8, week_start = $9, working_hours = $10,
 			targets = $11, automations = $12, session_timeout_days = $13, buffer_minutes = $14,
 			allow_overdraft = $15, no_show_is_billable = $16, low_balance_threshold = $17,
-			vat_registered = $18, trn = $19, vat_rate_bp = $20, prices_include_vat = $21
+			vat_registered = $18, trn = $19, vat_rate_bp = $20, prices_include_vat = $21,
+			invoice_due_days = $22, invoice_note = $23, cancellation_policy = $24
 		 WHERE id = $1`,
 		tenantID, next.BusinessName, next.Currency, next.Timezone, next.Country, next.Language,
 		next.DocumentLanguage, next.Digits, next.WeekStart, hours, targets, automations,
 		next.SessionTimeoutDays, next.BufferMinutes, next.AllowOverdraft, next.NoShowIsBillable,
 		next.LowBalanceThreshold, next.VATRegistered, next.TRN, next.VATRateBP,
-		next.PricesIncludeVAT); err != nil {
+		next.PricesIncludeVAT, next.InvoiceDueDays, next.InvoiceNote, next.CancellationPolicy); err != nil {
 		return Settings{}, errs.Internal(err, "update settings")
 	}
 	return Get(ctx, tx, tenantID)

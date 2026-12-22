@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -61,7 +62,10 @@ type Workout struct {
 	Status       WorkoutStatus `json:"status"`
 	Notes        string        `json:"notes"`
 	Sets         []SetLog      `json:"sets"`
-	ServerSeq    int64         `json:"server_seq"`
+	// Exercises holds the swaps and notes, only for the exercises that have
+	// one; absent from a history listing, like Sets.
+	Exercises []WorkoutExercise `json:"exercises,omitempty"`
+	ServerSeq int64             `json:"server_seq"`
 }
 
 // StartWorkoutInput describes a training session being logged.
@@ -161,6 +165,9 @@ type LogSetInput struct {
 // reasons: a trainer correcting the weight they just typed should not create a
 // second set three, and the offline outbox will replay the same entry more
 // than once. Replaying must converge on the same state, not accumulate.
+//
+// Only live sets hold a place. A set removed and done again is a new set; a
+// correction that names the removed one by its id changes nothing.
 func (s *Service) LogSet(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in LogSetInput) (SetLog, error) {
 	if in.SetIndex <= 0 {
 		return SetLog{}, errs.Invalid(errs.CodeValidation, "a set needs a positive index").
@@ -182,6 +189,32 @@ func (s *Service) LogSet(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Log
 		return SetLog{}, errs.Invalid(errs.CodeValidation, "reps in reserve must be between 0 and 10").
 			WithField("rir", "must be between 0 and 10")
 	}
+	if utf8.RuneCountInString(strings.TrimSpace(in.Notes)) > maxLogNote {
+		return SetLog{}, errs.Invalid(errs.CodeValidation, "a set note is limited to %d characters", maxLogNote).
+			WithField("notes", "is too long")
+	}
+	// The foreign keys look past row-level security, so they alone would let a
+	// set take a place in another practice's workout.
+	if err := workoutVisible(ctx, tx, in.WorkoutID); err != nil {
+		return SetLog{}, err
+	}
+	if err := exerciseVisible(ctx, tx, in.ExerciseID); err != nil {
+		return SetLog{}, err
+	}
+
+	if in.ID != nil {
+		removed, err := s.removedSet(ctx, tx, *in.ID)
+		if err != nil {
+			return SetLog{}, err
+		}
+		if removed != nil {
+			return *removed, nil
+		}
+	}
+	prescription, err := s.prescriptionFor(ctx, tx, in.WorkoutID, in.ProgramExerciseID)
+	if err != nil {
+		return SetLog{}, err
+	}
 
 	completed := true
 	if in.Completed != nil {
@@ -189,7 +222,7 @@ func (s *Service) LogSet(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Log
 	}
 
 	log := SetLog{
-		ID: db.ResolveID(in.ID), ExerciseID: in.ExerciseID, ProgramExerciseID: in.ProgramExerciseID,
+		ID: db.ResolveID(in.ID), ExerciseID: in.ExerciseID, ProgramExerciseID: prescription,
 		SetIndex: in.SetIndex, Reps: in.Reps, LoadGrams: in.LoadGrams,
 		RPETenths: in.RPETenths, RIR: in.RIR, RestSeconds: in.RestSeconds,
 		Tempo: strings.TrimSpace(in.Tempo), IsWarmup: in.IsWarmup,
@@ -203,7 +236,7 @@ func (s *Service) LogSet(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Log
 			 reps, load_grams, rpe_tenths, rir, rest_seconds, tempo, is_warmup, completed,
 			 notes, form_check_media_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-		ON CONFLICT (workout_session_id, exercise_id, set_index) DO UPDATE SET
+		ON CONFLICT (workout_session_id, exercise_id, set_index) WHERE deleted_at IS NULL DO UPDATE SET
 			program_exercise_id = EXCLUDED.program_exercise_id,
 			reps = EXCLUDED.reps, load_grams = EXCLUDED.load_grams,
 			rpe_tenths = EXCLUDED.rpe_tenths, rir = EXCLUDED.rir,
@@ -214,12 +247,15 @@ func (s *Service) LogSet(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Log
 			-- correction to the numbers.
 			form_check_media_id = coalesce(EXCLUDED.form_check_media_id, set_logs.form_check_media_id)
 		RETURNING id, server_seq`,
-		log.ID, tenantID, in.WorkoutID, in.ExerciseID, in.ProgramExerciseID, in.SetIndex,
+		log.ID, tenantID, in.WorkoutID, in.ExerciseID, log.ProgramExerciseID, in.SetIndex,
 		log.Reps, log.LoadGrams, log.RPETenths, log.RIR, log.RestSeconds, log.Tempo,
 		log.IsWarmup, log.Completed, log.Notes, log.FormCheckMediaID,
 	).Scan(&log.ID, &log.ServerSeq); err != nil {
 		if db.IsForeignKeyViolation(err) {
 			return SetLog{}, errs.NotFound("workout, exercise or media object")
+		}
+		if db.IsUniqueViolation(err, "set_logs_pkey") {
+			return SetLog{}, db.ErrIDTakenElsewhere("set")
 		}
 		return SetLog{}, errs.Internal(err, "log set")
 	}
@@ -271,6 +307,10 @@ func (s *Service) GetWorkout(ctx context.Context, tx pgx.Tx, workoutID ids.ID) (
 		return Workout{}, err
 	}
 	w.Sets = sets
+	w.Exercises, err = slotsWhere(ctx, tx, "we.workout_session_id = $1", workoutID)
+	if err != nil {
+		return Workout{}, err
+	}
 	return w, nil
 }
 
@@ -282,7 +322,7 @@ func (s *Service) setsFor(ctx context.Context, tx pgx.Tx, workoutID ids.ID) ([]S
 		       sl.form_check_media_id, sl.server_seq
 		  FROM set_logs sl
 		  JOIN exercises e ON e.id = sl.exercise_id
-		 WHERE sl.workout_session_id = $1
+		 WHERE sl.workout_session_id = $1 AND sl.deleted_at IS NULL
 		 ORDER BY e.name, sl.set_index`, workoutID)
 	if err != nil {
 		return nil, errs.Internal(err, "load sets")
@@ -334,7 +374,7 @@ func (s *Service) PreviousPerformanceFor(ctx context.Context, tx pgx.Tx, clientI
 		  JOIN set_logs sl ON sl.workout_session_id = ws.id
 		 WHERE ws.client_id = $1
 		   AND sl.exercise_id = $2
-		   AND sl.completed AND NOT sl.is_warmup
+		   AND sl.completed AND NOT sl.is_warmup AND sl.deleted_at IS NULL
 		   AND ws.deleted_at IS NULL
 		   AND ($3::uuid IS NULL OR ws.id <> $3)
 		 ORDER BY ws.performed_on DESC, ws.created_at DESC
@@ -356,7 +396,7 @@ func (s *Service) PreviousPerformanceFor(ctx context.Context, tx pgx.Tx, clientI
 		       sl.form_check_media_id, sl.server_seq
 		  FROM set_logs sl
 		  JOIN exercises e ON e.id = sl.exercise_id
-		 WHERE sl.workout_session_id = $1 AND sl.exercise_id = $2
+		 WHERE sl.workout_session_id = $1 AND sl.exercise_id = $2 AND sl.deleted_at IS NULL
 		 ORDER BY sl.set_index`, result.WorkoutID, exerciseID)
 	if err != nil {
 		return PreviousPerformance{}, errs.Internal(err, "load previous sets")
@@ -394,6 +434,10 @@ type CloneResult struct {
 // so the trainer confirms each one as it is actually done — prefilled numbers
 // that silently count as performed would put lifts in a client's history that
 // never happened.
+//
+// Sets already in this workout are left alone, as the app's own Repeat leaves
+// them: with one set done, last time's second and third come in after it.
+// Calling it again therefore adds nothing.
 func (s *Service) ClonePreviousSets(ctx context.Context, tx pgx.Tx, tenantID, workoutID, exerciseID ids.ID) (CloneResult, error) {
 	var clientID ids.ID
 	if err := tx.QueryRow(ctx,
@@ -413,16 +457,30 @@ func (s *Service) ClonePreviousSets(ctx context.Context, tx pgx.Tx, tenantID, wo
 		return CloneResult{}, errs.NotFound("previous performance of this exercise")
 	}
 
-	result := CloneResult{WorkoutID: workoutID, ClonedFrom: &previous.WorkoutID}
+	var working, index int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE NOT is_warmup), coalesce(max(set_index), 0)
+		  FROM set_logs
+		 WHERE workout_session_id = $1 AND exercise_id = $2 AND deleted_at IS NULL`,
+		workoutID, exerciseID).Scan(&working, &index); err != nil {
+		return CloneResult{}, errs.Internal(err, "count the sets already logged")
+	}
+
+	result := CloneResult{WorkoutID: workoutID, ClonedFrom: &previous.WorkoutID, Sets: []SetLog{}}
 	notCompleted := false
 	for _, prev := range previous.Sets {
 		if prev.IsWarmup {
 			continue
 		}
+		if working > 0 {
+			working--
+			continue
+		}
+		index++
 		logged, err := s.LogSet(ctx, tx, tenantID, LogSetInput{
 			WorkoutID:   workoutID,
 			ExerciseID:  exerciseID,
-			SetIndex:    prev.SetIndex,
+			SetIndex:    index,
 			Reps:        prev.Reps,
 			LoadGrams:   prev.LoadGrams,
 			RPETenths:   prev.RPETenths,
@@ -501,7 +559,8 @@ func (s *Service) ExerciseProgression(ctx context.Context, tx pgx.Tx, clientID, 
 		  FROM workout_sessions ws
 		  JOIN set_logs sl ON sl.workout_session_id = ws.id
 		 WHERE ws.client_id = $1 AND sl.exercise_id = $2
-		   AND sl.completed AND NOT sl.is_warmup AND ws.deleted_at IS NULL
+		   AND sl.completed AND NOT sl.is_warmup
+		   AND sl.deleted_at IS NULL AND ws.deleted_at IS NULL
 		 GROUP BY ws.id, ws.performed_on
 		 ORDER BY ws.performed_on DESC
 		 LIMIT $3`, clientID, exerciseID, limit)

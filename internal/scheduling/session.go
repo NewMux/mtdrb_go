@@ -12,6 +12,8 @@ package scheduling
 
 import (
 	"context"
+	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -35,6 +37,8 @@ type SessionType struct {
 	Capacity   int     `json:"capacity"`
 	CreditCost int     `json:"credit_cost"`
 	Colour     *string `json:"colour,omitempty"`
+	// ArchivedAt is set once the trainer stops offering it.
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
 }
 
 // Status is a session's scheduling state, distinct from attendance.
@@ -88,6 +92,19 @@ type CreateSessionTypeInput struct {
 
 // CreateSessionType adds a bookable session kind.
 func (s *Service) CreateSessionType(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in CreateSessionTypeInput) (SessionType, error) {
+	return s.SaveSessionType(ctx, tx, tenantID, nil, in)
+}
+
+var hexColour = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+
+// SaveSessionType creates a session kind under the id a device minted, or
+// replaces one that exists: last write wins, like any profile edit (ADR 0004).
+//
+// Sessions already on the calendar keep the times they were booked with; the
+// new length applies to what is booked or moved from now on. The credit cost
+// is read when a session is marked, so a change there does reach sessions
+// already booked. An archived kind can be edited and stays archived.
+func (s *Service) SaveSessionType(ctx context.Context, tx pgx.Tx, tenantID ids.ID, id *ids.ID, in CreateSessionTypeInput) (SessionType, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return SessionType{}, errs.Invalid(errs.CodeValidation, "a session type needs a name").
@@ -109,20 +126,71 @@ func (s *Service) CreateSessionType(ctx context.Context, tx pgx.Tx, tenantID ids
 		return SessionType{}, errs.Invalid(errs.CodeValidation, "credit cost cannot be negative").
 			WithField("credit_cost", "must not be negative")
 	}
+	if in.Colour != nil && !hexColour.MatchString(*in.Colour) {
+		return SessionType{}, errs.Invalid(errs.CodeValidation, "a colour is written #RRGGBB").
+			WithField("colour", "must be a hex colour such as #0E7C86")
+	}
 
 	st := SessionType{
-		ID: ids.New(), Name: name, DurationMinutes: in.DurationMinutes,
+		ID: db.ResolveID(id), Name: name, DurationMinutes: in.DurationMinutes,
 		Capacity: in.Capacity, CreditCost: in.CreditCost, Colour: in.Colour,
 	}
-	if _, err := tx.Exec(ctx, `
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO session_types (id, tenant_id, name, duration_minutes, capacity, credit_cost, colour)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		st.ID, tenantID, st.Name, st.DurationMinutes, st.Capacity, st.CreditCost, st.Colour); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (id) DO UPDATE SET name = excluded.name, duration_minutes = excluded.duration_minutes,
+			capacity = excluded.capacity, credit_cost = excluded.credit_cost, colour = excluded.colour
+		RETURNING archived_at`,
+		st.ID, tenantID, st.Name, st.DurationMinutes, st.Capacity, st.CreditCost, st.Colour).
+		Scan(&st.ArchivedAt); err != nil {
 		if db.IsUniqueViolation(err, "session_types_tenant_name_key") {
-			return SessionType{}, errs.Conflict("session_type_exists",
-				"a session type named %q already exists", name)
+			return SessionType{}, errSessionTypeExists(name)
 		}
-		return SessionType{}, errs.Internal(err, "create session type")
+		if db.IsRLSViolation(err) {
+			return SessionType{}, db.ErrIDTakenElsewhere("session type")
+		}
+		return SessionType{}, errs.Internal(err, "save session type")
+	}
+	return st, nil
+}
+
+func errSessionTypeExists(name string) error {
+	return errs.Conflict("session_type_exists", "a session type named %q already exists", name)
+}
+
+// ArchiveSessionType takes a kind off the booking screen, or puts it back.
+// Idempotent. Archived rather than deleted because sessions and offers point
+// at it; the last bookable kind stays, since without one nothing can be booked.
+func (s *Service) ArchiveSessionType(ctx context.Context, tx pgx.Tx, id ids.ID, archived bool) (SessionType, error) {
+	var (
+		st     SessionType
+		others int
+	)
+	if err := tx.QueryRow(ctx, `
+		SELECT id, name, duration_minutes, capacity, credit_cost, colour, archived_at,
+		       (SELECT count(*) FROM session_types o WHERE o.archived_at IS NULL AND o.id <> t.id)
+		  FROM session_types t WHERE id = $1 FOR UPDATE`, id,
+	).Scan(&st.ID, &st.Name, &st.DurationMinutes, &st.Capacity, &st.CreditCost, &st.Colour,
+		&st.ArchivedAt, &others); err != nil {
+		if db.IsNoRows(err) {
+			return SessionType{}, errs.NotFound("session type")
+		}
+		return SessionType{}, errs.Internal(err, "load session type")
+	}
+	if (st.ArchivedAt != nil) == archived {
+		return st, nil
+	}
+	if archived && others == 0 {
+		return SessionType{}, errs.Conflict("last_session_type",
+			"keep at least one session type, or there is nothing to book")
+	}
+	if err := tx.QueryRow(ctx, `
+		UPDATE session_types SET archived_at = CASE WHEN $2 THEN now() END
+		 WHERE id = $1 RETURNING archived_at`, id, archived).Scan(&st.ArchivedAt); err != nil {
+		if db.IsUniqueViolation(err, "session_types_tenant_name_key") {
+			return SessionType{}, errSessionTypeExists(st.Name)
+		}
+		return SessionType{}, errs.Internal(err, "archive session type")
 	}
 	return st, nil
 }
@@ -154,6 +222,12 @@ func (s *Service) ListSessionTypes(ctx context.Context, tx pgx.Tx) ([]SessionTyp
 
 // BookInput describes a session to schedule.
 type BookInput struct {
+	// ID is the session id the device minted offline, when there is one, and
+	// AttendeeIDs the attendee ids in the same order as ClientIDs. Honouring
+	// both is what lets a session booked with no signal be marked attended
+	// with no signal, and both operations reach the server naming the same rows.
+	ID            *ids.ID
+	AttendeeIDs   []ids.ID
 	SessionTypeID ids.ID
 	StartsAt      time.Time
 	ClientIDs     []ids.ID
@@ -186,6 +260,11 @@ func (s *Service) Book(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in BookI
 		}
 		return Session{}, errs.Internal(err, "load session type")
 	}
+	if len(in.AttendeeIDs) > 0 && len(in.AttendeeIDs) != len(in.ClientIDs) {
+		return Session{}, errs.Invalid(errs.CodeValidation,
+			"%d attendee ids were given for %d clients", len(in.AttendeeIDs), len(in.ClientIDs)).
+			WithField("attendee_ids", "must match client_ids one for one")
+	}
 	if len(in.ClientIDs) > capacity {
 		return Session{}, errs.Invalid(errs.CodeValidation,
 			"this session type seats %d, but %d clients were given", capacity, len(in.ClientIDs)).
@@ -206,7 +285,7 @@ func (s *Service) Book(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in BookI
 	blockedUntil := endsAt.Add(time.Duration(bufferMinutes) * time.Minute)
 
 	session := Session{
-		ID: ids.New(), SessionTypeID: in.SessionTypeID, StartsAt: startsAt, EndsAt: endsAt,
+		ID: db.ResolveID(in.ID), SessionTypeID: in.SessionTypeID, StartsAt: startsAt, EndsAt: endsAt,
 		Status: StatusScheduled, Location: strings.TrimSpace(in.Location),
 		Notes: strings.TrimSpace(in.Notes), LocationID: in.LocationID,
 	}
@@ -218,14 +297,26 @@ func (s *Service) Book(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in BookI
 		session.Location = name
 	}
 
-	if err := tx.QueryRow(ctx, `
+	// DO NOTHING on the id, so a retried push converges on the booking it
+	// already made. The overlap constraint is a different constraint and still
+	// refuses a clash, which is the point.
+	err := tx.QueryRow(ctx, `
 		INSERT INTO sessions
 			(id, tenant_id, session_type_id, starts_at, ends_at, blocked_range, location, notes, location_id)
 		VALUES ($1, $2, $3, $4, $5, tstzrange($4, $6, '[)'), $7, $8, $9)
+		ON CONFLICT (id) DO NOTHING
 		RETURNING server_seq`,
 		session.ID, tenantID, in.SessionTypeID, startsAt, endsAt, blockedUntil,
 		session.Location, session.Notes, session.LocationID,
-	).Scan(&session.ServerSeq); err != nil {
+	).Scan(&session.ServerSeq)
+	if errors.Is(err, pgx.ErrNoRows) {
+		existing, readErr := s.Get(ctx, tx, session.ID)
+		if readErr != nil {
+			return Session{}, db.ErrIDTakenElsewhere("session")
+		}
+		return existing, nil
+	}
+	if err != nil {
 		if isExclusionViolation(err) {
 			return Session{}, errs.Conflict(errs.CodeSchedulingConflict,
 				"that slot overlaps an existing session, including the %d-minute buffer", bufferMinutes).
@@ -237,8 +328,12 @@ func (s *Service) Book(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in BookI
 		return Session{}, errs.Internal(err, "create session")
 	}
 
-	for _, clientID := range in.ClientIDs {
-		if _, err := s.addAttendee(ctx, tx, tenantID, session.ID, clientID); err != nil {
+	for i, clientID := range in.ClientIDs {
+		var attendeeID *ids.ID
+		if len(in.AttendeeIDs) > 0 {
+			attendeeID = &in.AttendeeIDs[i]
+		}
+		if _, err := s.addAttendee(ctx, tx, tenantID, session.ID, clientID, attendeeID); err != nil {
 			return Session{}, err
 		}
 	}
@@ -246,15 +341,19 @@ func (s *Service) Book(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in BookI
 	return s.Get(ctx, tx, session.ID)
 }
 
-// addAttendee puts one client on a session's roster.
-func (s *Service) addAttendee(ctx context.Context, tx pgx.Tx, tenantID, sessionID, clientID ids.ID) (Attendee, error) {
-	a := Attendee{ID: ids.New(), SessionID: sessionID, ClientID: clientID, Status: Scheduled}
+// addAttendee puts one client on a session's roster, under the id the device
+// minted when it supplies one.
+func (s *Service) addAttendee(ctx context.Context, tx pgx.Tx, tenantID, sessionID, clientID ids.ID, id *ids.ID) (Attendee, error) {
+	a := Attendee{ID: db.ResolveID(id), SessionID: sessionID, ClientID: clientID, Status: Scheduled}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO session_attendees (id, tenant_id, session_id, client_id) VALUES ($1, $2, $3, $4)`,
 		a.ID, tenantID, sessionID, clientID); err != nil {
 		if db.IsUniqueViolation(err, "session_attendees_unique") {
 			return Attendee{}, errs.Conflict("already_booked",
 				"that client is already on this session's roster")
+		}
+		if db.IsUniqueViolation(err, "session_attendees_pkey") {
+			return Attendee{}, db.ErrIDTakenElsewhere("attendee")
 		}
 		if db.IsCheckViolation(err, "") {
 			return Attendee{}, errs.Conflict(errs.CodeSchedulingConflict, "this session is full")
@@ -269,7 +368,7 @@ func (s *Service) addAttendee(ctx context.Context, tx pgx.Tx, tenantID, sessionI
 
 // AddAttendee puts an additional client on an existing session's roster.
 func (s *Service) AddAttendee(ctx context.Context, tx pgx.Tx, tenantID, sessionID, clientID ids.ID) (Attendee, error) {
-	return s.addAttendee(ctx, tx, tenantID, sessionID, clientID)
+	return s.addAttendee(ctx, tx, tenantID, sessionID, clientID, nil)
 }
 
 // Get loads a session with its roster.

@@ -51,6 +51,18 @@ describe('sellPackage', () => {
     expect(result.share?.url).toBe('https://pay.test/abc');
   });
 
+  it('sends a retried sale under the same keys, so it is sold once', async () => {
+    let fail = true;
+    const { api, stub } = client((url) => {
+      if (url.endsWith('/issue') && fail) { fail = false; return { status: 503, body: { error: { code: 'unavailable', message: 'try again' } } }; }
+      return { status: 200, body: { id: 'inv1', url: 'https://pay.test/abc' } };
+    });
+    await expect(sellPackage(api, sale, 'k1')).rejects.toMatchObject({ status: 503 });
+    await sellPackage(api, sale, 'k1');
+    const keys = stub.calls.map((c) => (c.init?.headers as Record<string, string>)['Idempotency-Key']);
+    expect(keys.slice(0, 4)).toEqual(['sale-draft-k1', 'sale-issue-k1', 'sale-draft-k1', 'sale-issue-k1']);
+  });
+
   it('sends the pack as a package line, not a service line', async () => {
     let drafted: Record<string, unknown> = {};
     const { api } = client((url, init) => {

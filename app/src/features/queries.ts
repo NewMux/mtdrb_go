@@ -8,6 +8,8 @@
 
 import type { Database } from '@/db/types';
 import type { AttendanceStatus } from '@/api/types';
+import type { Locale } from '@/i18n';
+import { libraryMatch } from '@/i18n/library';
 
 export interface RosterEntry {
   attendeeId: string;
@@ -55,8 +57,34 @@ export interface ClientSummary {
   phone: string | null;
 }
 
-/** The client roster, searchable. */
-export async function listClients(db: Database, search = ''): Promise<ClientSummary[]> {
+/**
+ * Whether another client on this device already uses this email.
+ *
+ * The server keeps one client per email in a practice (archived ones
+ * included), and refuses a second. Offline, that refusal arrives only at the
+ * next sync, and a new client's whole intake (goal, PAR-Q, waiver, first
+ * measurement) is queued behind it, so it is caught here, before anything is
+ * written.
+ */
+export async function emailInUse(db: Database, email: string | null | undefined, exceptId?: string | null): Promise<boolean> {
+  const value = (email ?? '').trim().toLowerCase();
+  if (value === '') return false;
+  const row = await db.selectOne(
+    `SELECT 1 FROM clients WHERE deleted_at IS NULL AND lower(email) = ? AND id <> ? LIMIT 1`,
+    [value, exceptId ?? ''],
+  );
+  return row !== null;
+}
+
+/**
+ * The client roster, searchable — the people a session can be booked for.
+ *
+ * Archived clients are left out unless asked for: they keep their history,
+ * but nobody books a session for someone who has left.
+ */
+export async function listClients(
+  db: Database, search = '', opts: { includeArchived?: boolean } = {},
+): Promise<ClientSummary[]> {
   const term = search.trim();
   return db.select<ClientSummary>(
     `SELECT c.id, c.full_name AS fullName, c.status,
@@ -65,11 +93,12 @@ export async function listClients(db: Database, search = ''): Promise<ClientSumm
             c.email, c.phone
        FROM clients c
       WHERE c.deleted_at IS NULL
+        AND (? = 1 OR coalesce(c.status, 'active') <> 'archived')
         AND (? = '' OR c.full_name LIKE '%' || ? || '%'
              OR coalesce(c.email,'') LIKE '%' || ? || '%'
              OR coalesce(c.phone,'') LIKE '%' || ? || '%')
       ORDER BY c.full_name`,
-    [term, term, term, term],
+    [opts.includeArchived ? 1 : 0, term, term, term, term],
   );
 }
 
@@ -129,14 +158,22 @@ export interface LoggedSet {
   rpeTenths: number | null;
   isWarmup: number;
   completed: number;
+  notes: string;
+  tempo: string;
+  /** The prescription it answered, when the workout followed a programme. */
+  programExerciseId: string | null;
 }
+
+const SET_COLUMNS = `sl.id, sl.exercise_id AS exerciseId, coalesce(e.name, '') AS exerciseName,
+            sl.set_index AS setIndex, sl.reps, sl.load_grams AS loadGrams,
+            sl.rpe_tenths AS rpeTenths, sl.is_warmup AS isWarmup, sl.completed,
+            coalesce(sl.notes, '') AS notes, coalesce(sl.tempo, '') AS tempo,
+            sl.program_exercise_id AS programExerciseId`;
 
 /** The sets logged in a workout so far. */
 export async function workoutSets(db: Database, workoutId: string): Promise<LoggedSet[]> {
   return db.select<LoggedSet>(
-    `SELECT sl.id, sl.exercise_id AS exerciseId, coalesce(e.name, '') AS exerciseName,
-            sl.set_index AS setIndex, sl.reps, sl.load_grams AS loadGrams,
-            sl.rpe_tenths AS rpeTenths, sl.is_warmup AS isWarmup, sl.completed
+    `SELECT ${SET_COLUMNS}
        FROM set_logs sl
        LEFT JOIN exercises e ON e.id = sl.exercise_id
       WHERE sl.workout_session_id = ?
@@ -171,9 +208,7 @@ export async function previousSets(
   if (!previous) return [];
 
   return db.select<LoggedSet>(
-    `SELECT sl.id, sl.exercise_id AS exerciseId, coalesce(e.name,'') AS exerciseName,
-            sl.set_index AS setIndex, sl.reps, sl.load_grams AS loadGrams,
-            sl.rpe_tenths AS rpeTenths, sl.is_warmup AS isWarmup, sl.completed
+    `SELECT ${SET_COLUMNS}
        FROM set_logs sl
        LEFT JOIN exercises e ON e.id = sl.exercise_id
       WHERE sl.workout_session_id = ? AND sl.exercise_id = ? AND sl.is_warmup = 0
@@ -181,6 +216,17 @@ export async function previousSets(
     [previous.id, exerciseId],
   );
 }
+
+/**
+ * What an invoice has actually received: every payment that is neither a
+ * reversal nor reversed. A reversing payment carries a positive amount (a
+ * negative payment is not a thing that happened), so summing every row would
+ * count a payment entered in error, and its correction, as two payments.
+ * The server sums the same way (billing.paidSum).
+ */
+export const STANDING_PAYMENT = 'p.reversed_by IS NULL AND p.reverses_id IS NULL';
+export const PAID_MINOR =
+  `coalesce((SELECT sum(p.amount_minor) FROM payments p WHERE p.invoice_id = i.id AND ${STANDING_PAYMENT}), 0)`;
 
 export interface InvoiceSummary {
   id: string;
@@ -205,7 +251,7 @@ export async function outstandingInvoices(
   return db.select<InvoiceSummary>(
     `SELECT i.id, i.number, c.full_name AS clientName, i.status, i.currency,
             i.total_minor AS totalMinor,
-            coalesce((SELECT sum(p.amount_minor) FROM payments p WHERE p.invoice_id = i.id), 0) AS paidMinor,
+            ${PAID_MINOR} AS paidMinor,
             i.due_date AS dueDate
        FROM invoices i
        JOIN clients c ON c.id = i.client_id
@@ -220,8 +266,13 @@ export interface ClientDetail extends ClientSummary {
   dateOfBirth: string | null;
   notes: string;
   allowOverdraft: number | null;
+  defaultRateMinor: number | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
+  /** What they read; null follows the practice's. */
+  language: Locale | null;
+  /** That language, or the practice's: what the pages they open are in (internal/platform/pagelang). */
+  reads: Locale | null;
   /** The soonest pack expiry with credits left on it, or null. */
   nextExpiry: string | null;
 }
@@ -231,9 +282,10 @@ export async function clientDetail(db: Database, id: string): Promise<ClientDeta
   return db.selectOne<ClientDetail>(
     `SELECT c.id, c.full_name AS fullName, c.status, c.email, c.phone,
             c.date_of_birth AS dateOfBirth, coalesce(c.notes, '') AS notes,
-            c.allow_overdraft AS allowOverdraft,
+            c.allow_overdraft AS allowOverdraft, c.default_rate_minor AS defaultRateMinor,
             c.emergency_contact_name AS emergencyContactName,
-            c.emergency_contact_phone AS emergencyContactPhone,
+            c.emergency_contact_phone AS emergencyContactPhone, c.language,
+            coalesce(c.language, (SELECT CASE WHEN s.document_language = 'ar' THEN 'ar' ELSE s.language END FROM settings s LIMIT 1)) AS reads,
             coalesce((SELECT sum(p.credits_remaining) FROM packages p
                        WHERE p.client_id = c.id AND p.status IN ('active','exhausted')), 0) AS creditsRemaining,
             (SELECT min(p.expires_at) FROM packages p
@@ -273,29 +325,6 @@ export async function recentWorkouts(
   );
 }
 
-export interface BiometricEntry {
-  id: string;
-  measuredOn: string;
-  weightGrams: number | null;
-  bodyFatBP: number | null;
-  notes: string;
-}
-
-/** A client's measurements, newest first. */
-export async function biometricHistory(
-  db: Database, clientId: string, limit = 12,
-): Promise<BiometricEntry[]> {
-  return db.select<BiometricEntry>(
-    `SELECT id, measured_on AS measuredOn, weight_grams AS weightGrams,
-            body_fat_bp AS bodyFatBP, coalesce(notes, '') AS notes
-       FROM biometric_entries
-      WHERE client_id = ? AND deleted_at IS NULL
-      ORDER BY measured_on DESC, id DESC
-      LIMIT ?`,
-    [clientId, limit],
-  );
-}
-
 /** A workout that was opened and never finished, so the floor logger can resume it. */
 export async function openWorkout(
   db: Database, clientId: string,
@@ -311,13 +340,109 @@ export async function openWorkout(
 
 /** A client's exercise library, for picking a lift on the floor. */
 export async function searchExercises(db: Database, search = '', limit = 50) {
-  const term = search.trim();
-  return db.select<{ id: string; name: string; category: string; equipment: string }>(
+  const rows = await db.select<{ id: string; name: string; category: string; equipment: string }>(
     `SELECT id, name, coalesce(category,'') AS category, coalesce(equipment,'') AS equipment
-       FROM exercises
-      WHERE archived_at IS NULL
-        AND (? = '' OR name LIKE '%' || ? || '%' OR coalesce(equipment,'') LIKE '%' || ? || '%')
-      ORDER BY name LIMIT ?`,
-    [term, term, term, limit],
+       FROM exercises WHERE archived_at IS NULL ORDER BY name`,
+  );
+  // Not in SQL: the Arabic names a trainer may type are the app's
+  // (i18n/library), and the library is a few dozen rows.
+  return rows
+    .filter((r) => !search.trim() || [r.name, r.equipment, r.category].some((v) => libraryMatch(v, search)))
+    .slice(0, limit);
+}
+
+export interface RosterClient extends ClientSummary {
+  /** The client's tag ids as stored (JSON); read them with parseTagIds. */
+  tagIds: string | null;
+  programName: string | null;
+  lastTrained: string | null;
+  nextSession: string | null;
+}
+
+/**
+ * The roster with what a trainer scans for: who is on what programme, when
+ * they last trained, when they are next in.
+ */
+export async function rosterOverview(
+  db: Database, search = '', opts: { includeArchived?: boolean } = {},
+): Promise<RosterClient[]> {
+  const term = search.trim();
+  const now = new Date().toISOString();
+  return db.select<RosterClient>(
+    `SELECT c.id, c.full_name AS fullName, c.status, c.email, c.phone, c.tag_ids AS tagIds,
+            coalesce((SELECT sum(p.credits_remaining) FROM packages p
+                       WHERE p.client_id = c.id AND p.status IN ('active','exhausted')), 0) AS creditsRemaining,
+            (SELECT pr.name FROM program_assignments a JOIN programs pr ON pr.id = a.program_id
+              WHERE a.client_id = c.id AND a.status = 'active' LIMIT 1) AS programName,
+            (SELECT max(w.performed_on) FROM workout_sessions w
+              WHERE w.client_id = c.id AND w.deleted_at IS NULL AND w.status = 'completed') AS lastTrained,
+            (SELECT min(s.starts_at) FROM session_attendees sa JOIN sessions s ON s.id = sa.session_id
+              WHERE sa.client_id = c.id AND s.starts_at >= ? AND coalesce(s.status,'') != 'cancelled') AS nextSession
+       FROM clients c
+      WHERE c.deleted_at IS NULL
+        AND (? = 1 OR coalesce(c.status, 'active') <> 'archived')
+        AND (? = '' OR c.full_name LIKE '%' || ? || '%'
+             OR coalesce(c.email,'') LIKE '%' || ? || '%'
+             OR coalesce(c.phone,'') LIKE '%' || ? || '%')
+      ORDER BY c.full_name`,
+    [now, opts.includeArchived ? 1 : 0, term, term, term, term],
+  );
+}
+
+export interface PackageRow {
+  id: string;
+  name: string;
+  creditsTotal: number;
+  creditsRemaining: number;
+  unitPriceMinor: number;
+  currency: string;
+  purchasedOn: string | null;
+  expiresAt: string | null;
+  status: string;
+}
+
+/** A client's packs, current first. */
+export async function clientPackages(db: Database, clientId: string): Promise<PackageRow[]> {
+  return db.select<PackageRow>(
+    `SELECT id, coalesce(name, 'Package') AS name, coalesce(credits_total, 0) AS creditsTotal,
+            coalesce(credits_remaining, 0) AS creditsRemaining, coalesce(unit_price_minor, 0) AS unitPriceMinor,
+            coalesce(currency, '') AS currency, purchased_on AS purchasedOn, expires_at AS expiresAt,
+            coalesce(status, 'active') AS status
+       FROM packages WHERE client_id = ?
+      ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'exhausted' THEN 1 ELSE 2 END, purchased_on DESC`,
+    [clientId],
+  );
+}
+
+export interface ClientPayment {
+  id: string;
+  amountMinor: number;
+  currency: string;
+  instrument: string;
+  receivedOn: string;
+  invoiceNumber: string | null;
+}
+
+export async function clientPayments(db: Database, clientId: string, limit = 10): Promise<ClientPayment[]> {
+  return db.select<ClientPayment>(
+    `SELECT p.id, p.amount_minor AS amountMinor, coalesce(p.currency,'') AS currency,
+            coalesce(p.instrument,'') AS instrument, p.received_on AS receivedOn, i.number AS invoiceNumber
+       FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id
+      WHERE coalesce(p.client_id, i.client_id) = ? AND ${STANDING_PAYMENT}
+      ORDER BY p.received_on DESC LIMIT ?`,
+    [clientId, limit],
+  );
+}
+
+/** One invoice, for the payment sheet. */
+export async function invoiceById(db: Database, id: string): Promise<InvoiceSummary | null> {
+  return db.selectOne<InvoiceSummary>(
+    `SELECT i.id, i.number, c.full_name AS clientName, i.status, i.currency,
+            i.total_minor AS totalMinor,
+            ${PAID_MINOR} AS paidMinor,
+            i.due_date AS dueDate
+       FROM invoices i JOIN clients c ON c.id = i.client_id
+      WHERE i.id = ?`,
+    [id],
   );
 }

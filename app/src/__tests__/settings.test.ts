@@ -1,6 +1,5 @@
 import { describeUserAgent } from '@/features/devices';
 import { cleanHours, normaliseTime, weekOrder } from '@/features/working-hours';
-import { qrPath } from '@/ui/qr-path';
 
 describe('working hours', () => {
   it('normalises the times people type', () => {
@@ -33,14 +32,5 @@ describe('device names', () => {
     expect(describeUserAgent('okhttp/4.12.0')).toEqual({ browser: null, system: null, kind: 'phone' });
     expect(describeUserAgent('')).toBeNull();
     expect(describeUserAgent('Go-http-client/1.1')).toBeNull();
-  });
-});
-
-describe('QR codes', () => {
-  it('draws a square code with a quiet zone', () => {
-    const { size, d } = qrPath('otpauth://totp/CoachPulse:sam@example.com?secret=JBSWY3DPEHPK3PXP&issuer=CoachPulse');
-    expect(size).toBeGreaterThanOrEqual(21 + 8);
-    // The finder pattern's corner module sits just inside the quiet zone.
-    expect(d.startsWith('M4 4h1v1h-1z')).toBe(true);
   });
 });

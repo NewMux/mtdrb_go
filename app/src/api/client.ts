@@ -97,8 +97,26 @@ export class ApiClient {
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
+  /**
+   * An absolute address on the API's host, for the pages the server serves
+   * to a browser — the terms and the privacy policy.
+   */
+  url(path: string): string {
+    return this.options.baseUrl + path;
+  }
+
   async request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const text = await this.text(path, opts);
+    return (text ? (JSON.parse(text) as unknown) : undefined) as T;
+  }
+
+  /** The body as sent, for a file (a CSV) rather than a document of JSON. */
+  download(path: string): Promise<string> {
+    return this.text(path, {}, 'text/csv, application/json');
+  }
+
+  private async text(path: string, opts: RequestOptions, accept = 'application/json'): Promise<string> {
+    const headers: Record<string, string> = { Accept: accept };
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
     if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
     const cookie = opts.cookie && this.options.cookieTransport;
@@ -123,17 +141,15 @@ export class ApiClient {
 
     if (response.status === 401 && !opts.isRetry) {
       if (await this.refresh()) {
-        return this.request<T>(path, { ...opts, isRetry: true });
+        return this.text(path, { ...opts, isRetry: true }, accept);
       }
     }
 
-    if (response.status === 204) return undefined as T;
+    if (response.status === 204) return '';
 
     const text = await response.text();
-    const payload = text ? (JSON.parse(text) as unknown) : null;
-
     if (!response.ok) {
-      const body = (payload as { error?: ApiErrorBody } | null)?.error;
+      const body = errorBody(text);
       throw new ApiError(
         response.status,
         body?.code ?? 'unknown',
@@ -142,7 +158,7 @@ export class ApiClient {
         body?.fields,
       );
     }
-    return payload as T;
+    return text;
   }
 
   /**
@@ -310,7 +326,20 @@ export class ApiClient {
     return this.request<T>(path, { method: 'PATCH', body });
   }
 
+  put<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>(path, { method: 'PUT', body });
+  }
+
   delete(path: string): Promise<void> {
     return this.request<void>(path, { method: 'DELETE' });
+  }
+}
+
+/** The error in a refusal, or undefined for one that is not ours: a proxy's page. */
+function errorBody(text: string): ApiErrorBody | undefined {
+  try {
+    return (JSON.parse(text) as { error?: ApiErrorBody } | null)?.error;
+  } catch {
+    return undefined;
   }
 }

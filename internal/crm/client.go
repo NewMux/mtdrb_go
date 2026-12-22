@@ -21,23 +21,12 @@ import (
 
 	"github.com/NewMux/mtdrb_go/internal/db"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
+	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
-	"github.com/NewMux/mtdrb_go/internal/subscription"
+	"github.com/NewMux/mtdrb_go/internal/platform/pagelang"
+	"github.com/NewMux/mtdrb_go/internal/platform/patch"
 )
-
-// Active clients are what a plan's client limit counts: a lead or an
-// archived client costs the trainer nothing, and should not cost a place.
-func init() {
-	subscription.RegisterCounter(subscription.LimitActiveClients, func(ctx context.Context, tx pgx.Tx) (int, error) {
-		var n int
-		if err := tx.QueryRow(ctx,
-			`SELECT count(*) FROM clients WHERE status = 'active' AND deleted_at IS NULL`).Scan(&n); err != nil {
-			return 0, errs.Internal(err, "count active clients")
-		}
-		return n, nil
-	})
-}
 
 // Status is where a client sits in their lifecycle.
 type Status string
@@ -76,8 +65,11 @@ type Client struct {
 
 	AllowOverdraft   *bool  `json:"allow_overdraft,omitempty"`
 	DefaultRateMinor *int64 `json:"default_rate_minor,omitempty"`
-	Notes            string `json:"notes"`
-	Tags             []Tag  `json:"tags,omitempty"`
+	// Language is what they are written to in, "en" or "ar"; nil follows the
+	// practice.
+	Language *string `json:"language,omitempty"`
+	Notes    string  `json:"notes"`
+	Tags     []Tag   `json:"tags,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -123,6 +115,7 @@ type CreateInput struct {
 	MedicalNotes          *string
 	AllowOverdraft        *bool
 	DefaultRateMinor      *int64
+	Language              *string
 	Notes                 string
 	TagIDs                []ids.ID
 }
@@ -142,22 +135,12 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Cre
 	if err := validateRate(in.DefaultRateMinor); err != nil {
 		return Client{}, err
 	}
+	if err := validateLanguage(in.Language); err != nil {
+		return Client{}, err
+	}
 	email := normalizeEmail(in.Email)
 
 	clientID := db.ResolveID(in.ID)
-	// A plan's client limit counts active clients, so only a new active one
-	// needs room — and not a retried create of one that already exists.
-	if in.Status == StatusActive {
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM clients WHERE id = $1)`, clientID).Scan(&exists); err != nil {
-			return Client{}, errs.Internal(err, "check client")
-		}
-		if !exists {
-			if err := subscription.CheckRoom(ctx, tx, subscription.LimitActiveClients); err != nil {
-				return Client{}, err
-			}
-		}
-	}
 	// pgp_sym_encrypt is applied in SQL rather than in Go so the plaintext
 	// never exists in a Go string that could reach a log or a heap dump.
 	// DO NOTHING rather than a plain insert, so a retried push converges on
@@ -166,14 +149,14 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Cre
 		INSERT INTO clients (
 			id, tenant_id, full_name, email, phone, date_of_birth, status,
 			emergency_contact_name, emergency_contact_phone, medical_notes_encrypted,
-			allow_overdraft, default_rate_minor, notes)
+			allow_overdraft, default_rate_minor, notes, language)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::client_status, $8, $9,
 		        CASE WHEN $10::text IS NULL THEN NULL ELSE pgp_sym_encrypt($10::text, $11::text) END,
-		        $12, $13, $14)
+		        $12, $13, $14, $15)
 		ON CONFLICT (id) DO NOTHING`,
 		clientID, tenantID, strings.TrimSpace(in.FullName), email, trimPtr(in.Phone), in.DateOfBirth,
 		string(in.Status), trimPtr(in.EmergencyContactName), trimPtr(in.EmergencyContactPhone),
-		in.MedicalNotes, s.columnKey, in.AllowOverdraft, in.DefaultRateMinor, strings.TrimSpace(in.Notes))
+		in.MedicalNotes, s.columnKey, in.AllowOverdraft, in.DefaultRateMinor, strings.TrimSpace(in.Notes), in.Language)
 	if err != nil {
 		if db.IsUniqueViolation(err, "clients_tenant_email_key") {
 			return Client{}, errs.Conflict("client_email_taken",
@@ -216,7 +199,58 @@ type UpdateInput struct {
 	MedicalNotes     **string
 	AllowOverdraft   **bool
 	DefaultRateMinor **int64
+	Language         **string
 	Notes            *string
+}
+
+// ClientPatch is an edit to a client as it arrives, over REST or the sync
+// outbox: only the fields the trainer changed, and null for a field they
+// cleared. The two paths share it so an edit made offline means exactly what
+// the same edit made online means.
+//
+// Medical notes are not here. They are encrypted and never travel through
+// sync (ADR 0003), so only the REST request carries them.
+type ClientPatch struct {
+	FullName              patch.Field[string]     `json:"full_name"`
+	Email                 patch.Field[string]     `json:"email"`
+	Phone                 patch.Field[string]     `json:"phone"`
+	DateOfBirth           patch.Field[dates.Date] `json:"date_of_birth"`
+	Status                patch.Field[Status]     `json:"status"`
+	EmergencyContactName  patch.Field[string]     `json:"emergency_contact_name"`
+	EmergencyContactPhone patch.Field[string]     `json:"emergency_contact_phone"`
+	AllowOverdraft        patch.Field[bool]       `json:"allow_overdraft"`
+	DefaultRateMinor      patch.Field[int64]      `json:"default_rate_minor"`
+	Language              patch.Field[string]     `json:"language"`
+	Notes                 patch.Field[string]     `json:"notes"`
+}
+
+// Input converts the patch to the service's update.
+//
+// The name, the status and the notes cannot be null, and a null for them
+// leaves them alone, as it always did: apps already in the field send
+// {"full_name": null, "notes": "..."} to change only the notes, and must not
+// have the name refused or the notes wiped. Notes are emptied with "".
+func (p ClientPatch) Input() UpdateInput {
+	in := UpdateInput{
+		FullName:              p.FullName.Present(),
+		Email:                 p.Email.Ptr(),
+		Phone:                 p.Phone.Ptr(),
+		Status:                p.Status.Present(),
+		EmergencyContactName:  p.EmergencyContactName.Ptr(),
+		EmergencyContactPhone: p.EmergencyContactPhone.Ptr(),
+		AllowOverdraft:        p.AllowOverdraft.Ptr(),
+		DefaultRateMinor:      p.DefaultRateMinor.Ptr(),
+		Language:              p.Language.Ptr(),
+		Notes:                 p.Notes.Present(),
+	}
+	if p.DateOfBirth.Set {
+		var day *time.Time
+		if p.DateOfBirth.Value != nil {
+			day = p.DateOfBirth.Value.TimePtr()
+		}
+		in.DateOfBirth = &day
+	}
+	return in
 }
 
 // Update applies a partial change to a client.
@@ -230,23 +264,13 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, clientID ids.ID, in Upd
 		return Client{}, errs.Invalid(errs.CodeValidation, "unknown client status %q", *in.Status).
 			WithField("status", "must be lead, active, paused or archived")
 	}
-	// Reactivating a paused or archived client takes a place in the plan.
-	if in.Status != nil && *in.Status == StatusActive {
-		var current string
-		if err := tx.QueryRow(ctx, `SELECT status::text FROM clients WHERE id = $1`, clientID).Scan(&current); err != nil {
-			if db.IsNoRows(err) {
-				return Client{}, errs.NotFound("no such client")
-			}
-			return Client{}, errs.Internal(err, "read client status")
-		}
-		if current != string(StatusActive) {
-			if err := subscription.CheckRoom(ctx, tx, subscription.LimitActiveClients); err != nil {
-				return Client{}, err
-			}
-		}
-	}
 	if in.DefaultRateMinor != nil {
 		if err := validateRate(*in.DefaultRateMinor); err != nil {
+			return Client{}, err
+		}
+	}
+	if in.Language != nil {
+		if err := validateLanguage(*in.Language); err != nil {
 			return Client{}, err
 		}
 	}
@@ -270,20 +294,22 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, clientID ids.ID, in Upd
 				ELSE pgp_sym_encrypt($15::text, $16::text) END,
 			allow_overdraft    = CASE WHEN $17 THEN $18 ELSE allow_overdraft END,
 			default_rate_minor = CASE WHEN $19 THEN $20 ELSE default_rate_minor END,
-			notes = COALESCE($21, notes)
+			notes = COALESCE($21, notes),
+			language = CASE WHEN $22 THEN $23 ELSE language END
 		WHERE id = $1 AND deleted_at IS NULL`,
 		clientID,
 		trimOptional(in.FullName),
 		in.Email != nil, derefEmail(in.Email),
-		in.Phone != nil, deref(in.Phone),
+		in.Phone != nil, trimPtr(deref(in.Phone)),
 		in.DateOfBirth != nil, deref(in.DateOfBirth),
 		statusOrNil(in.Status),
-		in.EmergencyContactName != nil, deref(in.EmergencyContactName),
-		in.EmergencyContactPhone != nil, deref(in.EmergencyContactPhone),
+		in.EmergencyContactName != nil, trimPtr(deref(in.EmergencyContactName)),
+		in.EmergencyContactPhone != nil, trimPtr(deref(in.EmergencyContactPhone)),
 		in.MedicalNotes != nil, deref(in.MedicalNotes), s.columnKey,
 		in.AllowOverdraft != nil, deref(in.AllowOverdraft),
 		in.DefaultRateMinor != nil, deref(in.DefaultRateMinor),
 		trimOptional(in.Notes),
+		in.Language != nil, deref(in.Language),
 	)
 	if err != nil {
 		if db.IsUniqueViolation(err, "clients_tenant_email_key") {
@@ -301,7 +327,7 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, clientID ids.ID, in Upd
 const clientColumns = `
 	c.id, c.full_name, c.email, c.phone, c.date_of_birth, c.status::text,
 	c.emergency_contact_name, c.emergency_contact_phone,
-	c.allow_overdraft, c.default_rate_minor, c.notes,
+	c.allow_overdraft, c.default_rate_minor, c.notes, c.language,
 	c.created_at, c.updated_at, c.server_seq`
 
 func scanClient(row pgx.Row) (Client, error) {
@@ -309,7 +335,7 @@ func scanClient(row pgx.Row) (Client, error) {
 	var status string
 	err := row.Scan(&c.ID, &c.FullName, &c.Email, &c.Phone, &c.DateOfBirth, &status,
 		&c.EmergencyContactName, &c.EmergencyContactPhone,
-		&c.AllowOverdraft, &c.DefaultRateMinor, &c.Notes,
+		&c.AllowOverdraft, &c.DefaultRateMinor, &c.Notes, &c.Language,
 		&c.CreatedAt, &c.UpdatedAt, &c.ServerSeq)
 	if err != nil {
 		return Client{}, err
@@ -443,6 +469,14 @@ func validateNames(name string) error {
 	if len(name) > 200 {
 		return errs.Invalid(errs.CodeValidation, "client name is too long").
 			WithField("full_name", "must be at most 200 characters")
+	}
+	return nil
+}
+
+func validateLanguage(code *string) error {
+	if code != nil && !pagelang.Valid(*code) {
+		return errs.Invalid(errs.CodeValidation, "unknown language %q", *code).
+			WithField("language", "must be en or ar, or null to follow the practice")
 	}
 	return nil
 }

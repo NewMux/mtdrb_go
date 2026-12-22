@@ -163,12 +163,18 @@ func runScenario(ctx context.Context, c *apiClient) (*Recording, error) {
 		return nil, fmt.Errorf("payment method: %w", err)
 	}
 
-	var oneOnOne, semiPrivate idOnly
-	if err := c.do(ctx, "POST", "/v1/sessions/session-types", map[string]any{
-		"name": "1-on-1", "duration_minutes": 60, "capacity": 1, "credit_cost": 1,
-	}, &oneOnOne); err != nil {
-		return nil, fmt.Errorf("session type: %w", err)
+	// Signup seeds the hour one to one (with Duo and Assessment), so the
+	// scenario books the seeded type rather than creating a second one: the
+	// names are unique per practice.
+	seeded, err := c.sessionTypes(ctx)
+	if err != nil {
+		return nil, err
 	}
+	oneOnOne := idOnly{ID: seeded["1-on-1"]}
+	if oneOnOne.ID == "" {
+		return nil, fmt.Errorf("session type: signup did not seed 1-on-1")
+	}
+	var semiPrivate idOnly
 	if err := c.do(ctx, "POST", "/v1/sessions/session-types", map[string]any{
 		"name": "Semi-private", "duration_minutes": 60, "capacity": 3, "credit_cost": 1,
 	}, &semiPrivate); err != nil {
@@ -563,6 +569,24 @@ func (c *apiClient) balance(ctx context.Context, clientID string) (int, error) {
 		return 0, fmt.Errorf("balance: %w", err)
 	}
 	return b.Remaining, nil
+}
+
+// sessionTypes maps the practice's session type names to their ids.
+func (c *apiClient) sessionTypes(ctx context.Context) (map[string]string, error) {
+	var list struct {
+		SessionTypes []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"session_types"`
+	}
+	if err := c.do(ctx, "GET", "/v1/sessions/session-types", nil, &list); err != nil {
+		return nil, fmt.Errorf("list session types: %w", err)
+	}
+	byName := map[string]string{}
+	for _, t := range list.SessionTypes {
+		byName[t.Name] = t.ID
+	}
+	return byName, nil
 }
 
 func (c *apiClient) exercises(ctx context.Context) (map[string]string, error) {

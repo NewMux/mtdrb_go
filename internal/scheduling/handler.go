@@ -22,11 +22,13 @@ type Handler struct {
 	svc     *Service
 	billing *billing.Service
 	pool    *db.Pool
+	// baseURL prefixes the calendar address handed to the trainer.
+	baseURL string
 }
 
 // NewHandler builds the scheduling handler.
-func NewHandler(svc *Service, b *billing.Service, pool *db.Pool) *Handler {
-	return &Handler{svc: svc, billing: b, pool: pool}
+func NewHandler(svc *Service, b *billing.Service, pool *db.Pool, baseURL string) *Handler {
+	return &Handler{svc: svc, billing: b, pool: pool, baseURL: baseURL}
 }
 
 // Routes returns the scheduling subtree.
@@ -36,6 +38,9 @@ func (h *Handler) Routes() http.Handler {
 	r.Route("/session-types", func(t chi.Router) {
 		t.Get("/", h.listSessionTypes)
 		t.Post("/", h.createSessionType)
+		t.Put("/{typeID}", h.saveSessionType)
+		t.Delete("/{typeID}", h.archiveSessionType(true))
+		t.Post("/{typeID}/restore", h.archiveSessionType(false))
 	})
 
 	r.Get("/", h.listSessions)
@@ -97,32 +102,62 @@ func pathID(r *http.Request, name string) (ids.ID, error) {
 // Session types
 // ---------------------------------------------------------------------------
 
+// sessionTypeRequest is a session type as the API takes it.
+type sessionTypeRequest struct {
+	Name            string  `json:"name"`
+	DurationMinutes int     `json:"duration_minutes"`
+	Capacity        int     `json:"capacity"`
+	CreditCost      int     `json:"credit_cost"`
+	Colour          *string `json:"colour"`
+}
+
 func (h *Handler) createSessionType(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name            string  `json:"name"`
-		DurationMinutes int     `json:"duration_minutes"`
-		Capacity        int     `json:"capacity"`
-		CreditCost      int     `json:"credit_cost"`
-		Colour          *string `json:"colour"`
+	h.writeSessionType(w, r, nil, http.StatusCreated)
+}
+
+func (h *Handler) saveSessionType(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "typeID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
 	}
+	h.writeSessionType(w, r, &id, http.StatusOK)
+}
+
+func (h *Handler) writeSessionType(w http.ResponseWriter, r *http.Request, id *ids.ID, status int) {
+	var req sessionTypeRequest
 	if err := httpx.Decode(w, r, &req); err != nil {
 		httpx.Error(w, r, err)
 		return
 	}
 	h.withTenant(w, r, func(tx pgx.Tx, tenantID ids.ID) error {
-		st, err := h.svc.CreateSessionType(r.Context(), tx, tenantID, CreateSessionTypeInput{
-			Name:            req.Name,
-			DurationMinutes: req.DurationMinutes,
-			Capacity:        req.Capacity,
-			CreditCost:      req.CreditCost,
-			Colour:          req.Colour,
-		})
+		st, err := h.svc.SaveSessionType(r.Context(), tx, tenantID, id, CreateSessionTypeInput(req))
 		if err != nil {
 			return err
 		}
-		httpx.JSON(w, r, http.StatusCreated, st)
+		httpx.JSON(w, r, status, st)
 		return nil
 	})
+}
+
+// archiveSessionType answers both ways round: DELETE archives, POST restore
+// puts it back.
+func (h *Handler) archiveSessionType(archived bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := pathID(r, "typeID")
+		if err != nil {
+			httpx.Error(w, r, err)
+			return
+		}
+		h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+			st, err := h.svc.ArchiveSessionType(r.Context(), tx, id, archived)
+			if err != nil {
+				return err
+			}
+			httpx.JSON(w, r, http.StatusOK, st)
+			return nil
+		})
+	}
 }
 
 func (h *Handler) listSessionTypes(w http.ResponseWriter, r *http.Request) {

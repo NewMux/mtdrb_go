@@ -4,7 +4,8 @@
 // Until a payment provider writes plan state, this is how a practice moves
 // from trial to paid, gets more trial, or is cancelled. It writes the same
 // columns a provider's webhook will (subscription.Apply), so nothing about
-// that switch-over changes what the product reads.
+// that switch-over changes what the product reads. A plan's state only locks
+// anything where the API runs with PLAN_ENFORCEMENT on (internal/subscription).
 //
 //	OWNER_DATABASE_URL=postgres://… go run ./cmd/admin list-tenants
 //	OWNER_DATABASE_URL=postgres://… go run ./cmd/admin set-plan <tenant-id> pro [-renews-on 2026-12-01] [-status active]
@@ -41,7 +42,7 @@ func main() {
 
 const usage = `usage:
   admin list-tenants
-  admin set-plan <tenant-id> <trial|starter|pro> [-status active|past_due|cancelled] [-renews-on YYYY-MM-DD]
+  admin set-plan <tenant-id> <trial|pro> [-status active|past_due|cancelled] [-renews-on YYYY-MM-DD]
   admin extend-trial <tenant-id> <days>
   admin restore-tenant <tenant-id>    undo an owner's deletion, within the grace period`
 

@@ -17,6 +17,7 @@
  */
 
 import { currencyExponent, money as plainMoney } from '@/ui/format';
+import { localDay, parseDay } from '@/lib/day';
 import type { Locale } from './plural';
 
 export type Digits = 'latn' | 'arab';
@@ -91,7 +92,7 @@ export function formatAmount(minor: number, currency: string, options: FormatOpt
   return formatNumber(minor / 10 ** exponent, options, exponent);
 }
 
-type DateStyle = 'short' | 'medium' | 'long' | 'weekday' | 'month' | 'time' | 'dayMonth';
+type DateStyle = 'short' | 'medium' | 'long' | 'weekday' | 'month' | 'monthShort' | 'time' | 'dayMonth';
 
 const dateStyles: Record<DateStyle, Intl.DateTimeFormatOptions> = {
   short: { day: 'numeric', month: 'short' },
@@ -99,18 +100,19 @@ const dateStyles: Record<DateStyle, Intl.DateTimeFormatOptions> = {
   long: { weekday: 'long', day: 'numeric', month: 'long' },
   weekday: { weekday: 'short' },
   month: { month: 'long', year: 'numeric' },
+  monthShort: { month: 'short' },
   time: { hour: '2-digit', minute: '2-digit', hour12: false },
   dayMonth: { day: 'numeric', month: 'long', year: 'numeric' },
 };
 
 export function formatDate(value: string | Date, style: DateStyle, options: FormatOptions): string {
-  const date = typeof value === 'string' ? new Date(value) : value;
+  const date = typeof value === 'string' ? parseDay(value) : value;
   if (Number.isNaN(date.getTime())) return '—';
   return safely(
     () => new Intl.DateTimeFormat(localeTag(options), dateStyles[style]).format(date),
     () => (style === 'time'
       ? `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
-      : date.toISOString().slice(0, 10)),
+      : localDay(date)),
   );
 }
 
@@ -119,7 +121,7 @@ export function formatDate(value: string | Date, style: DateStyle, options: Form
  * the dictionary's job, so it lives there and can plural in Arabic.
  */
 export function daysUntil(dueDate: string, today = new Date()): number {
-  const due = new Date(dueDate);
+  const due = parseDay(dueDate);
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const dueDay = new Date(due.getFullYear(), due.getMonth(), due.getDate());
   return Math.round((dueDay.getTime() - start.getTime()) / 86_400_000);

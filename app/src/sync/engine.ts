@@ -12,8 +12,9 @@
 import type { Database } from '@/db/types';
 import { getMeta, setMeta } from '@/db/types';
 import { SYNC_TABLES, type SyncTable } from '@/db/schema';
+import { forgetClient } from '@/db/forget';
 import { clearResync, pendingResync } from '@/db/migrate';
-import { ApiClient, ApiError, NetworkError } from '@/api/client';
+import { ApiClient, NetworkError } from '@/api/client';
 import type { PushOperation } from '@/api/types';
 import * as outbox from './outbox';
 
@@ -26,20 +27,9 @@ export interface SyncReport {
   rejected: number;
   /** True when the device is offline; not an error, just a fact. */
   offline: boolean;
-  /**
-   * True when the account's plan has lapsed. The server refused the whole
-   * batch, and every operation is still waiting — they send once the plan
-   * is renewed, so nothing the trainer did is lost or marked refused.
-   */
-  inactive?: boolean;
   error?: string;
-}
-
-/** The server's answer to any write from a lapsed account. */
-export const SUBSCRIPTION_INACTIVE = 'subscription_inactive';
-
-export function isInactive(error: unknown): boolean {
-  return error instanceof ApiError && error.code === SUBSCRIPTION_INACTIVE;
+  /** What was thrown, for the app to put into the trainer's language. */
+  cause?: unknown;
 }
 
 const syncTableSet = new Set<string>(SYNC_TABLES);
@@ -68,8 +58,36 @@ async function upsertRow(
     // SQLite has no boolean or object types.
     if (typeof value === 'boolean') return value ? 1 : 0;
     if (typeof value === 'object') return JSON.stringify(value);
+    if (typeof value === 'string') return canonicalInstant(value);
     return value;
   });
+
+  if (table === 'set_logs') {
+    // A removed set is dropped rather than kept with a mark, so the history,
+    // records and goals that read this table need not each remember to skip it.
+    // By id only: the set done again in its place is another row.
+    if (row.deleted_at) {
+      await db.execute(`DELETE FROM set_logs WHERE id = ?`, [row.id]);
+      return;
+    }
+    // Removed here and not sent yet. The pull runs before the push, so the
+    // server may still be describing the set the trainer just took away.
+    const removing = await db.selectOne(
+      `SELECT 1 AS yes FROM outbox
+        WHERE type = 'workout.delete_set' AND status = 'pending' AND json_extract(data, '$.id') = ?`,
+      [row.id],
+    );
+    if (removing) return;
+  }
+
+  // One row per place in a workout, on the server as here. The same slot
+  // swapped on two devices keeps the first one's id.
+  if (table === 'workout_exercises' && row.workout_session_id && row.slot_id) {
+    await db.execute(
+      `DELETE FROM workout_exercises WHERE workout_session_id = ? AND slot_id = ? AND id <> ?`,
+      [row.workout_session_id, row.slot_id, row.id],
+    );
+  }
 
   // A set is identified by (workout, exercise, set index), not by its id: the
   // server upserts on that natural key. Two devices logging the same set mint
@@ -83,6 +101,19 @@ async function upsertRow(
     );
   }
 
+  // One signature per client and waiver, on the server as here. Signed on
+  // two devices with no signal, the second is answered with the first, and
+  // the device's own copy has to go when the first arrives.
+  if (table === 'waiver_signatures' && row.client_id && row.waiver_id) {
+    await db.execute(
+      `DELETE FROM waiver_signatures WHERE client_id = ? AND waiver_id = ? AND id <> ?`,
+      [row.client_id, row.waiver_id, row.id],
+    );
+  }
+
+  // Erased on another device, or on the web: this one forgets them as well.
+  if (table === 'clients' && row.erased_at) await forgetClient(db, String(row.id));
+
   const placeholders = columns.map(() => '?').join(', ');
   const updates = columns
     .filter((c) => c !== 'id')
@@ -94,6 +125,29 @@ async function upsertRow(
      ON CONFLICT (id) DO UPDATE SET ${updates}`,
     values,
   );
+}
+
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+
+/**
+ * Rewrites a timestamp into the one form the device stores: UTC, with
+ * milliseconds, ending in Z — exactly what `Date.toISOString()` produces.
+ *
+ * Every time-window query on the device compares these as strings, which is
+ * only correct if they share a format. Postgres renders a timestamptz as
+ * "2026-10-20T07:00:00+00:00" (and in the session's own offset, if that is not
+ * UTC), while a row the device wrote itself says "2026-10-20T07:00:00.000Z".
+ * Compared as text, "+" sorts before ".", so a session starting exactly at the
+ * edge of a window fell outside it — and with a non-UTC offset the ordering is
+ * simply wrong. Normalising on the way in fixes every comparison at once.
+ *
+ * Plain dates ("2026-10-20") are left as they are: they are days, not
+ * instants, and have no offset to reconcile.
+ */
+export function canonicalInstant(value: string): string {
+  if (!INSTANT.test(value)) return value;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? value : new Date(ms).toISOString();
 }
 
 /** Reads a local table's columns, so a pulled row can be matched to them. */
@@ -112,17 +166,13 @@ export async function pull(db: Database, api: ApiClient): Promise<number> {
   const columnCache = new Map<string, Set<string>>();
   let pulled = 0;
   let cursor = (await getMeta(db, CURSOR_KEY)) ?? '';
-  // Collections a schema upgrade needs again from the start. Sent on the first
-  // page only, and cleared once the server has answered it, so an upgrade
-  // that lands while offline is still honoured on the next connection.
+  // Collections a schema upgrade needs again from the start. Sent on the
+  // first page only, so an upgrade that lands while offline is still honoured
+  // on the next connection.
   let reset = await pendingResync(db);
 
   for (let page = 0; page < 100; page++) {
     const result = await api.pull(cursor, 500, reset);
-    if (reset.length > 0) {
-      await clearResync(db);
-      reset = [];
-    }
 
     for (const change of result.changes) {
       if (!syncTableSet.has(change.collection)) {
@@ -144,8 +194,16 @@ export async function pull(db: Database, api: ApiClient): Promise<number> {
 
     cursor = result.cursor;
     // Persisted per page, so an interrupted first sync resumes rather than
-    // starting over.
-    await setMeta(db, CURSOR_KEY, cursor);
+    // starting over. The resync request is spent in the same transaction as
+    // the cursor that answered it, and not before: cleared as soon as the
+    // response arrived, a page that then failed to apply (or an app killed
+    // mid-page) left the request gone while the stored cursor was still past
+    // the rows the upgrade needed, so they never came back.
+    await db.transaction(async () => {
+      await setMeta(db, CURSOR_KEY, cursor);
+      if (reset.length > 0) await clearResync(db);
+    });
+    reset = [];
 
     if (!result.has_more) break;
   }
@@ -244,13 +302,8 @@ export async function synchronise(db: Database, api: ApiClient): Promise<SyncRep
       report.offline = true;
       return report;
     }
-    if (isInactive(error)) {
-      // Pull already ran, so the trainer's view is current; only sending
-      // waits. The outbox is untouched.
-      report.inactive = true;
-      return report;
-    }
     report.error = error instanceof Error ? error.message : String(error);
+    report.cause = error;
   }
   return report;
 }

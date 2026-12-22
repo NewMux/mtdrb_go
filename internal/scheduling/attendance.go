@@ -139,22 +139,33 @@ func (s *Service) Mark(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in MarkI
 		sessionStart    time.Time
 		creditCost      int
 		clientOverdraft *bool
+		sessionStatus   string
 	)
 	err := tx.QueryRow(ctx, `
 		SELECT sa.status::text, sa.client_id, sa.session_id, sa.credits_charged,
-		       s.starts_at, st.credit_cost, c.allow_overdraft
+		       s.starts_at, st.credit_cost, c.allow_overdraft, s.status::text
 		  FROM session_attendees sa
 		  JOIN sessions s ON s.id = sa.session_id
 		  JOIN session_types st ON st.id = s.session_type_id
 		  JOIN clients c ON c.id = sa.client_id
 		 WHERE sa.id = $1
 		 FOR UPDATE OF sa`, in.AttendeeID,
-	).Scan(&current, &clientID, &sessionID, &creditsCharged, &sessionStart, &creditCost, &clientOverdraft)
+	).Scan(&current, &clientID, &sessionID, &creditsCharged, &sessionStart, &creditCost, &clientOverdraft, &sessionStatus)
 	if err != nil {
 		if db.IsNoRows(err) {
 			return MarkResult{}, errs.NotFound("session attendee")
 		}
 		return MarkResult{}, errs.Internal(err, "load attendance")
+	}
+
+	// A cancelled session did not happen, so nobody attended it, missed it
+	// or owes for it: any mark would burn a credit or post revenue for a
+	// session nobody delivered. A replay of the mark the attendee already
+	// carries is still answered, as below.
+	if Status(sessionStatus) == StatusCancelled && current != in.Status {
+		return MarkResult{}, errs.Conflict(errs.CodeSessionCancelled,
+			"this session was cancelled, so attendance cannot be marked on it").
+			WithMeta("session_id", sessionID.String())
 	}
 
 	if !CanTransition(current, in.Status) {

@@ -28,6 +28,10 @@ export const ErrorCode = {
   Overpayment: 'overpayment',
   SchedulingConflict: 'scheduling_conflict',
   IdempotencyMismatch: 'idempotency_key_reused',
+  SessionCancelled: 'session_cancelled',
+  StaleProgram: 'stale_program',
+  EmailTaken: 'email_taken',
+  MfaRequired: 'mfa_required',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -48,11 +52,43 @@ export type OperationType =
   | 'attendance.mark'
   | 'workout.start'
   | 'workout.log_set'
+  | 'workout.delete_set'
+  | 'workout.swap_exercise'
+  | 'workout.note_exercise'
   | 'workout.complete'
   | 'payment.record'
+  | 'payment.reverse'
+  | 'expense.record'
+  | 'expense.void'
   | 'client.create'
   | 'client.update'
-  | 'biometrics.record';
+  | 'biometrics.record'
+  | 'biometrics.delete'
+  | 'goal.save'
+  | 'goal.status'
+  | 'note.save'
+  | 'note.delete'
+  | 'injury.save'
+  | 'injury.status'
+  | 'parq.submit'
+  | 'parq.clear'
+  | 'waiver.publish'
+  | 'waiver.sign'
+  | 'tag.save'
+  | 'tag.delete'
+  | 'client.set_tags'
+  | 'session.book'
+  | 'session.reschedule'
+  | 'session.cancel'
+  | 'session_type.save'
+  | 'session_type.archive'
+  | 'payment_method.save'
+  | 'payment_method.archive'
+  | 'program.save'
+  | 'program.assign'
+  | 'recurring_invoice.save'
+  | 'recurring_invoice.pause'
+  | 'recurring_invoice.delete';
 
 export interface PushOperation {
   id: string;

@@ -45,12 +45,16 @@ const (
 
 // InvoiceLine is one billed item.
 type InvoiceLine struct {
-	ID              ids.ID     `json:"id"`
-	Kind            LineKind   `json:"kind"`
-	Description     string     `json:"description"`
-	Quantity        int        `json:"quantity"`
-	UnitPriceMinor  int64      `json:"unit_price_minor"`
-	AmountMinor     int64      `json:"amount_minor"`
+	ID             ids.ID   `json:"id"`
+	Kind           LineKind `json:"kind"`
+	Description    string   `json:"description"`
+	Quantity       int      `json:"quantity"`
+	UnitPriceMinor int64    `json:"unit_price_minor"`
+	AmountMinor    int64    `json:"amount_minor"`
+	// The split of AmountMinor, frozen at issue; nil when no VAT was recorded.
+	NetMinor        *int64     `json:"net_minor,omitempty"`
+	VATMinor        *int64     `json:"vat_minor,omitempty"`
+	VATRateBP       *int       `json:"vat_rate_bp,omitempty"`
 	PackageCredits  *int       `json:"package_credits,omitempty"`
 	CreditsExpireOn *time.Time `json:"credits_expire_on,omitempty"`
 	SortOrder       int        `json:"sort_order"`
@@ -69,6 +73,13 @@ type Invoice struct {
 	PaidMinor    int64 `json:"paid_minor"`
 	BalanceMinor int64 `json:"balance_minor"`
 
+	// What TotalMinor is made of when the practice was registered for VAT on
+	// the day of issue, and the number it was registered under. See vat.go.
+	NetMinor  *int64  `json:"net_minor,omitempty"`
+	VATMinor  *int64  `json:"vat_minor,omitempty"`
+	VATRateBP *int    `json:"vat_rate_bp,omitempty"`
+	VATNumber *string `json:"vat_number,omitempty"`
+
 	IssueDate *time.Time `json:"issue_date,omitempty"`
 	DueDate   *time.Time `json:"due_date,omitempty"`
 	Notes     string     `json:"notes"`
@@ -81,6 +92,9 @@ type Invoice struct {
 
 	Lines               []InvoiceLine        `json:"lines"`
 	PaymentInstructions *PaymentInstructions `json:"payment_instructions,omitempty"`
+
+	// RecurringInvoiceID is the arrangement it came from, when nobody typed it.
+	RecurringInvoiceID *ids.ID `json:"recurring_invoice_id,omitempty"`
 
 	JournalEntryID *ids.ID    `json:"journal_entry_id,omitempty"`
 	IssuedAt       *time.Time `json:"issued_at,omitempty"`
@@ -294,7 +308,7 @@ func (s *Service) DeleteDraft(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) 
 		return errs.Conflict(errs.CodeInvalidTransition,
 			"only an unissued draft can be deleted; issued invoices are voided instead")
 	}
-	return nil
+	return s.draftDealtWith(ctx, tx, invoiceID)
 }
 
 // IssueInput describes issuing a draft.
@@ -331,13 +345,36 @@ func (s *Service) Issue(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Issu
 
 	issueDate := in.IssueDate
 	if issueDate.IsZero() {
-		issueDate = s.clock.Now()
+		// The practice's day and not UTC's: in the evening in New York the two
+		// differ, and an invoice due today would be refused as already late.
+		if issueDate, err = s.practiceToday(ctx, tx); err != nil {
+			return Invoice{}, err
+		}
 	}
 	issueDate = truncateToDay(issueDate)
+	if err := s.countFromIssue(ctx, tx, &invoice, issueDate); err != nil {
+		return Invoice{}, err
+	}
+
+	// What the practice says on every invoice: how long the client has, a note
+	// under the payment details, and its cancellation policy.
+	var (
+		dueDays      *int
+		note, policy string
+	)
+	if err := tx.QueryRow(ctx,
+		`SELECT invoice_due_days, invoice_note, cancellation_policy FROM tenants WHERE id = $1`, tenantID,
+	).Scan(&dueDays, &note, &policy); err != nil {
+		return Invoice{}, errs.Internal(err, "load invoice terms")
+	}
 
 	dueDate := in.DueDate
 	if dueDate == nil {
 		dueDate = invoice.DueDate
+	}
+	if dueDate == nil && dueDays != nil {
+		d := issueDate.AddDate(0, 0, *dueDays)
+		dueDate = &d
 	}
 	if dueDate != nil {
 		d := truncateToDay(*dueDate)
@@ -358,21 +395,32 @@ func (s *Service) Issue(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Issu
 	if err != nil {
 		return Invoice{}, err
 	}
+	instructions.Note, instructions.CancellationPolicy = note, policy
 	snapshot, err := json.Marshal(instructions)
 	if err != nil {
 		return Invoice{}, errs.Internal(err, "encode payment instructions")
 	}
 
+	terms, err := s.vatTermsFor(ctx, tx, tenantID)
+	if err != nil {
+		return Invoice{}, err
+	}
+	net, vat, err := s.freezeVAT(ctx, tx, terms, invoice.Lines)
+	if err != nil {
+		return Invoice{}, err
+	}
+
 	// Split the total by how each line must be accounted for. A package line
 	// is a promise of future training and credits Deferred Revenue; a service
 	// line is work already done and credits revenue directly. One invoice can
-	// legitimately contain both.
+	// legitimately contain both. Either way only what is left after VAT is the
+	// practice's: the VAT is held for the tax authority.
 	var packageTotal, serviceTotal int64
 	for _, l := range invoice.Lines {
 		if l.Kind == LinePackage {
-			packageTotal += l.AmountMinor
+			packageTotal += l.earned()
 		} else {
-			serviceTotal += l.AmountMinor
+			serviceTotal += l.earned()
 		}
 	}
 
@@ -391,6 +439,13 @@ func (s *Service) Issue(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Issu
 		entryLines = append(entryLines, ledger.Credit(ledger.SlugTrainingRevenue,
 			money.New(serviceTotal, invoice.Currency), "training delivered"))
 	}
+	if vat != nil && *vat > 0 {
+		if err := s.ledger.EnsureVATAccount(ctx, tx, tenantID); err != nil {
+			return Invoice{}, err
+		}
+		entryLines = append(entryLines, ledger.Credit(ledger.SlugVATPayable,
+			money.New(*vat, invoice.Currency), "VAT collected"))
+	}
 
 	posted, err := s.ledger.Post(ctx, tx, ledger.Entry{
 		Date:       issueDate,
@@ -405,12 +460,18 @@ func (s *Service) Issue(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Issu
 		return Invoice{}, err
 	}
 
+	var vatRate *int
+	var vatNumber *string
+	if terms != nil {
+		vatRate, vatNumber = &terms.RateBP, terms.Number
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE invoices
 		   SET status = 'issued', number = $2, issue_date = $3, due_date = $4,
-		       payment_instructions_snapshot = $5, journal_entry_id = $6, issued_at = now()
+		       payment_instructions_snapshot = $5, journal_entry_id = $6, issued_at = now(),
+		       net_minor = $7, vat_minor = $8, vat_rate_bp = $9, vat_number = $10
 		 WHERE id = $1`,
-		invoice.ID, number, issueDate, dueDate, snapshot, posted.ID); err != nil {
+		invoice.ID, number, issueDate, dueDate, snapshot, posted.ID, net, vat, vatRate, vatNumber); err != nil {
 		if db.IsUniqueViolation(err, "invoices_tenant_number_key") {
 			return Invoice{}, errs.Conflict("invoice_number_taken",
 				"invoice number %s is already in use", number)
@@ -430,7 +491,7 @@ func (s *Service) Issue(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Issu
 		// Revenue. Grant derives the per-credit price from it and the
 		// emptying credit carries what does not divide, so the liability
 		// drains to zero rather than to a few stranded minor units.
-		value := money.New(l.AmountMinor, invoice.Currency)
+		value := money.New(l.earned(), invoice.Currency)
 		if _, err := s.Grant(ctx, tx, tenantID, GrantInput{
 			ClientID:    invoice.ClientID,
 			InvoiceID:   &invoice.ID,
@@ -444,6 +505,9 @@ func (s *Service) Issue(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Issu
 		}
 	}
 
+	if err := s.draftDealtWith(ctx, tx, invoice.ID); err != nil {
+		return Invoice{}, err
+	}
 	return s.GetInvoice(ctx, tx, invoice.ID)
 }
 
@@ -493,19 +557,14 @@ func (s *Service) Void(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in VoidI
 	switch invoice.Status {
 	case InvoiceVoid:
 		return Invoice{}, errs.Conflict(errs.CodeInvalidTransition, "this invoice is already void")
+	case InvoiceDraft:
+		// No number and nothing posted: there is nothing to reverse.
+		return Invoice{}, errs.Conflict(errs.CodeInvalidTransition,
+			"this invoice is still a draft; delete it instead of voiding it")
 	case InvoiceSettled, InvoicePartiallyPaid:
 		return Invoice{}, errs.Conflict(errs.CodeInvalidTransition,
 			"this invoice has payments recorded against it; record a refund instead of voiding").
 			WithMeta("paid_minor", invoice.PaidMinor)
-	}
-
-	if invoice.Status == InvoiceDraft {
-		if _, err := tx.Exec(ctx,
-			`UPDATE invoices SET status = 'void', voided_at = now(), void_reason = $2
-			  WHERE id = $1`, invoice.ID, strings.TrimSpace(in.Reason)); err != nil {
-			return Invoice{}, errs.Internal(err, "void draft invoice")
-		}
-		return s.GetInvoice(ctx, tx, invoice.ID)
 	}
 
 	// Refuse if any of this invoice's credits have already been trained off.
@@ -545,20 +604,20 @@ func (s *Service) Void(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in VoidI
 
 const invoiceColumns = `
 	i.id, i.client_id, c.full_name, i.number, i.status::text, i.currency,
-	i.total_minor, i.issue_date, i.due_date, i.notes,
-	i.payment_instructions_snapshot, i.journal_entry_id,
+	i.total_minor, i.net_minor, i.vat_minor, i.vat_rate_bp, i.vat_number, i.issue_date, i.due_date, i.notes,
+	i.payment_instructions_snapshot, i.recurring_invoice_id, i.journal_entry_id,
 	i.issued_at, i.settled_at, i.voided_at, coalesce(i.void_reason, ''),
 	(i.share_token_hash IS NOT NULL AND i.share_revoked_at IS NULL),
 	i.server_seq,
-	coalesce((SELECT sum(p.amount_minor) FROM payments p WHERE p.invoice_id = i.id), 0)`
+	` + paidSum
 
 func (s *Service) scanInvoice(row pgx.Row) (Invoice, error) {
 	var inv Invoice
 	var status string
 	var snapshot []byte
 	if err := row.Scan(&inv.ID, &inv.ClientID, &inv.ClientName, &inv.Number, &status,
-		&inv.Currency, &inv.TotalMinor, &inv.IssueDate, &inv.DueDate, &inv.Notes,
-		&snapshot, &inv.JournalEntryID, &inv.IssuedAt, &inv.SettledAt, &inv.VoidedAt,
+		&inv.Currency, &inv.TotalMinor, &inv.NetMinor, &inv.VATMinor, &inv.VATRateBP, &inv.VATNumber, &inv.IssueDate, &inv.DueDate, &inv.Notes,
+		&snapshot, &inv.RecurringInvoiceID, &inv.JournalEntryID, &inv.IssuedAt, &inv.SettledAt, &inv.VoidedAt,
 		&inv.VoidReason, &inv.HasShareLink, &inv.ServerSeq, &inv.PaidMinor); err != nil {
 		return Invoice{}, err
 	}
@@ -608,7 +667,7 @@ func (s *Service) GetInvoice(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) (
 func (s *Service) linesFor(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) ([]InvoiceLine, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT id, kind::text, description, quantity, unit_price_minor, amount_minor,
-		       package_credits, credits_expire_on, sort_order
+		       net_minor, vat_minor, vat_rate_bp, package_credits, credits_expire_on, sort_order
 		  FROM invoice_lines WHERE invoice_id = $1 ORDER BY sort_order`, invoiceID)
 	if err != nil {
 		return nil, errs.Internal(err, "load invoice lines")
@@ -620,7 +679,7 @@ func (s *Service) linesFor(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) ([]
 		var l InvoiceLine
 		var kind string
 		if err := rows.Scan(&l.ID, &kind, &l.Description, &l.Quantity, &l.UnitPriceMinor,
-			&l.AmountMinor, &l.PackageCredits, &l.CreditsExpireOn, &l.SortOrder); err != nil {
+			&l.AmountMinor, &l.NetMinor, &l.VATMinor, &l.VATRateBP, &l.PackageCredits, &l.CreditsExpireOn, &l.SortOrder); err != nil {
 			return nil, errs.Internal(err, "scan invoice line")
 		}
 		l.Kind = LineKind(kind)

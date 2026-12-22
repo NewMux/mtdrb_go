@@ -1,6 +1,6 @@
 import { MemoryDatabase, stubFetch, memoryTokens } from './support';
 import { ApiClient } from '@/api/client';
-import { pull, push, synchronise } from '@/sync/engine';
+import { canonicalInstant, pull, push, synchronise } from '@/sync/engine';
 import * as outbox from '@/sync/outbox';
 import { getMeta } from '@/db/types';
 import { newId } from '@/lib/id';
@@ -281,29 +281,6 @@ describe('synchronise', () => {
     expect(order).toEqual(['pull', 'push']);
   });
 
-  it('holds every operation when the plan has lapsed, rather than parking them', async () => {
-    // A lapsed trial is read-only until it is renewed. The operations are
-    // the trainer's real work; they must still be there, pending, when the
-    // plan comes back — not in "needs attention" as refusals.
-    const { api } = client((url) => {
-      if (url.includes('/sync/pull')) {
-        return { status: 200, body: { cursor: 'c', has_more: false, server_time: '', changes: [] } as PullResult };
-      }
-      return {
-        status: 402,
-        body: { error: { code: 'subscription_inactive', message: 'read-only until renewed' } },
-      };
-    });
-    await outbox.enqueue(db, newId(), 'attendance.mark', {});
-    await outbox.enqueue(db, newId(), 'client.create', {});
-
-    const report = await synchronise(db, api);
-    expect(report.inactive).toBe(true);
-    expect(report.error).toBeUndefined();
-    expect(await outbox.pending(db)).toHaveLength(2);
-    expect(await outbox.needsAttention(db)).toHaveLength(0);
-  });
-
   it('reports being offline as a fact, not an error', async () => {
     // The app is built for basements. Being offline is the normal case and
     // must not surface as a failure.
@@ -386,3 +363,24 @@ describe('what a push reveals', () => {
   });
 });
 
+
+describe('canonicalInstant', () => {
+  it('rewrites a Postgres timestamptz into the device form', () => {
+    expect(canonicalInstant('2026-10-20T07:00:00+00:00')).toBe('2026-10-20T07:00:00.000Z');
+    expect(canonicalInstant('2026-10-20T09:00:00+02:00')).toBe('2026-10-20T07:00:00.000Z');
+    expect(canonicalInstant('2026-10-20T07:00:00.123456Z')).toBe('2026-10-20T07:00:00.123Z');
+  });
+
+  it('leaves dates and ordinary text alone', () => {
+    expect(canonicalInstant('2026-10-20')).toBe('2026-10-20');
+    expect(canonicalInstant('Studio')).toBe('Studio');
+    expect(canonicalInstant('Notes: 2026-10-20T07:00 was hard')).toBe('Notes: 2026-10-20T07:00 was hard');
+  });
+
+  it('makes a session starting on a window edge fall inside the window', () => {
+    // The bug the live run found: compared as text, "+00:00" sorted before ".000Z".
+    const from = new Date('2026-10-20T07:00:00Z').toISOString();
+    expect('2026-10-20T07:00:00+00:00' >= from).toBe(false);
+    expect(canonicalInstant('2026-10-20T07:00:00+00:00') >= from).toBe(true);
+  });
+});

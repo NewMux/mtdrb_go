@@ -136,6 +136,11 @@ jobs:
       - name: Tests
         run: npx jest --ci
 
+      # A day cut from the wrong clock passes on a machine set to UTC, which
+      # this one is. New York is behind it and Dubai ahead.
+      - name: Tests, either side of UTC
+        run: npm run test:zones
+
       # Bundling every route is the cheapest check that the screens actually
       # resolve — a broken import passes typecheck and fails at runtime.
       - name: Bundle

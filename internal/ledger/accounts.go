@@ -16,9 +16,14 @@ package ledger
 
 import (
 	"context"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/NewMux/mtdrb_go/internal/db"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
 )
@@ -56,13 +61,16 @@ const (
 	SlugAccountsReceivable Slug = "accounts_receivable"
 	// SlugDeferredRevenue holds training that has been paid for but not yet
 	// delivered. It is the account that makes prepaid packs honest.
-	SlugDeferredRevenue   Slug = "deferred_revenue"
+	SlugDeferredRevenue Slug = "deferred_revenue"
+	// SlugVATPayable holds VAT charged to clients until it is paid on. It is a
+	// liability, so it never reaches revenue or profit.
+	SlugVATPayable        Slug = "vat_payable"
 	SlugOwnersEquity      Slug = "owners_equity"
 	SlugTrainingRevenue   Slug = "training_revenue"
 	SlugLateCancelRevenue Slug = "late_cancellation_revenue"
 
-	// Expense accounts. These are seeded in Phase 1 even though expense entry
-	// arrives in Phase 2, so that work is additive rather than a migration.
+	// Expense accounts, one per category a new practice starts with. A trainer
+	// adds their own beside them (CreateExpenseAccount).
 	SlugExpenseRent          Slug = "expense_floor_rent"
 	SlugExpenseEquipment     Slug = "expense_equipment"
 	SlugExpenseCertification Slug = "expense_certifications"
@@ -116,6 +124,22 @@ var systemChart = []systemAccount{
 	{"5400", "Travel and Mileage", TypeExpense, SlugExpenseTravel},
 	{"5500", "Insurance", TypeExpense, SlugExpenseInsurance},
 	{"5900", "Other Operating Expenses", TypeExpense, SlugExpenseOther},
+}
+
+// EnsureVATAccount gives a practice the account its VAT is held in.
+//
+// It is opened the first time VAT is charged rather than seeded with the
+// rest: most practices are not registered, and an account they never use has
+// no place in their books. Calling it again does nothing.
+func (s *Service) EnsureVATAccount(ctx context.Context, tx pgx.Tx, tenantID ids.ID) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO accounts (id, tenant_id, code, name, type, normal_balance, is_system, slug)
+		VALUES ($1, $2, '2200', 'VAT Payable', 'liability', 'credit', true, $3)
+		ON CONFLICT (tenant_id, slug) WHERE slug IS NOT NULL DO NOTHING`,
+		ids.New(), tenantID, string(SlugVATPayable)); err != nil {
+		return errs.Internal(err, "open the VAT account")
+	}
+	return nil
 }
 
 // NormalBalanceFor returns the side on which the given account type increases.
@@ -232,4 +256,128 @@ func (s *Service) ListAccounts(ctx context.Context, tx pgx.Tx) ([]Account, error
 		return nil, errs.Internal(err, "read accounts")
 	}
 	return out, nil
+}
+
+// ExpenseAccount is an expense account as a trainer meets it: a category.
+type ExpenseAccount struct {
+	ID       ids.ID `json:"id"`
+	Slug     Slug   `json:"slug"`
+	Code     string `json:"code"`
+	Name     string `json:"name"`
+	IsSystem bool   `json:"is_system"`
+	// ArchivedAt is always nil in lists; it travels so a device can hide one.
+	ArchivedAt *time.Time `json:"archived_at"`
+	ServerSeq  int64      `json:"server_seq"`
+}
+
+const expenseAccountColumns = `id, slug, code, name, is_system, archived_at, server_seq`
+
+func scanExpenseAccount(row pgx.Row) (ExpenseAccount, error) {
+	var a ExpenseAccount
+	var slug string
+	err := row.Scan(&a.ID, &slug, &a.Code, &a.Name, &a.IsSystem, &a.ArchivedAt, &a.ServerSeq)
+	a.Slug = Slug(slug)
+	return a, err
+}
+
+// ExpenseAccounts lists the categories an expense can be filed under.
+func (s *Service) ExpenseAccounts(ctx context.Context, tx pgx.Tx) ([]ExpenseAccount, error) {
+	rows, err := tx.Query(ctx, `SELECT `+expenseAccountColumns+`
+		  FROM accounts
+		 WHERE type = 'expense' AND slug IS NOT NULL AND archived_at IS NULL
+		 ORDER BY code`)
+	if err != nil {
+		return nil, errs.Internal(err, "list expense accounts")
+	}
+	defer rows.Close()
+
+	out := []ExpenseAccount{}
+	for rows.Next() {
+		a, err := scanExpenseAccount(rows)
+		if err != nil {
+			return nil, errs.Internal(err, "scan expense account")
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errs.Internal(err, "read expense accounts")
+	}
+	return out, nil
+}
+
+// customExpenseCodes is where a trainer's own categories are numbered: after
+// the seeded ones and before 5900 Other, so "Other" stays last in every list.
+const firstCustomExpenseCode, lastCustomExpenseCode = 5600, 5899
+
+// CreateExpenseAccount adds a category of the trainer's own.
+//
+// It is an ordinary 5xxx account, so everything that reads the chart (the
+// profit and loss, the trial balance, the journal export) has it without
+// being told. Creating the same id again answers with the first.
+func (s *Service) CreateExpenseAccount(ctx context.Context, tx pgx.Tx, tenantID ids.ID, id *ids.ID, name string) (ExpenseAccount, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" {
+		return ExpenseAccount{}, errs.Invalid(errs.CodeValidation, "a category needs a name").
+			WithField("name", "is required")
+	}
+	if utf8.RuneCountInString(name) > 60 {
+		return ExpenseAccount{}, errs.Invalid(errs.CodeValidation, "that category name is too long").
+			WithField("name", "must be 60 characters or fewer")
+	}
+
+	// Two devices adding a category at once take turns, so they cannot both
+	// be handed the same code.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM tenants WHERE id = $1 FOR UPDATE`, tenantID); err != nil {
+		return ExpenseAccount{}, errs.Internal(err, "lock practice")
+	}
+
+	accountID := db.ResolveID(id)
+	existing, err := scanExpenseAccount(tx.QueryRow(ctx,
+		`SELECT `+expenseAccountColumns+` FROM accounts WHERE id = $1 AND type = 'expense'`, accountID))
+	if err == nil {
+		return existing, nil
+	}
+	if !db.IsNoRows(err) {
+		return ExpenseAccount{}, errs.Internal(err, "look up category")
+	}
+
+	var code *int
+	if err := tx.QueryRow(ctx, `
+		SELECT min(n) FROM generate_series($1::int, $2::int) n
+		 WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE code = n::text)`,
+		firstCustomExpenseCode, lastCustomExpenseCode).Scan(&code); err != nil {
+		return ExpenseAccount{}, errs.Internal(err, "choose an account code")
+	}
+	if code == nil {
+		return ExpenseAccount{}, errs.Conflict(errs.CodeValidation, "this practice has no room for another category")
+	}
+
+	created, err := scanExpenseAccount(tx.QueryRow(ctx, `
+		INSERT INTO accounts (id, tenant_id, code, name, type, normal_balance, is_system, slug)
+		VALUES ($1, $2, $3, $4, 'expense', 'debit', false, $5)
+		RETURNING `+expenseAccountColumns,
+		accountID, tenantID, fmt.Sprintf("%d", *code), name,
+		"expense_"+strings.ReplaceAll(accountID.String(), "-", "")))
+	if err != nil {
+		switch {
+		case db.IsUniqueViolation(err, "accounts_expense_name_key"):
+			return ExpenseAccount{}, errs.Conflict("category_exists", "you already have a category called %q", name)
+		case db.IsUniqueViolation(err, "accounts_pkey"):
+			return ExpenseAccount{}, db.ErrIDTakenElsewhere("category")
+		}
+		return ExpenseAccount{}, errs.Internal(err, "create category")
+	}
+	return created, nil
+}
+
+// IsExpenseAccount reports whether a slug names a category still in use.
+func (s *Service) IsExpenseAccount(ctx context.Context, tx pgx.Tx, slug Slug) (bool, error) {
+	var ok bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM accounts
+		                WHERE slug = $1 AND type = 'expense' AND archived_at IS NULL)`,
+		string(slug)).Scan(&ok); err != nil {
+		return false, errs.Internal(err, "look up category")
+	}
+	return ok, nil
 }

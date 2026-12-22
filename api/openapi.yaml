@@ -43,9 +43,21 @@ tags:
   - name: Scheduling
   - name: Credits
   - name: Invoices
+  - name: Expenses
+    description: |
+      Money the practice spent, each posted to an expense account. Never
+      edited: a mistake is voided and entered again.
+  - name: Reports
+    description: |
+      The books, computed from the ledger when asked for. Not synced to
+      devices: a report is only worth reading fresh.
   - name: Programming
+  - name: Sharing
+    description: |
+      Pages a trainer sends a client who has no account: a workout recap or a
+      monthly progress report. Each is a snapshot behind a revocable link.
   - name: Public
-    description: The unauthenticated shared-invoice link.
+    description: "The unauthenticated shared pages: an invoice, a workout recap, a progress report."
   - name: Catalogue
     description: |
       Where the practice works and what it sells. Both mirror to devices as
@@ -56,10 +68,14 @@ tags:
       collection; changed by the owner.
   - name: Subscription
     description: |
-      Plan state. A trial is fourteen days of everything. A lapsed account is
-      read-only rather than locked: every GET keeps working, and writes —
-      sync push included, refused whole — answer `402 subscription_inactive`
-      until the plan is renewed.
+      Plan state. There is one plan with the whole product: no client or
+      location caps and no gated features. A new practice's fourteen-day
+      trial is recorded, but nothing lapses unless the deployment runs with
+      `PLAN_ENFORCEMENT` on, which it does only once the plan can be bought
+      in the app (`enforced` in the summary says which). Under enforcement a
+      lapsed account is read-only rather than locked: every GET keeps
+      working, and writes — sync push included, refused whole — answer
+      `402 subscription_inactive` until the plan is renewed.
 
 security:
   - bearerAuth: []
@@ -491,8 +507,10 @@ paths:
     post:
       tags: [Catalogue]
       summary: Add a place
-      description: The first place a practice adds is its primary. Counts
-        against the plan's location limit (`plan_limit_reached`).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      description: The first place a practice adds is its primary. There is
+        no limit on how many a practice has.
       requestBody:
         required: true
         content:
@@ -580,6 +598,8 @@ paths:
     post:
       tags: [Catalogue]
       summary: Add an offer
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       description: Priced in the practice's currency. A session pack needs a
         number of sessions.
       requestBody:
@@ -677,6 +697,84 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /v1/settings/logo:
+    put:
+      tags: [Settings]
+      summary: Set or remove the practice's logo
+      description: |
+        Owner only. The picture is uploaded first (POST /v1/media/uploads with
+        kind `logo`: a JPEG, PNG or WebP up to 5 MB). It is printed at the top
+        of invoices, those already shared included, so anyone holding an
+        invoice's link can see it. The file it replaces is deleted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [media_id]
+              properties:
+                media_id: { type: [string, "null"], format: uuid, description: Null removes the logo }
+      responses:
+        "200":
+          description: The logo as it now stands
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [logo_media_id]
+                properties:
+                  logo_media_id: { type: [string, "null"], format: uuid }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/settings/calendar-feed:
+    get:
+      tags: [Settings]
+      summary: Whether the calendar is being shared
+      description: Owner only. The address itself is never given again.
+      responses:
+        "200":
+          description: The feed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarFeed" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Settings]
+      summary: Make a new calendar address
+      description: |
+        Owner only. Answers with the address once, and closes the one before
+        it. Clients' first names are left out unless asked for, and so is the
+        place when it is a client's home.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                include_client_names: { type: boolean, default: false }
+      responses:
+        "201":
+          description: The feed, with its `url`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarFeed" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      tags: [Settings]
+      summary: Stop sharing the calendar
+      responses:
+        "200":
+          description: The feed, off
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarFeed" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /v1/settings/onboarded:
     post:
       tags: [Settings]
@@ -693,7 +791,7 @@ paths:
   /v1/subscription:
     get:
       tags: [Subscription]
-      summary: The plan, its limits and what is used of them
+      summary: Where the practice stands with the plan
       responses:
         "200":
           description: Plan
@@ -735,10 +833,30 @@ paths:
         tombstone: the row comes back with `deleted_at` set, and the client
         drops it locally.
 
+        Collections: settings, payment_methods, tags, clients (with `tag_ids`,
+        and with `erased_at` when the device must forget them), biometric_entries,
+        progress_photos (never their addresses; empty for a portal session),
+        client_goals, client_notes, client_injuries (structured, ADR 0007),
+        parq_responses (answers without their follow-up detail),
+        waivers (every version, with its text), waiver_signatures (with
+        `drawn`, never the strokes, the signed text or the address), packages,
+        credit_transactions, session_types, locations, package_offers,
+        sessions, session_attendees, invoices, payments, expenses,
+        expense_categories (the expense accounts, without their codes),
+        exercises, programs,
+        program_assignments, workout_sessions, set_logs, workout_exercises
+        (swaps and exercise notes). Encrypted medical notes and share-token
+        hashes are never sent.
+
         The cursor is opaque and tracks progress **per collection**. A single
         global sequence cannot work — a page that fills its budget on one
         collection would advance the shared cursor past rows in another, and
         those rows would never be delivered again.
+
+        A row is numbered when it is written, not when its transaction
+        commits, so a pull stops just below the oldest transaction still
+        writing. Rows above that wait for the next pull rather than being
+        stepped over; nothing committed out of order is ever skipped.
       parameters:
         - name: cursor
           in: query
@@ -774,6 +892,14 @@ paths:
         Returns `200` even when some operations conflict: the batch was
         processed, and each operation carries its own outcome. A blanket
         non-2xx would make the outbox retry the ones that succeeded.
+
+        Every operation is applied once. The server remembers each applied
+        operation `id` (for 30 days) with its result, and a replay — the
+        outbox resending a batch whose acknowledgement it lost — is answered
+        `applied` with that same result rather than applied again. An
+        operation that conflicted or was rejected is not remembered, so it can
+        be retried. An `id` reused for a different operation type is rejected
+        with `operation_id_reused`.
       requestBody:
         required: true
         content:
@@ -873,7 +999,10 @@ paths:
       description: |
         Omitting a field leaves it unchanged; sending `null` clears it. The two
         are genuinely different, which is why nullable fields are distinguished
-        rather than coalesced.
+        rather than coalesced. `full_name`, `status` and `notes` cannot be
+        empty, and `null` for them leaves them unchanged (send `""` to empty
+        the notes). Archive or pause a client by setting `status`; archived
+        clients keep their history and can be made active again.
       requestBody:
         required: true
         content:
@@ -924,6 +1053,378 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BiometricEntry" }
+
+  /v1/clients/{clientID}/biometrics/{entryID}:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: entryID, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Clients]
+      summary: Remove a measurement entered in error
+      description: |
+        A measurement is corrected by removing it and recording it again.
+        Idempotent.
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/photos:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Clients]
+      summary: File an uploaded progress photo
+      description: |
+        The picture is uploaded first (POST /v1/media/uploads with kind
+        `progress_photo` and this `client_id`, then the PUT). This call checks
+        that it arrived and files it under a pose and a day, in one step.
+        Idempotent on `id`, so an interrupted upload is simply tried again.
+
+        Photos are private to the practice: they are on no shared page, and a
+        portal session cannot list, open or delete them. Devices learn of them
+        through sync (`progress_photos`), which carries no address: ask
+        GET /v1/media/{objectID}/download for one.
+
+        `409 upload_incomplete` until the picture is in storage.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, media_id, pose, taken_on]
+              properties:
+                id: { type: string, format: uuid, description: Minted by the device }
+                media_id: { type: string, format: uuid }
+                pose: { $ref: "#/components/schemas/PhotoPose" }
+                taken_on: { type: string, format: date, description: Not in the future }
+      responses:
+        "201":
+          description: Filed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProgressPhoto" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/clients/{clientID}/photos/{photoID}:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: photoID, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Clients]
+      summary: Correct a photo's pose or day
+      description: Fields left out are left alone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pose: { $ref: "#/components/schemas/PhotoPose" }
+                taken_on: { type: string, format: date }
+      responses:
+        "200":
+          description: The photo as it now stands
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProgressPhoto" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Clients]
+      summary: Delete a photo and its file
+      description: The picture is removed from storage. There is no undo.
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/erase:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Clients]
+      summary: Erase a client for a privacy request
+      description: |
+        Owner only, and it works on a lapsed plan. It cannot be undone.
+
+        Removes the person: contact details, health answers, medical notes,
+        signatures, photos and every other file, measurements, workouts,
+        programme assignments, goals, notes, injuries, shared pages, draft
+        invoices, and the free text on their invoices, payments and
+        attendance. Bookings not yet marked are cancelled without charge.
+
+        Keeps the books: issued invoices, payments, packages, credits and
+        attended sessions stay as they are, under the name "Erased client",
+        and no ledger entry changes. An unpaid invoice can still be settled.
+
+        Devices are told through sync: the `clients` row arrives with
+        `erased_at` set, and records a device had queued about the client are
+        refused as `not_found`. A payment or an attendance mark is a fact for
+        the books and is still taken, without its notes or reference. Repeating the call answers with the first
+        erasure's time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [full_name]
+              properties:
+                full_name:
+                  type: string
+                  description: The client's name, typed again to confirm. Case and spacing do not matter.
+      responses:
+        "200":
+          description: What was removed and what was kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Erasure" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/goals:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Clients]
+      summary: A client's goals
+      description: |
+        Active goals first, nearest deadline first, then the achieved and
+        abandoned ones. Progress is not stored and not returned: it is worked
+        out from the measurements, the lifting log and attendance wherever it
+        is shown, so it can never disagree with them.
+      responses:
+        "200":
+          description: Goals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  goals:
+                    type: array
+                    items: { $ref: "#/components/schemas/Goal" }
+
+  /v1/clients/{clientID}/goals/{goalID}:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: goalID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Clients]
+      summary: Create or replace a goal
+      description: |
+        An upsert at the id the device minted: the whole goal, last write
+        wins (ADR 0004). `status` applies only when the goal is new; later
+        it moves through the status endpoint, so an edit cannot reopen a goal
+        another device marked achieved. With `baseline_value` and
+        `target_value` both set, `direction` is taken from them. An id that
+        belongs to another practice is an `id_already_used` conflict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GoalInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Goal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Clients]
+      summary: Remove a goal entered by mistake
+      description: A soft delete, so devices hear about it on their next pull.
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/goals/{goalID}/status:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: goalID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Clients]
+      summary: Mark a goal achieved, abandoned or active again
+      description: |
+        Marking an achieved goal achieved again keeps the first `achieved_at`.
+        Any other status clears it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: "#/components/schemas/GoalStatus" }
+                achieved_at:
+                  type: string
+                  format: date-time
+                  nullable: true
+                  description: When the goal was achieved; defaults to now, and a moment in the future is taken as now.
+                achieved_on:
+                  type: string
+                  format: date
+                  nullable: true
+                  description: A day instead of a moment (stored as midnight UTC); `achieved_at` wins when both are sent.
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Goal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/notes:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Clients]
+      summary: A client's coach notes
+      description: |
+        The trainer's timeline on this client: pinned notes first, then the
+        newest first. Trainer-private; a portal session never reads them.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: Notes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notes:
+                    type: array
+                    items: { $ref: "#/components/schemas/Note" }
+
+  /v1/clients/{clientID}/notes/{noteID}:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: noteID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Clients]
+      summary: Write or replace a note
+      description: |
+        An upsert at the id the device minted: the whole note, last write
+        wins (ADR 0004). A note already removed stays removed and is
+        returned as it was. `session_id` must be a session the client is
+        booked on and `workout_id` one of the client's workouts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NoteInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Note" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Clients]
+      summary: Remove a note
+      description: A soft delete, so devices hear about it on their next pull.
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/injuries:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Clients]
+      summary: A client's injury log
+      description: |
+        Active and recovering injuries first, the most severe first, then the
+        resolved ones as history. Trainer-private.
+      responses:
+        "200":
+          description: Injuries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  injuries:
+                    type: array
+                    items: { $ref: "#/components/schemas/Injury" }
+
+  /v1/clients/{clientID}/injuries/{injuryID}:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: injuryID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Clients]
+      summary: Record or replace an injury
+      description: |
+        An upsert at the id the device minted: the whole injury, last write
+        wins. `status` and `resolved_on` apply only when the injury is new;
+        afterwards status moves through the status endpoint, so a stale edit
+        can neither reopen a resolved injury nor close one that flared up.
+        `avoid_categories` and `avoid_exercise_ids` are stored sorted and
+        without duplicates. Diagnoses and history belong in the encrypted
+        medical notes: `description` is a short coaching note (ADR 0007).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InjuryInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Injury" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Clients]
+      summary: Remove an injury entered by mistake
+      description: A soft delete. A healed injury is resolved instead and stays as history.
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/injuries/{injuryID}/status:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: injuryID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Clients]
+      summary: Mark an injury active, recovering or resolved
+      description: |
+        Resolving keeps the first `resolved_on` if it was already resolved;
+        any other status clears it. A day after today is today, and a day
+        before the injury started is the day it started.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: "#/components/schemas/InjuryStatus" }
+                resolved_on: { type: string, format: date, nullable: true, description: Defaults to today. }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Injury" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /v1/sessions:
     get:
@@ -1064,20 +1565,69 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [name, duration_minutes]
-              properties:
-                name: { type: string }
-                duration_minutes: { type: integer }
-                capacity: { type: integer, default: 1, description: 1 is one-to-one }
-                credit_cost: { type: integer, default: 1 }
+            schema: { $ref: "#/components/schemas/SessionTypeInput" }
       responses:
         "201":
           description: Created
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionType" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/sessions/session-types/{typeID}:
+    parameters:
+      - { name: typeID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Scheduling]
+      summary: Create or replace a session type
+      description: |
+        Last write wins. Sessions already booked keep their times; the length
+        applies to what is booked or moved from now on. The credit cost is
+        read when a session is marked. An archived type stays archived.
+        `409 session_type_exists` when another active type has the name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionTypeInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionType" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [Scheduling]
+      summary: Stop offering a session type
+      description: |
+        Archived, never deleted: booked sessions and offers keep pointing at
+        it. Idempotent. `409 last_session_type` for the only one left.
+      responses:
+        "200":
+          description: Archived
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionType" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/sessions/session-types/{typeID}/restore:
+    parameters:
+      - { name: typeID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Scheduling]
+      summary: Offer an archived session type again
+      responses:
+        "200":
+          description: Active
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionType" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   /v1/credits/clients/{clientID}/balance:
     parameters:
@@ -1208,9 +1758,9 @@ paths:
       tags: [Invoices]
       summary: Void an invoice
       description: |
-        A draft simply goes; an issued invoice gets a reversing journal entry
-        and its package is voided with it. Refused with
-        `invalid_state_transition` once anything has been paid against it or
+        An issued invoice gets a reversing journal entry and its package is
+        voided with it. Refused with `invalid_state_transition` for a draft,
+        which is deleted instead, and once anything has been paid against it or
         any of its credits trained off — clawing back delivered training would
         corrupt both ledgers.
       parameters:
@@ -1316,6 +1866,10 @@ paths:
 
         Paying more than is owed is refused with `overpayment`: a negative
         receivable is not a real position.
+
+        `id` is optional and device-minted. Given, it makes the payment itself
+        idempotent: a payment with that id already on this invoice is
+        answered, not recorded again, whatever the invoice's status now.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -1326,6 +1880,7 @@ paths:
               type: object
               required: [amount_minor, instrument]
               properties:
+                id: { type: string, format: uuid }
                 amount_minor: { type: integer, minimum: 1 }
                 currency: { type: string }
                 instrument: { $ref: "#/components/schemas/PaymentInstrument" }
@@ -1345,6 +1900,165 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
 
+  /v1/invoices/{invoiceID}/payments/{paymentID}/reverse:
+    parameters:
+      - { name: invoiceID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: paymentID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Invoices]
+      summary: Reverse a payment entered in error
+      description: |
+        Payments are append-only. A reversal records a compensating payment
+        (`reverses_id` set, the original's `reversed_by` pointing at it) and
+        reverses the original's journal entry; neither row counts as money
+        received from then on, and the invoice's status follows what remains.
+
+        `id` is optional and device-minted, for the compensating row. A
+        payment already reversed is a `invalid_state_transition` conflict,
+        unless `id` names that very reversal, which is answered as a replay.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string, format: uuid }
+                reason: { type: string }
+      responses:
+        "200":
+          description: Reversed. `payment` is the original, now naming its reversal.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payment: { $ref: "#/components/schemas/Payment" }
+                  invoice: { $ref: "#/components/schemas/Invoice" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/recurring-invoices:
+    get:
+      tags: [Billing]
+      summary: Invoices that repeat
+      parameters:
+        - { name: client_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Soonest first; those that have ended last
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recurring_invoices]
+                properties:
+                  recurring_invoices:
+                    type: array
+                    items: { $ref: "#/components/schemas/RecurringInvoice" }
+    post:
+      tags: [Billing]
+      summary: Set an invoice to repeat
+      description: |
+        At six in the practice's morning on each date the worker writes the
+        draft, or issues it when `auto_issue` is on. One that starts today, or
+        up to a week ago, is made at once. An older start only sets the
+        pattern: nothing is billed for the dates gone by.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecurringInvoiceInput" }
+      responses:
+        "201":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringInvoice" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/recurring-invoices/{recurringID}:
+    parameters:
+      - { name: recurringID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Billing]
+      summary: One repeating invoice
+      responses:
+        "200":
+          description: The repeating invoice
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringInvoice" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Billing]
+      summary: Create or replace a repeating invoice
+      description: |
+        Whole, and the last write wins. The client cannot be changed. A day
+        already billed is never billed again.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecurringInvoiceInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringInvoice" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Billing]
+      summary: Stop it for good
+      description: The invoices it made stay.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/recurring-invoices/{recurringID}/pause:
+    parameters:
+      - { name: recurringID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Billing]
+      summary: Pause it
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "200":
+          description: Paused
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringInvoice" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/recurring-invoices/{recurringID}/resume:
+    parameters:
+      - { name: recurringID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Billing]
+      summary: Start it again
+      description: From the next date on; those missed while paused are not billed.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "200":
+          description: Running
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringInvoice" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/receivables:
     get:
       tags: [Invoices]
@@ -1357,6 +2071,384 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Receivables" }
+
+  # -------------------------------------------------------------------------
+  # Expenses, reports and exports
+  # -------------------------------------------------------------------------
+  /v1/expenses:
+    get:
+      tags: [Expenses]
+      summary: List expenses, newest first
+      description: Voided expenses are included, with `voided_at` set.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: Expenses
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  expenses:
+                    type: array
+                    items: { $ref: "#/components/schemas/Expense" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    post:
+      tags: [Expenses]
+      summary: Record an expense
+      description: |
+        Posts DR the category's expense account, CR cash, bank or wallet by
+        `instrument`. Send a device-minted `id`: the same expense arriving
+        again is answered with the first. A receipt must already be uploaded
+        and confirmed (POST /v1/media/uploads with kind `receipt`).
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExpenseInput" }
+      responses:
+        "201":
+          description: Recorded and posted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Expense" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/expenses/{expenseID}:
+    parameters:
+      - { name: expenseID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Expenses]
+      summary: One expense
+      responses:
+        "200":
+          description: Expense
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Expense" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/expenses/{expenseID}/void:
+    parameters:
+      - { name: expenseID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Expenses]
+      summary: Void an expense entered in error
+      description: |
+        Expenses are never edited. A void posts the reversing entry on the
+        expense's own date, so the month it was wrongly counted in is put
+        right. Voiding one already void changes nothing.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Voided
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Expense" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/expenses/{expenseID}/receipt:
+    parameters:
+      - { name: expenseID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Expenses]
+      summary: Attach, replace or remove an expense's receipt
+      description: A photo needs a connection and an expense does not, so one
+        recorded offline gets its receipt here afterwards. Null removes it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [media_id]
+              properties:
+                media_id: { type: string, format: uuid, nullable: true }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Expense" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/expense-categories:
+    get:
+      tags: [Expenses]
+      summary: What an expense can be filed under
+      description: Each category is an expense account in the ledger.
+      responses:
+        "200":
+          description: Categories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  categories:
+                    type: array
+                    items: { $ref: "#/components/schemas/ExpenseCategory" }
+    post:
+      tags: [Expenses]
+      summary: Add a category of your own
+      description: A name already in use, in any letter case, is a
+        `category_exists` conflict.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string, maxLength: 60 }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpenseCategory" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/reports/profit-and-loss:
+    get:
+      tags: [Reports]
+      summary: What was earned and spent over a period
+      description: |
+        Revenue is what was earned by delivering sessions, not what was
+        invoiced or collected. An account that came to nothing over the period
+        (an expense entered and voided) is left out.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfitAndLoss" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/reports/trial-balance:
+    get:
+      tags: [Reports]
+      summary: Every account's position at a date
+      description: |
+        The accountant's check that the books balance: `balanced` is always
+        true, because the database refuses an entry that does not.
+      parameters:
+        - { name: as_of, in: query, schema: { type: string, format: date }, description: Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrialBalance" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/reports/receivables:
+    get:
+      tags: [Reports]
+      summary: Who owes what, and for how long
+      description: |
+        The aged totals of GET /v1/receivables with the invoices and clients
+        behind them. Invoices are the most overdue first; clients the largest
+        balance first.
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReceivablesDetail" }
+
+  /v1/reports/cash:
+    get:
+      tags: [Reports]
+      summary: Money collected, by month and instrument
+      description: |
+        Net of payments since reversed, which leave the month they were
+        wrongly counted in. Every month of the period is listed. At most ten
+        years.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CashReport" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/reports/overview:
+    get:
+      tags: [Reports]
+      summary: The last few months side by side
+      description: |
+        Oldest first, this month last. `earned`, `expenses` and `collected`
+        are each month's own movement; `outstanding` and `unearned` are where
+        things stood at the end of it.
+      parameters:
+        - { name: months, in: query, schema: { type: integer, default: 6, minimum: 1, maximum: 24 } }
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportsOverview" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/exports/journal.csv:
+    get:
+      tags: [Reports]
+      summary: Every ledger line of a period
+      description: |
+        UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+        the practice's own calendar dates. One row per journal line, with its account. Amounts are given as
+        a decimal in the currency's precision and again in minor units; a
+        correction is its own negative row on the date of what it corrects.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: The file, as an attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/exports/invoices.csv:
+    get:
+      tags: [Reports]
+      summary: Every invoice issued in a period
+      description: |
+        UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+        the practice's own calendar dates. Void invoices are included, so the numbering has no gaps; drafts are not. An invoice with VAT has its
+        net, rate, VAT and the VAT number printed on it; others leave those
+        cells empty. Amounts are given as
+        a decimal in the currency's precision and again in minor units; a
+        correction is its own negative row on the date of what it corrects.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: The file, as an attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/exports/payments.csv:
+    get:
+      tags: [Reports]
+      summary: Payments received in a period
+      description: |
+        UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+        the practice's own calendar dates. Reversals are included. Amounts are given as
+        a decimal in the currency's precision and again in minor units; a
+        correction is its own negative row on the date of what it corrects.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: The file, as an attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/exports/expenses.csv:
+    get:
+      tags: [Reports]
+      summary: Expenses of a period
+      description: |
+        UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+        the practice's own calendar dates. Voids are included. Amounts are given as
+        a decimal in the currency's precision and again in minor units; a
+        correction is its own negative row on the date of what it corrects.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: The file, as an attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/exports/sessions.csv:
+    get:
+      tags: [Reports]
+      summary: Sessions of a period, one row per client
+      description: |
+        UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+        the practice's own calendar dates. Coaching notes are not included. Amounts are given as
+        a decimal in the currency's precision and again in minor units; a
+        correction is its own negative row on the date of what it corrects.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: The file, as an attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/insights:
+    get:
+      tags: [Dashboard]
+      summary: Who might be leaving, and how the practice is doing
+      description: |
+        Everything is worked out when asked for and nothing is stored. Money is
+        the ledger's: a client's revenue is what was recognised on their own
+        journal entries, and the parts add up to the profit and loss total.
+
+        A client is at risk when they are active and have not trained for
+        `inactive_after_days` with nothing booked; or attended a third fewer
+        sessions or worse in the last four weeks than in the four before (three
+        or more); or hold a pack ending within 14 days; or are at or under the
+        practice's low-balance threshold having bought a pack before.
+
+        Retention is the share of clients who trained in one month and again in
+        the next, over the finished months of the period. "Trained" is a
+        session attended or a workout logged.
+      parameters:
+        - { name: months, in: query, schema: { type: integer, minimum: 1, maximum: 24, default: 6 }, description: Calendar months, this one included }
+      responses:
+        "200":
+          description: The insights
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Insights" }
+        "400": { $ref: "#/components/responses/BadRequest" }
 
   /v1/dashboard:
     get:
@@ -1426,6 +2518,9 @@ paths:
     post:
       tags: [Invoices]
       summary: Add a settlement method
+      description: Owner only. An IBAN is checked against its check digits.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1437,6 +2532,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaymentMethod" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/exercises:
     get:
@@ -1579,6 +2676,10 @@ paths:
         Upserts on (workout, exercise, set index). Correcting a mistyped weight
         does not create a second set three, and an outbox replay converges
         rather than accumulating.
+
+        Only live sets hold a place: a set that was deleted and done again is
+        a new set. A `program_exercise_id` that is not in the programme this
+        workout follows is dropped, not refused.
       requestBody:
         required: true
         content:
@@ -1590,6 +2691,80 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SetLog" }
+
+  /v1/workouts/{workoutID}/sets/{setID}:
+    parameters:
+      - { name: workoutID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: setID, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Programming]
+      summary: Remove a set logged by mistake
+      description: |
+        The set leaves the workout, the client's history and their records.
+        Removing one that is already gone succeeds. Other devices receive the
+        row with `deleted_at` set.
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/workouts/{workoutID}/slots/{slotID}/exercise:
+    parameters:
+      - { name: workoutID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: slotID, in: path, required: true, schema: { type: string, format: uuid }, description: The prescription's id }
+    put:
+      tags: [Programming]
+      summary: Swap the exercise performed in a slot, for this workout
+      description: |
+        The prescription (sets, reps, rest) stays, and the programme is not
+        edited. Sets already logged stay on the exercise they were performed
+        with. Naming the prescribed exercise swaps the slot back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exercise_id]
+              properties:
+                exercise_id: { type: string, format: uuid }
+                swapped_from_exercise_id:
+                  type: string
+                  format: uuid
+                  nullable: true
+                  description: The exercise it replaces; read from the programme when absent.
+      responses:
+        "200":
+          description: The slot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkoutExercise" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/workouts/{workoutID}/slots/{slotID}/notes:
+    parameters:
+      - { name: workoutID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: slotID, in: path, required: true, schema: { type: string, format: uuid }, description: "The prescription's id, or the exercise's when it was added on the floor" }
+    put:
+      tags: [Programming]
+      summary: Write the note on one exercise of a workout
+      description: Last write wins; an empty note clears it. It never changes the exercise in the slot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exercise_id, notes]
+              properties:
+                exercise_id: { type: string, format: uuid }
+                notes: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: The slot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkoutExercise" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /v1/workouts/{workoutID}/exercises/{exerciseID}/clone-previous:
     parameters:
@@ -1603,6 +2778,10 @@ paths:
         **not completed**, so the trainer confirms each as it is actually done
         — prefilled numbers that silently counted as performed would put lifts
         in a client's history that never happened. Warm-ups are skipped.
+
+        Sets already in this workout are left alone: with one set done, last
+        time's second and third come in after it. `sets` holds only those
+        added, so a repeated call answers with none.
       responses:
         "201":
           description: Prefilled
@@ -1692,7 +2871,7 @@ paths:
       tags: [Public]
       summary: A shared invoice
       description: |
-        The only unauthenticated surface that carries a practice's data. Serves HTML to a browser and JSON
+        Serves HTML to a browser and JSON
         when `Accept` asks for it.
 
         The payload is deliberately narrow — the bill and how to pay it, and
@@ -1709,6 +2888,179 @@ paths:
               schema: { $ref: "#/components/schemas/PublicInvoice" }
         "404": { description: No such link }
 
+
+  # -------------------------------------------------------------------------
+  # Share links
+  # -------------------------------------------------------------------------
+  /v1/workouts/{workoutID}/share:
+    parameters:
+      - { name: workoutID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Sharing]
+      summary: Mint a link to a workout's recap
+      description: |
+        The recap is taken now and does not change afterwards: a note typed on
+        the workout next week never reaches a page already sent. The trainer's
+        own notes stay out unless `include_notes` asks for them.
+
+        The URL is returned **once**; only the token's hash is stored. Calling
+        again replaces the previous link to the same workout. The link closes
+        after 90 days, when revoked, or when the workout or client is deleted.
+        Trainer only, and only for a completed workout.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message: { type: string, maxLength: 2000, description: The trainer's words to the client }
+                include_notes: { type: boolean, default: false }
+                duration_minutes: { type: integer, minimum: 1, maximum: 1440, nullable: true }
+                units: { $ref: "#/components/schemas/DisplayUnits" }
+      responses:
+        "201":
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewShareLink" }
+        "404": { description: No such workout }
+        "409": { description: "`invalid_state_transition`: the workout is not finished" }
+
+  /v1/clients/{clientID}/progress-report/share:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Sharing]
+      summary: Mint a link to a client's month
+      description: |
+        Attendance, training totals, personal records, goals and how
+        measurements moved, each as it stood at the end of the month (or today,
+        for the month still running), in the practice's time zone. A snapshot,
+        like a recap; the link closes after a year, when revoked, or when the
+        client is deleted. Calling again replaces the previous link to the same
+        month.
+
+        Goals of kind `rehab` are never on the page: that a client is injured
+        is medical.
+
+        Refused for a month that has not started or in which nothing was
+        recorded.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [month]
+              properties:
+                month: { type: string, format: date, description: Any day in the month }
+                message: { type: string, maxLength: 2000 }
+                include_measurements:
+                  type: boolean
+                  default: true
+                  description: Also decides goals on weight, body fat and circumferences.
+                units: { $ref: "#/components/schemas/DisplayUnits" }
+      responses:
+        "201":
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewShareLink" }
+        "404": { description: No such client }
+
+  /v1/clients/{clientID}/share-links:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Sharing]
+      summary: A client's links that still open
+      description: Newest first. A link's address cannot be shown again, because it was never stored.
+      responses:
+        "200":
+          description: Links
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [share_links]
+                properties:
+                  share_links:
+                    type: array
+                    items: { $ref: "#/components/schemas/ShareLink" }
+        "404": { description: No such client }
+
+  /v1/share-links/{linkID}:
+    parameters:
+      - { name: linkID, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Sharing]
+      summary: Close a link
+      description: |
+        The page stops opening at once and its stored copy is erased. Works on
+        a lapsed plan too: a trainer can always take back what they sent.
+      responses:
+        "204": { description: Closed }
+        "404": { description: No open link with that id }
+
+  /public/workouts/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Public]
+      summary: A shared workout recap
+      description: |
+        HTML to a browser, JSON when `Accept` asks for it. A first name and the
+        workout, and nothing else about the client. Revoked, expired and forged
+        tokens are all the same 404. Rate limited per address.
+      security: []
+      responses:
+        "200":
+          description: The recap
+          content:
+            text/html:
+              schema: { type: string }
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkoutRecap" }
+        "404": { description: No such link }
+
+  /public/calendar/{token}.ics:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Public]
+      summary: The practice's calendar, for a calendar app to subscribe to
+      description: |
+        RFC 5545, one VEVENT per session from 30 days ago to 180 days ahead;
+        cancelled ones are kept as `STATUS:CANCELLED`. Read-only. Answers 304
+        to a matching `If-None-Match`.
+      security: []
+      responses:
+        "200":
+          description: The calendar
+          content:
+            text/calendar:
+              schema: { type: string }
+        "304": { description: Unchanged }
+        "404": { description: No such address }
+
+  /public/reports/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Public]
+      summary: A shared progress report
+      description: As the recap above, for a client's month.
+      security: []
+      responses:
+        "200":
+          description: The report
+          content:
+            text/html:
+              schema: { type: string }
+            application/json:
+              schema: { $ref: "#/components/schemas/ProgressReport" }
+        "404": { description: No such link }
 
   # -------------------------------------------------------------------------
   # Clients: tags, readiness, waivers
@@ -1754,6 +3106,8 @@ paths:
     delete:
       tags: [Clients]
       summary: Delete a tag, removing it from every client
+      description: The tag is kept as a removed row (`deleted_at`) so devices
+        hear it is gone, and its name is free for a new tag.
       responses:
         "204": { description: Deleted }
 
@@ -1819,6 +3173,24 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ParQResponse" }
 
+  /v1/clients/{clientID}/parq/{responseID}/clearance:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: responseID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Clients]
+      summary: Record medical clearance for a flagged PAR-Q
+      description: |
+        Stamps `cleared_at`, which clears the "needs clearance" flag on every
+        device at its next pull. Recording it again keeps the first time.
+      responses:
+        "200":
+          description: The questionnaire, cleared
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParQResponse" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/clients/{clientID}/waivers:
     parameters:
       - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
@@ -1845,7 +3217,9 @@ paths:
       tags: [Clients]
       summary: Record a client's signature
       description: The exact text signed is copied onto the signature, so a
-        later revision of the waiver cannot change what was agreed to.
+        later revision of the waiver cannot change what was agreed to. A client
+        signs each waiver version once; a second signature is an
+        `already_signed` conflict.
       requestBody:
         required: true
         content:
@@ -1854,8 +3228,16 @@ paths:
               type: object
               required: [signed_name]
               properties:
-                signed_name: { type: string }
+                signed_name: { type: string, maxLength: 200 }
                 signature_media_id: { type: string, format: uuid, nullable: true }
+                signature_svg:
+                  type: string
+                  nullable: true
+                  maxLength: 32768
+                  description: |
+                    A signature drawn on the device, as SVG path data (M, L, Q,
+                    C, Z and numbers only). Kept on the server as evidence and
+                    never sent to devices; signatures report only `drawn`.
       responses:
         "201":
           description: Signed
@@ -1977,6 +3359,9 @@ paths:
     delete:
       tags: [Media]
       summary: Delete an object and its bytes
+      description: |
+        A progress photo's row goes with it. The practice's logo is refused:
+        it is changed through PUT /v1/settings/logo.
       responses:
         "204": { description: Deleted }
 
@@ -2114,12 +3499,33 @@ paths:
   /v1/payment-methods/{methodID}:
     parameters:
       - { name: methodID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Invoices]
+      summary: Create or replace a payment method
+      description: |
+        Owner only. Last write wins, and an archived method stays as it was.
+        Invoices already issued keep the instructions they printed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentMethod" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentMethod" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       tags: [Invoices]
       summary: Archive a payment method
-      description: Invoices already issued keep the instructions they printed.
+      description: Owner only. Invoices already issued keep the instructions they printed.
       responses:
         "204": { description: Archived }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   # -------------------------------------------------------------------------
   # Programming
@@ -2330,16 +3736,16 @@ components:
   responses:
     Forbidden:
       description: |
-        Not allowed. `feature_not_in_plan` (meta: `feature`, `plan`) and
-        `plan_limit_reached` (meta: `limit`, `max`, `plan`) are the ones the
-        app answers with an upgrade prompt.
+        Not allowed: the caller's role or kind may not do this. The single
+        plan gates nothing, so no plan refusal is a 403.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorEnvelope" }
     PaymentRequired:
       description: |
-        `subscription_inactive`: the trial or plan has lapsed and the account
-        is read-only until it is renewed. The app's outbox keeps its
+        `subscription_inactive`: only where `PLAN_ENFORCEMENT` is on, the
+        trial or plan has lapsed and the account is read-only until it is
+        renewed. The app's outbox keeps its
         operations waiting rather than marking them refused.
       content:
         application/json:
@@ -2539,12 +3945,16 @@ components:
         overdue_invoice: { type: boolean }
         inactive_client: { type: boolean }
         programme_ending: { type: boolean }
-        inactive_after_days: { type: integer }
+        inactive_after_days: { type: integer, minimum: 0, maximum: 365, description: "Days without training before a client counts as inactive; 0 means 21" }
 
     Settings:
       type: object
       properties:
         business_name: { type: string }
+        logo_media_id:
+          type: [string, "null"]
+          format: uuid
+          description: Printed on invoices. Changed through PUT /v1/settings/logo.
         currency: { type: string }
         currency_locked: { type: boolean, description: True once money has been recorded }
         timezone: { type: string, examples: [Asia/Dubai] }
@@ -2561,6 +3971,19 @@ components:
         allow_overdraft: { type: boolean }
         no_show_is_billable: { type: boolean }
         low_balance_threshold: { type: integer }
+        invoice_due_days:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 365
+          description: Days to pay when an invoice names no due date. Null, none is set.
+        invoice_note:
+          type: string
+          maxLength: 1000
+          description: Printed under the payment details of invoices issued from now on.
+        cancellation_policy:
+          type: string
+          maxLength: 2000
+          description: The practice's own words, printed on invoices issued from now on.
         vat_registered: { type: boolean }
         trn: { type: [string, "null"], description: Tax registration number, 15 digits }
         vat_rate_bp: { type: integer, description: "Basis points: 500 is 5%" }
@@ -2583,12 +4006,28 @@ components:
         week_start: { type: integer, minimum: 0, maximum: 6 }
         working_hours: { $ref: "#/components/schemas/WorkingHours" }
         targets: { $ref: "#/components/schemas/Targets" }
-        automations: { $ref: "#/components/schemas/Automations" }
+        automations:
+          description: Merged with what is stored; one left out is unchanged.
+          allOf:
+            - $ref: "#/components/schemas/Automations"
         session_timeout_days: { type: integer, minimum: 1, maximum: 365 }
         buffer_minutes: { type: integer, minimum: 0, maximum: 240 }
         allow_overdraft: { type: boolean }
         no_show_is_billable: { type: boolean }
         low_balance_threshold: { type: integer, minimum: 0, maximum: 100 }
+        invoice_due_days:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 365
+          description: Null clears it; leaving it out changes nothing.
+        invoice_note:
+          type: string
+          maxLength: 1000
+          description: Printed under the payment details of invoices issued from now on.
+        cancellation_policy:
+          type: string
+          maxLength: 2000
+          description: The practice's own words, printed on invoices issued from now on.
         vat_registered: { type: boolean, description: Needs a TRN }
         trn:
           type: string
@@ -2599,32 +4038,28 @@ components:
 
     Subscription:
       type: object
+      required: [plan, status, cancel_at_period_end, enforced, lapsed]
       properties:
-        plan: { type: string, enum: [trial, starter, pro] }
-        effective_plan:
+        plan:
           type: string
-          enum: [starter, pro]
-          description: Whose entitlements apply — Pro during a trial.
+          enum: [trial, pro]
+          description: Both are the same, whole product; the plan records
+            whether the practice is trying it or paying for it.
         status: { type: string, enum: [active, past_due, cancelled] }
         trial_ends_at: { type: [string, "null"], format: date-time }
-        trial_days_left: { type: [integer, "null"] }
+        trial_days_left:
+          type: [integer, "null"]
+          description: Whole days left, rounded up. Null unless on trial and
+            `enforced`, so an app shows no countdown to a lock that never comes.
         renews_on: { type: [string, "null"], format: date }
         cancel_at_period_end: { type: boolean }
-        lapsed: { type: boolean, description: Read-only until renewed }
-        features:
-          type: array
-          items: { type: string, enum: [shop, analytics, insights, automations] }
-        limits:
-          type: object
-          description: Caps by resource; a resource absent here is unlimited.
-          properties:
-            active_clients: { type: integer }
-            locations: { type: integer }
-        usage:
-          type: object
-          properties:
-            active_clients: { type: integer }
-            locations: { type: integer }
+        enforced:
+          type: boolean
+          description: Whether this deployment makes a lapsed plan read-only
+            (`PLAN_ENFORCEMENT`). Off until the plan can be bought in the app.
+        lapsed:
+          type: boolean
+          description: Read-only until renewed. Never true unless `enforced`.
 
     SignupRequest:
       type: object
@@ -2681,11 +4116,152 @@ components:
         - attendance.mark
         - workout.start
         - workout.log_set
+        - workout.delete_set
+        - workout.swap_exercise
+        - workout.note_exercise
         - workout.complete
         - payment.record
+        - payment.reverse
+        - expense.record
+        - expense.void
+        - recurring_invoice.save
+        - recurring_invoice.pause
+        - recurring_invoice.delete
         - client.create
         - client.update
         - biometrics.record
+        - biometrics.delete
+        - goal.save
+        - goal.status
+        - note.save
+        - note.delete
+        - injury.save
+        - injury.status
+        - parq.submit
+        - parq.clear
+        - waiver.publish
+        - waiver.sign
+        - tag.save
+        - tag.delete
+        - client.set_tags
+        - session.book
+        - session.reschedule
+        - session.cancel
+        - session_type.save
+        - session_type.archive
+        - payment_method.save
+        - payment_method.archive
+        - program.save
+        - program.assign
+      description: |
+        session.book carries `id` and `attendee_ids` (one per `client_ids`
+        entry) minted by the device, so a session booked offline can be
+        marked offline in the same batch. A clash with an existing booking,
+        including the tenant's buffer, is a `scheduling_conflict` conflict.
+
+        session.reschedule takes `session_id` and `starts_at`; session.cancel
+        takes `session_id` and is idempotent — re-cancelling succeeds.
+
+        payment.record takes `invoice_id`, `amount_minor`, `currency`,
+        `instrument`, `received_on`, `reference`, `notes` and an optional
+        device-minted `id` for the payment. payment.reverse takes
+        `payment_id`, `reason` and an optional device-minted `id` for the
+        compensating row (see POST /v1/invoices/{invoiceID}/payments/{paymentID}/reverse).
+
+        biometrics.delete takes `id` and `client_id`, and is idempotent.
+
+        expense.record carries a whole expense (`ExpenseInput`) with its
+        device-minted `id` and its `spent_on`, both required here, and posts
+        as POST /v1/expenses does. expense.void takes `expense_id` and an
+        optional `reason`, and is idempotent.
+
+        attendance.mark on an attendee of a cancelled session is a
+        `session_cancelled` conflict.
+
+        program.save carries a programme document in the shape of the
+        `programs` sync row's `structure` (blocks → days → prescriptions,
+        every level with a device-minted `id`) plus `name`, `description`,
+        `is_template`, `archived` and `removed_ids`: the block, day and
+        prescription ids the device deleted since it last saved or pulled
+        the programme. Exactly those are removed, and anything else the
+        server holds that the document does not mention (another device's
+        additions, or a structure this device never pulled) is kept. Without
+        `removed_ids` the document is taken as whole and rows it omits are
+        removed, except that an empty document over a programme that has
+        blocks is a `stale_program` conflict. Workouts logged against a
+        removed day keep their history with the reference cleared. An id
+        belonging to another programme is an `id_already_used` conflict.
+
+        program.assign takes `id`, `program_id`, `client_id` and `starts_on`,
+        and completes whatever programme the client was following.
+
+        goal.save carries a whole goal (`GoalInput`) with its device-minted
+        `id` and `client_id`; it is the same upsert as
+        PUT /v1/clients/{clientID}/goals/{goalID}, last write wins.
+        goal.status takes `goal_id`, `status` and an optional `achieved_at`
+        (or `achieved_on`, a day); with neither, the goal is achieved at the
+        operation's `queued_at`, when the trainer marked it. A goal.save with
+        `deleted: true`, or any goal.save of a goal already removed, only
+        removes it: a removed goal never comes back.
+
+        note.save carries a whole note (`NoteInput`) with its device-minted
+        `id` and `client_id`, as PUT /v1/clients/{clientID}/notes/{noteID};
+        without `noted_at` a new note is dated at the operation's `queued_at`
+        and an edited one keeps its date, and a moment ahead of the server's clock is now. The author is the trainer
+        who pushed it. note.delete takes `note_id` and is idempotent.
+
+        injury.save carries a whole injury (`InjuryInput`) with its
+        device-minted `id` and `client_id`, as
+        PUT /v1/clients/{clientID}/injuries/{injuryID}; with `deleted: true`,
+        or for an injury already removed, it only removes it. injury.status
+        takes `injury_id`, `status` and an optional `resolved_on` (default:
+        the day of `queued_at`).
+
+        recurring_invoice.save carries a whole repeating invoice
+        (`RecurringInvoiceInput`) with its device-minted `id`, as
+        PUT /v1/recurring-invoices/{recurringID}. recurring_invoice.pause
+        takes `id` and `paused`; recurring_invoice.delete takes `id`.
+
+        client.create takes the device-minted `id`, `full_name` and any of
+        `email`, `phone`, `date_of_birth`, `status`, `emergency_contact_name`,
+        `emergency_contact_phone`, `allow_overdraft`, `default_rate_minor`,
+        `notes`, `language` and `tag_ids`. Medical notes never travel through sync
+        (ADR 0003). client.update takes `client_id` and only the fields that
+        changed, as PATCH /v1/clients/{clientID} does: a field left out is left
+        alone and `null` clears it, except that `null` for `full_name`,
+        `status` or `notes` leaves them alone (older apps send it to mean "not
+        this one"). Archiving and pausing a client are edits of `status`.
+
+        parq.submit takes the device-minted `id`, `client_id`, `answers` (all
+        seven questions, `question` and `yes` only — follow-up detail is
+        medical free text and is not accepted offline) and an optional
+        `completed_at`, defaulting to `queued_at`. `requires_clearance` is
+        derived on the server. parq.clear takes `response_id`, `client_id`
+        and an optional `cleared_at` (default `queued_at`); clearing twice
+        keeps the first moment. A moment ahead of the server's clock is now.
+
+        waiver.publish takes the device-minted `id`, `title` and `body`, as
+        POST /v1/waivers: a title already in use becomes its next version and
+        retires the old one. waiver.sign takes the device-minted `id`,
+        `waiver_id`, `client_id`, `signed_name`, an optional `signature_svg`
+        (SVG path data — M, L, Q, C, Z and numbers — at most 32 KB) and an
+        optional `signed_at` (default `queued_at`). The waiver's text is
+        copied onto the signature on the server. A client who already signed
+        that waiver on another device is answered with the first signature.
+
+        session_type.save takes a device-minted `id` and the fields of
+        SessionTypeInput, as PUT /v1/sessions/session-types/{typeID};
+        session_type.archive takes `session_type_id` and `archived` (false
+        puts it back). payment_method.save takes a device-minted `id` and a
+        whole PaymentMethod, as PUT /v1/payment-methods/{methodID};
+        payment_method.archive takes `payment_method_id`. Both are idempotent,
+        and the payment method ones are the owner's alone.
+
+        tag.save takes the device-minted `id`, `name` and `colour`, and
+        creates or renames the tag (last write wins; a name already used is a
+        `tag_exists` conflict, and a save of a removed tag changes nothing).
+        tag.delete takes `tag_id` and is idempotent. client.set_tags takes
+        `client_id` and the whole set of `tag_ids`.
 
     PushResult:
       type: object
@@ -2716,6 +4292,14 @@ components:
       type: string
       enum: [lead, active, paused, archived]
 
+    ClientLanguage:
+      type: string
+      nullable: true
+      enum: [en, ar, null]
+      description: |
+        What the client reads: the invoice, recap and report pages opened from
+        a link are in it. Null follows the practice.
+
     Client:
       type: object
       properties:
@@ -2734,6 +4318,7 @@ components:
         allow_overdraft: { type: boolean, nullable: true }
         default_rate_minor: { type: integer, nullable: true }
         notes: { type: string }
+        language: { $ref: "#/components/schemas/ClientLanguage" }
         tags:
           type: array
           items: { $ref: "#/components/schemas/Tag" }
@@ -2753,6 +4338,7 @@ components:
         allow_overdraft: { type: boolean, nullable: true }
         default_rate_minor: { type: integer, nullable: true }
         notes: { type: string }
+        language: { $ref: "#/components/schemas/ClientLanguage" }
         tag_ids:
           type: array
           items: { type: string, format: uuid }
@@ -2763,6 +4349,190 @@ components:
         id: { type: string, format: uuid }
         name: { type: string }
         colour: { type: string, nullable: true }
+
+    GoalKind:
+      type: string
+      enum: [lose_weight, gain_muscle, get_stronger, endurance, mobility, rehab,
+             general_health, sport_performance, custom]
+
+    GoalMetric:
+      type: string
+      enum: [body_weight, body_fat, lift_1rm, sessions_per_week, circumference,
+             distance_time, custom]
+      description: |
+        Decides the unit of every value on the goal: body_weight and lift_1rm
+        in grams (lift_1rm is estimated one-rep max on `exercise_id`),
+        body_fat in basis points (1550 is 15.50%), sessions_per_week as a
+        count, circumference in millimetres at `site`, distance_time in
+        seconds over `distance_metres`, custom in whole `custom_unit`s.
+
+    GoalStatus:
+      type: string
+      enum: [active, achieved, abandoned]
+
+    GoalInput:
+      type: object
+      required: [kind, metric, title]
+      properties:
+        kind: { $ref: "#/components/schemas/GoalKind" }
+        metric: { $ref: "#/components/schemas/GoalMetric" }
+        direction:
+          type: string
+          enum: [increase, decrease]
+          description: Which way is better. Inferred from the baseline and target when both are set.
+        title: { type: string, maxLength: 200 }
+        exercise_id: { type: string, format: uuid, nullable: true, description: Required for lift_1rm. }
+        site: { type: string, nullable: true, description: Required for circumference. }
+        distance_metres: { type: integer, nullable: true, description: Required for distance_time. }
+        custom_unit: { type: string }
+        baseline_value: { type: integer, nullable: true }
+        target_value: { type: integer, nullable: true }
+        current_value:
+          type: integer
+          nullable: true
+          description: |
+            The latest value, for a measure nothing else records (a run time,
+            a custom target). Measured goals leave it null; their progress
+            comes from the measurements, the log and attendance.
+        current_on: { type: string, format: date, nullable: true }
+        starts_on: { type: string, format: date, description: Defaults to today. }
+        target_date: { type: string, format: date, nullable: true }
+        status: { $ref: "#/components/schemas/GoalStatus" }
+        notes: { type: string }
+        deleted: { type: boolean, description: Removes the goal (a soft delete). }
+
+    Goal:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/GoalKind" }
+        metric: { $ref: "#/components/schemas/GoalMetric" }
+        direction: { type: string, enum: [increase, decrease] }
+        title: { type: string }
+        exercise_id: { type: string, format: uuid, nullable: true }
+        site: { type: string, nullable: true }
+        distance_metres: { type: integer, nullable: true }
+        custom_unit: { type: string }
+        baseline_value: { type: integer, nullable: true }
+        target_value: { type: integer, nullable: true }
+        current_value: { type: integer, nullable: true }
+        current_on: { type: string, format: date, nullable: true }
+        starts_on: { type: string, format: date }
+        target_date: { type: string, format: date, nullable: true }
+        status: { $ref: "#/components/schemas/GoalStatus" }
+        achieved_at: { type: string, format: date-time, nullable: true }
+        notes: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        server_seq: { type: integer, format: int64 }
+
+    NoteKind:
+      type: string
+      enum: [note, check_in, session]
+
+    NoteInput:
+      type: object
+      required: [body]
+      properties:
+        kind: { $ref: "#/components/schemas/NoteKind" }
+        body: { type: string, maxLength: 10000 }
+        pinned: { type: boolean }
+        session_id: { type: string, format: uuid, nullable: true }
+        workout_id: { type: string, format: uuid, nullable: true }
+        noted_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the trainer wrote it. Defaults to now for a new note and to the moment it already has for an edit; a moment in the future is now.
+
+    Note:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/NoteKind" }
+        body: { type: string }
+        pinned: { type: boolean }
+        session_id: { type: string, format: uuid, nullable: true }
+        workout_id: { type: string, format: uuid, nullable: true }
+        author_id: { type: string, format: uuid, nullable: true }
+        noted_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        server_seq: { type: integer, format: int64 }
+
+    InjuryStatus:
+      type: string
+      enum: [active, recovering, resolved]
+
+    BodyArea:
+      type: string
+      enum: [neck, shoulder, upper_back, lower_back, chest, elbow, wrist_hand, abdomen,
+             hip, groin, hamstring, quadriceps, knee, calf, ankle_foot, other]
+
+    InjuryInput:
+      type: object
+      required: [body_area, title]
+      properties:
+        body_area: { $ref: "#/components/schemas/BodyArea" }
+        side: { type: string, enum: [left, right, both, none], default: none }
+        title: { type: string, maxLength: 120 }
+        description:
+          type: string
+          maxLength: 1000
+          description: A short coaching note. Diagnoses and history belong in the encrypted medical notes.
+        severity: { type: integer, minimum: 1, maximum: 3, default: 1, description: 1 mild, 2 moderate, 3 severe. }
+        status: { $ref: "#/components/schemas/InjuryStatus" }
+        avoid_categories:
+          type: array
+          items: { $ref: "#/components/schemas/ExerciseCategory" }
+          description: Movement patterns to keep away from.
+        avoid_exercise_ids:
+          type: array
+          items: { type: string, format: uuid }
+          maxItems: 100
+          description: Named exercises to avoid, from the practice's library.
+        onset_on: { type: string, format: date, nullable: true, description: "The trainer's own calendar day; not after today in any time zone." }
+        resolved_on: { type: string, format: date, nullable: true, description: For a new injury entered as resolved. }
+        deleted: { type: boolean, description: Removes the injury (a soft delete). }
+
+    Injury:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        body_area: { $ref: "#/components/schemas/BodyArea" }
+        side: { type: string, enum: [left, right, both, none] }
+        title: { type: string }
+        description: { type: string }
+        severity: { type: integer }
+        status: { $ref: "#/components/schemas/InjuryStatus" }
+        avoid_categories: { type: array, items: { $ref: "#/components/schemas/ExerciseCategory" } }
+        avoid_exercise_ids: { type: array, items: { type: string, format: uuid } }
+        onset_on: { type: string, format: date, nullable: true }
+        resolved_on: { type: string, format: date, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        server_seq: { type: integer, format: int64 }
+
+    Contraindication:
+      type: object
+      description: |
+        A prescription that a client's active or recovering injury says to
+        avoid. A warning, never a refusal.
+      properties:
+        prescription_id: { type: string, format: uuid }
+        exercise_id: { type: string, format: uuid }
+        exercise_name: { type: string }
+        category: { $ref: "#/components/schemas/ExerciseCategory" }
+        day_id: { type: string, format: uuid }
+        day_name: { type: string }
+        injury_id: { type: string, format: uuid }
+        injury_title: { type: string }
+        body_area: { $ref: "#/components/schemas/BodyArea" }
+        severity: { type: integer }
+        reason: { type: string, enum: [pattern, exercise], description: "exercise when the injury names it, else pattern." }
 
     BiometricEntry:
       type: object
@@ -2778,8 +4548,60 @@ components:
         circumferences:
           type: object
           additionalProperties: { type: integer }
-          description: Millimetres, keyed by site.
+          description: |
+            Millimetres (1 to 3000), keyed by site: `waist`, `hips`, `chest`,
+            `arm`, `thigh`, or a place of the trainer's own ("left calf"),
+            stored in lower case.
         notes: { type: string }
+
+    PhotoPose:
+      type: string
+      enum: [front, side, back]
+
+    ProgressPhoto:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        media_id: { type: string, format: uuid }
+        pose: { $ref: "#/components/schemas/PhotoPose" }
+        taken_on: { type: string, format: date }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Erasure:
+      type: object
+      required: [client_id, erased_at, removed, kept]
+      properties:
+        client_id: { type: string, format: uuid }
+        erased_at: { type: string, format: date-time }
+        removed:
+          type: object
+          required: [files, photos, measurements, workouts, programs, goals, notes, injuries, health_answers, signatures, shared_pages, draft_invoices, bookings]
+          properties:
+            files: { type: integer }
+            photos: { type: integer }
+            measurements: { type: integer }
+            workouts: { type: integer }
+            programs: { type: integer }
+            goals: { type: integer }
+            notes: { type: integer }
+            injuries: { type: integer }
+            health_answers: { type: integer }
+            signatures: { type: integer }
+            shared_pages: { type: integer }
+            draft_invoices: { type: integer }
+            bookings: { type: integer, description: Sessions not yet marked that were cancelled }
+        kept:
+          type: object
+          required: [invoices, open_invoices, payments, packages, unused_credits, sessions]
+          properties:
+            invoices: { type: integer }
+            open_invoices: { type: integer, description: Of those, not fully paid }
+            payments: { type: integer }
+            packages: { type: integer }
+            unused_credits: { type: integer }
+            sessions: { type: integer, description: Sessions already marked }
 
     BiometricInput:
       type: object
@@ -2789,7 +4611,8 @@ components:
         body_fat_bp: { type: integer, nullable: true }
         circumferences:
           type: object
-          additionalProperties: { type: integer }
+          additionalProperties: { type: integer, minimum: 1, maximum: 3000 }
+          maxProperties: 30
         notes: { type: string }
 
     SessionType:
@@ -2801,6 +4624,20 @@ components:
         capacity: { type: integer }
         credit_cost: { type: integer }
         colour: { type: string, nullable: true }
+        archived_at:
+          type: [string, "null"]
+          format: date-time
+          description: Set once it is no longer offered; absent while it is.
+
+    SessionTypeInput:
+      type: object
+      required: [name, duration_minutes]
+      properties:
+        name: { type: string }
+        duration_minutes: { type: integer, minimum: 1, maximum: 600 }
+        capacity: { type: integer, default: 1, maximum: 50, description: 1 is one-to-one }
+        credit_cost: { type: integer, minimum: 0, description: "Credits a session costs each client; 0 is free" }
+        colour: { type: [string, "null"], pattern: "^#[0-9A-Fa-f]{6}$", examples: ["#0E7C86"] }
 
     Session_:
       type: object
@@ -2907,6 +4744,178 @@ components:
       type: string
       enum: [draft, issued, partially_paid, settled, void]
 
+    InvoiceNet:
+      type: integer
+      format: int64
+      description: |
+        The amount without VAT. Present, with the VAT, only on an invoice
+        issued while the practice was registered for VAT. Prices include VAT,
+        so each line's VAT is its amount x rate / (1 + rate), rounded half up
+        to the minor unit, and the invoice's is the sum of its lines'.
+
+    RecurringLine:
+      type: object
+      required: [kind, description, quantity, unit_price_minor]
+      properties:
+        kind: { type: string, enum: [package, service] }
+        description: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        unit_price_minor: { type: integer, format: int64, minimum: 0 }
+        package_credits: { type: integer }
+        credits_expire_days: { type: integer, minimum: 1, maximum: 3650, description: "Counted from the day each invoice is issued" }
+
+    RecurringInvoiceInput:
+      type: object
+      required: [client_id, lines, cadence, starts_on]
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        lines:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/RecurringLine" }
+        notes: { type: string }
+        cadence: { type: string, enum: [weekly, monthly] }
+        every: { type: integer, minimum: 1, maximum: 12, default: 1 }
+        starts_on: { type: string, format: date, description: "The first date, which sets the day of every later one. The 31st is the last day of a shorter month." }
+        ends_on: { type: [string, "null"], format: date }
+        auto_issue: { type: boolean, default: false, description: Issue it, rather than leave a draft }
+        due_days: { type: [integer, "null"], minimum: 0, maximum: 365, description: "Counted from the day each invoice is issued. Null follows the practice's invoice_due_days"}
+        payment_method_id: { type: [string, "null"], format: uuid }
+
+    RecurringInvoice:
+      type: object
+      required: [id, client_id, currency, lines, total_minor, notes, cadence, every, starts_on, ends_on,
+                 next_run_on, last_run_on, auto_issue, due_days, payment_method_id, paused_at, problem,
+                 created_at, updated_at, server_seq]
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        currency: { type: string }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/RecurringLine" }
+        total_minor: { type: integer, format: int64 }
+        notes: { type: string }
+        cadence: { type: string, enum: [weekly, monthly] }
+        every: { type: integer }
+        starts_on: { type: string, format: date }
+        ends_on: { type: [string, "null"], format: date }
+        next_run_on: { type: [string, "null"], format: date, description: Null when there are no more to come }
+        last_run_on: { type: [string, "null"], format: date }
+        auto_issue: { type: boolean }
+        due_days: { type: [integer, "null"] }
+        payment_method_id: { type: [string, "null"], format: uuid }
+        paused_at: { type: [string, "null"], format: date-time }
+        problem:
+          type: [string, "null"]
+          enum: [client_inactive, plan_lapsed, left_as_draft, null]
+          description: |
+            Why the last date did not go as planned: the client was not active,
+            so it was paused; the practice's plan had lapsed, so it was not
+            billed; or it could not be issued, so the draft is waiting.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        server_seq: { type: integer, format: int64 }
+
+    CalendarFeed:
+      type: object
+      required: [active, include_client_names, created_at]
+      properties:
+        active: { type: boolean }
+        include_client_names: { type: boolean }
+        created_at: { type: [string, "null"], format: date-time }
+        url: { type: string, format: uri, description: Only in the answer to making it }
+
+    AtRiskClient:
+      type: object
+      required: [client_id, client_name, reasons]
+      properties:
+        client_id: { type: string, format: uuid }
+        client_name: { type: string }
+        reasons:
+          type: array
+          items:
+            type: object
+            required: [kind]
+            properties:
+              kind: { type: string, enum: [inactive, falling_attendance, pack_expiring, low_credits] }
+              days: { type: integer, description: "Since they last trained, or until the pack ends" }
+              credits: { type: integer }
+              recent: { type: integer, description: Sessions attended in the last four weeks }
+              previous: { type: integer, description: And in the four before them }
+
+    Insights:
+      type: object
+      required: [from, to, currency, inactive_after_days, at_risk, months, retention, lifetime, attendance, busiest_hours, revenue]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        currency: { type: string }
+        inactive_after_days: { type: integer }
+        at_risk:
+          type: array
+          items: { $ref: "#/components/schemas/AtRiskClient" }
+        months:
+          type: array
+          items:
+            type: object
+            required: [month, clients, returned, previous]
+            properties:
+              month: { type: string, format: date }
+              clients: { type: integer, description: Trained at least once in it }
+              returned: { type: integer, description: Of those, who had trained the month before }
+              previous: { type: integer, description: Trained the month before }
+        retention:
+          type: object
+          required: [rate, returned, of]
+          properties:
+            rate: { type: [number, "null"], description: 0 to 1 }
+            returned: { type: integer }
+            of: { type: integer }
+        lifetime:
+          type: object
+          required: [average_days, clients]
+          description: First to last day trained. Clients still training count as far as they have got.
+          properties:
+            average_days: { type: [integer, "null"] }
+            clients: { type: integer }
+        attendance:
+          type: object
+          required: [completed, no_shows, late_cancels, no_show_rate, late_cancel_rate]
+          properties:
+            completed: { type: integer }
+            no_shows: { type: integer }
+            late_cancels: { type: integer }
+            no_show_rate: { type: [number, "null"] }
+            late_cancel_rate: { type: [number, "null"] }
+        busiest_hours:
+          type: array
+          description: Busiest first, on the practice's own clock
+          items:
+            type: object
+            required: [weekday, hour, sessions]
+            properties:
+              weekday: { type: integer, description: 0 is Sunday }
+              hour: { type: integer }
+              sessions: { type: integer }
+        revenue:
+          type: object
+          required: [total_minor, unattributed_minor, per_client_minor, clients]
+          properties:
+            total_minor: { type: integer, format: int64 }
+            unattributed_minor: { type: integer, format: int64, description: Revenue no client's record explains }
+            per_client_minor: { type: [integer, "null"], format: int64 }
+            clients:
+              type: array
+              items:
+                type: object
+                required: [client_id, client_name, revenue_minor]
+                properties:
+                  client_id: { type: string, format: uuid }
+                  client_name: { type: string }
+                  revenue_minor: { type: integer, format: int64 }
+
     Invoice:
       type: object
       properties:
@@ -2916,7 +4925,12 @@ components:
         number: { type: string, nullable: true, description: Assigned at issue; gap-free }
         status: { $ref: "#/components/schemas/InvoiceStatus" }
         currency: { type: string }
-        total_minor: { type: integer, format: int64 }
+        total_minor: { type: integer, format: int64, description: What the client pays, VAT included }
+        net_minor: { $ref: "#/components/schemas/InvoiceNet" }
+        vat_minor: { type: integer, format: int64, description: Held for the tax authority; never counted as revenue }
+        vat_rate_bp: { type: integer, description: The rate in basis points as it stood at issue }
+        vat_number: { type: string, description: The practice's VAT number as it stood at issue }
+        recurring_invoice_id: { type: string, format: uuid, description: The repeating invoice that made it }
         paid_minor: { type: integer, format: int64 }
         balance_minor: { type: integer, format: int64 }
         issue_date: { type: string, format: date, nullable: true }
@@ -2952,7 +4966,12 @@ components:
         reference:
           type: string
           description: What the client should write on the transfer — the invoice number.
-        note: { type: string }
+        note:
+          type: string
+          description: The practice's `invoice_note` as it stood on the day of issue.
+        cancellation_policy:
+          type: string
+          description: The practice's policy as it stood on the day of issue.
 
     InvoiceLine:
       type: object
@@ -2969,6 +4988,8 @@ components:
         quantity: { type: integer }
         unit_price_minor: { type: integer, format: int64 }
         amount_minor: { type: integer, format: int64 }
+        net_minor: { $ref: "#/components/schemas/InvoiceNet" }
+        vat_minor: { type: integer, format: int64 }
         package_credits: { type: integer, nullable: true }
         credits_expire_on: { type: string, format: date, nullable: true }
         sort_order: { type: integer }
@@ -3060,6 +5081,20 @@ components:
         received_on: { type: string, format: date }
         reference: { type: string }
         notes: { type: string }
+        journal_entry_id: { type: string, format: uuid, nullable: true }
+        reversed_by:
+          type: string
+          format: uuid
+          nullable: true
+          description: The compensating payment that reversed this one.
+        reverses_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            Set on a compensating payment: the payment it reverses. Neither a
+            reversed payment nor its reversal counts as money received.
+        server_seq: { type: integer, format: int64 }
 
     PaymentMethod:
       type: object
@@ -3084,6 +5119,7 @@ components:
             handle: { type: string, description: A P2P tag or link }
         instructions: { type: string }
         is_default: { type: boolean }
+        sort_order: { type: integer }
 
     Receivables:
       type: object
@@ -3104,6 +5140,170 @@ components:
               amount_minor: { type: integer, format: int64 }
               invoice_count: { type: integer }
 
+    Expense:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        spent_on: { type: string, format: date }
+        amount_minor: { type: integer, format: int64 }
+        currency: { type: string }
+        category: { type: string, description: The `slug` of an ExpenseCategory. }
+        instrument: { $ref: "#/components/schemas/PaymentInstrument" }
+        vendor: { type: string }
+        notes: { type: string }
+        receipt_media_id: { type: string, format: uuid, nullable: true }
+        journal_entry_id: { type: string, format: uuid }
+        voided_at: { type: string, format: date-time, nullable: true }
+        void_reason: { type: string }
+        void_entry_id: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        server_seq: { type: integer, format: int64 }
+
+    ExpenseInput:
+      type: object
+      required: [amount_minor, category, instrument]
+      properties:
+        id: { type: string, format: uuid }
+        spent_on:
+          type: string
+          format: date
+          description: Defaults to the practice's today. Not in the future.
+        amount_minor: { type: integer, format: int64, minimum: 1 }
+        currency: { type: string, description: The practice's currency, and the default. }
+        category: { type: string }
+        instrument: { $ref: "#/components/schemas/PaymentInstrument" }
+        vendor: { type: string, maxLength: 200 }
+        notes: { type: string, maxLength: 2000 }
+        receipt_media_id: { type: string, format: uuid, nullable: true }
+
+    ExpenseCategory:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string, examples: ["expense_floor_rent"] }
+        code: { type: string, examples: ["5000"] }
+        name: { type: string }
+        is_system: { type: boolean, description: One every practice starts with. }
+        archived_at: { type: string, format: date-time, nullable: true }
+        server_seq: { type: integer, format: int64 }
+
+    AccountBalance:
+      type: object
+      properties:
+        account_id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [asset, liability, equity, revenue, expense] }
+        slug: { type: string }
+        debits_minor: { type: integer, format: int64 }
+        credits_minor: { type: integer, format: int64 }
+        balance_minor:
+          type: integer
+          format: int64
+          description: Signed so that positive means more of what the account is for.
+
+    ProfitAndLoss:
+      type: object
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        currency: { type: string }
+        revenue:
+          type: array
+          items: { $ref: "#/components/schemas/AccountBalance" }
+        expenses:
+          type: array
+          items: { $ref: "#/components/schemas/AccountBalance" }
+        gross_revenue_minor: { type: integer, format: int64 }
+        operating_expenses_minor: { type: integer, format: int64 }
+        net_profit_minor: { type: integer, format: int64 }
+
+    TrialBalance:
+      type: object
+      properties:
+        as_of: { type: string, format: date }
+        currency: { type: string }
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/AccountBalance" }
+        total_debits_minor: { type: integer, format: int64 }
+        total_credits_minor: { type: integer, format: int64 }
+        balanced: { type: boolean }
+
+    ReceivablesDetail:
+      allOf:
+        - $ref: "#/components/schemas/Receivables"
+        - type: object
+          properties:
+            invoices:
+              type: array
+              items:
+                type: object
+                properties:
+                  invoice_id: { type: string, format: uuid }
+                  number: { type: string }
+                  client_id: { type: string, format: uuid }
+                  client_name: { type: string }
+                  issue_date: { type: string, format: date, nullable: true }
+                  due_date: { type: string, format: date, nullable: true }
+                  total_minor: { type: integer, format: int64 }
+                  balance_minor: { type: integer, format: int64 }
+                  days_overdue: { type: integer }
+            clients:
+              type: array
+              items:
+                type: object
+                properties:
+                  client_id: { type: string, format: uuid }
+                  client_name: { type: string }
+                  balance_minor: { type: integer, format: int64 }
+                  overdue_minor: { type: integer, format: int64 }
+                  invoice_count: { type: integer }
+                  oldest_days_overdue: { type: integer }
+
+    CashByInstrument:
+      type: object
+      properties:
+        instrument: { $ref: "#/components/schemas/PaymentInstrument" }
+        amount_minor: { type: integer, format: int64 }
+
+    CashReport:
+      type: object
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        currency: { type: string }
+        total_minor: { type: integer, format: int64 }
+        by_instrument:
+          type: array
+          items: { $ref: "#/components/schemas/CashByInstrument" }
+        months:
+          type: array
+          items:
+            type: object
+            properties:
+              month: { type: string, format: date, description: The first of the month. }
+              total_minor: { type: integer, format: int64 }
+              by_instrument:
+                type: array
+                items: { $ref: "#/components/schemas/CashByInstrument" }
+
+    ReportsOverview:
+      type: object
+      properties:
+        currency: { type: string }
+        months:
+          type: array
+          items:
+            type: object
+            properties:
+              month: { type: string, format: date, description: The first of the month. }
+              earned_minor: { type: integer, format: int64 }
+              expenses_minor: { type: integer, format: int64 }
+              collected_minor: { type: integer, format: int64 }
+              outstanding_minor: { type: integer, format: int64 }
+              unearned_minor: { type: integer, format: int64 }
+
     PublicInvoice:
       type: object
       description: What an unauthenticated visitor may see — the bill and how
@@ -3111,10 +5311,15 @@ components:
       properties:
         number: { type: string }
         business_name: { type: string }
+        logo_url: { type: string, description: A short-lived address; absent without a logo }
         client_name: { type: string }
         status: { $ref: "#/components/schemas/InvoiceStatus" }
         currency: { type: string }
         total_minor: { type: integer, format: int64 }
+        net_minor: { $ref: "#/components/schemas/InvoiceNet" }
+        vat_minor: { type: integer, format: int64 }
+        vat_rate_bp: { type: integer }
+        vat_number: { type: string }
         paid_minor: { type: integer, format: int64 }
         balance_minor: { type: integer, format: int64 }
         issue_date: { type: string, format: date, nullable: true }
@@ -3130,6 +5335,8 @@ components:
               quantity: { type: integer }
               unit_price_minor: { type: integer, format: int64 }
               amount_minor: { type: integer, format: int64 }
+              net_minor: { $ref: "#/components/schemas/InvoiceNet" }
+              vat_minor: { type: integer, format: int64 }
         payment_instructions:
           type: object
           properties:
@@ -3137,6 +5344,148 @@ components:
             methods:
               type: array
               items: { $ref: "#/components/schemas/PaymentMethod" }
+
+    DisplayUnits:
+      type: string
+      enum: [kg, lb]
+      default: kg
+      description: What the page prints loads and weights in. Stored values stay in grams.
+
+    ShareLink:
+      type: object
+      required: [id, kind, client_id, workout_id, day, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [workout, progress_report] }
+        client_id: { type: string, format: uuid }
+        workout_id: { type: string, format: uuid, nullable: true }
+        day: { type: string, format: date, description: "The workout's day, or the first of the month reported" }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+
+    NewShareLink:
+      allOf:
+        - $ref: "#/components/schemas/ShareLink"
+        - type: object
+          required: [url, token]
+          properties:
+            url: { type: string, format: uri }
+            token: { type: string }
+
+    PersonalRecord:
+      type: object
+      description: |
+        A lift whose best estimated one-rep max (Epley, sets of 1 to 12) beat
+        everything before it. A first attempt is not a record.
+      required: [exercise, load_grams, reps, e1rm_grams, previous_e1rm_grams]
+      properties:
+        exercise: { type: string }
+        load_grams: { type: integer, format: int64 }
+        reps: { type: integer }
+        e1rm_grams: { type: integer, format: int64 }
+        previous_e1rm_grams: { type: integer, format: int64 }
+
+    WorkoutRecap:
+      type: object
+      required: [business_name, client_first_name, message, units, performed_on, duration_minutes, sets, volume_grams, exercises, records]
+      properties:
+        business_name: { type: string }
+        client_first_name: { type: string }
+        message: { type: string }
+        units: { $ref: "#/components/schemas/DisplayUnits" }
+        performed_on: { type: string, format: date }
+        duration_minutes: { type: integer, nullable: true }
+        sets: { type: integer, description: Working sets done }
+        volume_grams: { type: integer, format: int64 }
+        exercises:
+          type: array
+          description: In the order they were done.
+          items:
+            type: object
+            required: [name, note, sets]
+            properties:
+              name: { type: string }
+              note: { type: string, description: Empty unless notes were included }
+              sets:
+                type: array
+                items:
+                  type: object
+                  required: [reps, load_grams, note]
+                  properties:
+                    reps: { type: integer, nullable: true }
+                    load_grams: { type: integer, nullable: true }
+                    note: { type: string }
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/PersonalRecord" }
+
+    ProgressReport:
+      type: object
+      required: [business_name, client_first_name, message, units, from, to, complete, attendance, training, records, goals, measurements]
+      properties:
+        business_name: { type: string }
+        client_first_name: { type: string }
+        message: { type: string }
+        units: { $ref: "#/components/schemas/DisplayUnits" }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        complete: { type: boolean, description: False while the month was still running when it was shared }
+        attendance:
+          type: object
+          required: [attended, counted]
+          properties:
+            attended: { type: integer }
+            counted: { type: integer, description: "Attended, missed or cancelled late" }
+        training:
+          type: object
+          required: [workouts, sets, volume_grams]
+          properties:
+            workouts: { type: integer }
+            sets: { type: integer }
+            volume_grams: { type: integer, format: int64 }
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/PersonalRecord" }
+        goals:
+          type: array
+          items: { $ref: "#/components/schemas/ReportGoal" }
+        measurements:
+          type: array
+          items: { $ref: "#/components/schemas/ReportMeasurement" }
+
+    ReportGoal:
+      type: object
+      description: |
+        A goal as it stood at the end of the period. Values are in the metric's
+        own integer unit, except `sessions_per_week`, an average to one decimal.
+      required: [title, metric, exercise, site, distance_metres, custom_unit, start, current, target, percent, target_date, achieved_on]
+      properties:
+        title: { type: string }
+        metric: { type: string, enum: [body_weight, body_fat, lift_1rm, sessions_per_week, circumference, distance_time, custom] }
+        exercise: { type: string, nullable: true }
+        site: { type: string, nullable: true }
+        distance_metres: { type: integer, nullable: true }
+        custom_unit: { type: string }
+        start: { type: number, nullable: true }
+        current: { type: number, nullable: true }
+        target: { type: number, nullable: true }
+        percent: { type: integer, minimum: 0, maximum: 100, nullable: true }
+        target_date: { type: string, format: date, nullable: true }
+        achieved_on: { type: string, format: date, nullable: true }
+
+    ReportMeasurement:
+      type: object
+      description: |
+        From the last reading before the period, or the first in it, to the last
+        in it. `from` is null when there is only one reading.
+      required: [metric, site, from, from_on, to, to_on]
+      properties:
+        metric: { type: string, enum: [body_weight, body_fat, circumference] }
+        site: { type: string, nullable: true }
+        from: { type: integer, nullable: true }
+        from_on: { type: string, format: date, nullable: true }
+        to: { type: integer }
+        to_on: { type: string, format: date }
 
     ExerciseCategory:
       type: string
@@ -3227,6 +5576,28 @@ components:
         sets:
           type: array
           items: { $ref: "#/components/schemas/SetLog" }
+        exercises:
+          type: array
+          description: Swaps and notes, only for the exercises that have one.
+          items: { $ref: "#/components/schemas/WorkoutExercise" }
+        server_seq: { type: integer, format: int64 }
+
+    WorkoutExercise:
+      type: object
+      description: |
+        What happened to one place in a workout, apart from its sets: the
+        exercise performed there when it was swapped, and its note.
+      properties:
+        id: { type: string, format: uuid }
+        workout_id: { type: string, format: uuid }
+        slot_id:
+          type: string
+          format: uuid
+          description: The prescription's id, or the exercise's own when it was added on the floor.
+        exercise_id: { type: string, format: uuid, description: What is performed }
+        exercise_name: { type: string }
+        swapped_from_exercise_id: { type: string, format: uuid, description: "What was prescribed, while swapped" }
+        notes: { type: string }
         server_seq: { type: integer, format: int64 }
 
     SetLog:
@@ -3264,7 +5635,7 @@ components:
         tempo: { type: string }
         is_warmup: { type: boolean }
         completed: { type: boolean, default: true }
-        notes: { type: string }
+        notes: { type: string, maxLength: 2000 }
         form_check_media_id: { type: string, format: uuid, nullable: true }
 
     VolumePoint:
@@ -3323,10 +5694,13 @@ components:
         signed_name: { type: string }
         signed_at: { type: string, format: date-time }
         signature_media_id: { type: string, format: uuid, nullable: true }
+        drawn:
+          type: boolean
+          description: The client drew a signature as well as typing their name.
 
     MediaKind:
       type: string
-      enum: [progress_photo, receipt, signature, form_check_video, exercise_demo, other]
+      enum: [progress_photo, receipt, signature, form_check_video, exercise_demo, logo, other]
 
     MediaObject:
       type: object
@@ -3411,6 +5785,12 @@ components:
         status: { type: string }
         notes: { type: string }
         server_seq: { type: integer, format: int64 }
+        warnings:
+          type: array
+          description: |
+            Returned by an assignment: the programme's prescriptions that the
+            client's current injuries say to avoid.
+          items: { $ref: "#/components/schemas/Contraindication" }
 
     PreviousPerformance:
       type: object

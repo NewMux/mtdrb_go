@@ -251,3 +251,20 @@ func TestDevelopmentKeepsLocalDefaults(t *testing.T) {
 		t.Error("development should not demand database TLS")
 	}
 }
+
+// Nothing can be bought in the app yet, so a lapsed plan locks nothing unless
+// a deployment says otherwise.
+func TestPlanEnforcementIsOffUnlessTurnedOn(t *testing.T) {
+	validEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PlanEnforcement {
+		t.Fatal("PLAN_ENFORCEMENT should default to off")
+	}
+	t.Setenv("PLAN_ENFORCEMENT", "true")
+	if cfg, err = Load(); err != nil || !cfg.PlanEnforcement {
+		t.Fatalf("PLAN_ENFORCEMENT=true: enforced=%v err=%v", cfg.PlanEnforcement, err)
+	}
+}
