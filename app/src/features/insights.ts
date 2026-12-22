@@ -402,6 +402,7 @@ export async function practiceStats(db: Database, now = new Date()): Promise<Pra
 
 export interface PaymentRow {
   id: string;
+  invoiceId: string;
   clientName: string;
   amountMinor: number;
   currency: string;
@@ -413,7 +414,7 @@ export interface PaymentRow {
 
 export async function recentPayments(db: Database, limit = 20): Promise<PaymentRow[]> {
   return db.select<PaymentRow>(
-    `SELECT p.id, coalesce(c.full_name, '') AS clientName, p.amount_minor AS amountMinor,
+    `SELECT p.id, p.invoice_id AS invoiceId, coalesce(c.full_name, '') AS clientName, p.amount_minor AS amountMinor,
             coalesce(p.currency, '') AS currency, coalesce(p.instrument, '') AS instrument,
             p.received_on AS receivedOn, coalesce(p.reference, '') AS reference, i.number AS invoiceNumber
        FROM payments p

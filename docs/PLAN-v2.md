@@ -124,11 +124,11 @@ progress reports. These are read-only pages, not a client app.
 - **Money tab redesigned** as Overview · Invoices · Payments · Expenses.
   - Overview: earned this month (recognised revenue), cash collected,
     outstanding, unearned (prepaid) balance, and a 6-month trend.
-  - **Reports** ✅ server / 🆕 UI: P&L, receivables ageing, trial balance.
-  - **Expenses** 🆕 UI (accounts and posting rules already seeded): amount,
+  - **Reports** ✅: P&L, receivables ageing, trial balance.
+  - **Expenses** ✅: amount,
     category, method, receipt photo.
-  - **CSV/tax export** 🆕 per period.
-- Packages and pricing catalogue 🆕: define "10-pack €500" once, sell it in two taps.
+  - **CSV/tax export** ✅ per period.
+- Packages and pricing catalogue ✅: define "10-pack €500" once, sell it in two taps.
 - Invoice PDF ✅ (ADR 0006) and WhatsApp share ✅.
 - **Recurring invoice drafts and package-expiry sweeps**: needs the worker
   (STATUS.md item 1) 🆕.
@@ -248,7 +248,7 @@ Each could be a later tier. Teams in particular is the natural "$40 Studio plan"
 | 3 | Calendar and booking | **Done** — day/agenda views, book/repeat/reschedule/cancel offline, server ops + tests |
 | 4 | Programme builder + templates | **Done** — builder, 9 templates, assign, pull carries structure, server ops + tests |
 | 5 | Logger v2 | **Done** — programmed day, progression suggestions, rest timer, plates, warm-ups, PRs, summary; swap an exercise and keep its prescription (same movement first, injuries flagged, last swap offered again), edit and delete sets with undo, set and exercise notes, server ops + tests. Progression is double progression only: no per-prescription rule columns |
-| 6 | Business | **Server partly** — main's price list (package offers) and locations are on the server and in sync pulls; reports, expenses, CSV and the screens not started. The Business tab shows device-side figures and the server's earned revenue |
+| 6 | Business | **Done** — Overview, Invoices, Payments and Expenses; reports from the ledger (profit and loss, cash, ageing, prepaid, six months, balance check); offline expenses with categories, receipts and voids; CSV files per period; price list managed in Settings and sold in two taps with due date, expiry and paid-at-sale; server ops, endpoints + tests. Locations and offers sold by time are not in the app yet |
 | 7 | Intake, goals, notes, injuries, tags | **Goals and intake done** — goal records with progress from the log, weigh-ins and attendance; a six-step intake (contact, goal, PAR-Q with clearance, waiver with a drawn signature, measurements, first package or programme) that works offline and resumes from the profile; edit, pause and archive a client; PAR-Q, waivers and tags over sync, server ops + tests. **Notes, injuries and tags done** — a dated notes timeline (note, check-in, session; pinned; linked to a workout), an injury log (area, side, severity, active/recovering/resolved, dates, movement patterns and exercises to avoid) that flags contraindicated exercises in the logger and Assign Program and comes back as warnings from the server's assignment, tag chips, a tag manager and a roster tag filter, and a session-prep card on Today; ADR 0007 |
 | 8 | Share links | Not started |
 | 9 | Worker | **Partly** — main's worker merged: leader lock, idempotent claims, pack expiry at each practice's midnight, housekeeping, account purge. Recurring invoices and insights not yet |

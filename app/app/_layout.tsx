@@ -144,6 +144,10 @@ function Shell() {
         <Stack.Screen name="workout/summary" options={{ title: 'Summary', ...sheet, headerShown: false }} />
         <Stack.Screen name="sell-package" options={{ title: 'Sell a Package', ...sheet }} />
         <Stack.Screen name="payment" options={{ title: 'Record Payment', ...sheet }} />
+        <Stack.Screen name="invoice/[id]" options={{ title: 'Invoice' }} />
+        <Stack.Screen name="expense/new" options={{ title: 'Add Expense', ...sheet }} />
+        <Stack.Screen name="expense/[id]" options={{ title: 'Expense' }} />
+        <Stack.Screen name="reports" options={{ title: 'Reports' }} />
         <Stack.Screen name="session/new" options={{ title: 'Book Session', ...sheet }} />
         <Stack.Screen name="session/[id]" options={{ title: 'Session', ...sheet }} />
         <Stack.Screen name="program/[id]" options={{ title: '' }} />
@@ -152,7 +156,7 @@ function Shell() {
         <Stack.Screen name="exercises" options={{ title: 'Exercises', ...sheet }} />
         <Stack.Screen name="quick" options={{
           title: 'Create', ...sheet, headerShown: false,
-          ...(Platform.OS === 'ios' ? { sheetAllowedDetents: [0.52, 0.9] } : {}),
+          ...(Platform.OS === 'ios' ? { sheetAllowedDetents: [0.65, 0.95] } : {}),
         }} />
         <Stack.Screen name="settings/index" options={{
           title: 'Settings',
@@ -163,6 +167,8 @@ function Shell() {
         <Stack.Screen name="settings/timezone" options={{ title: 'Time Zone', ...sheet }} />
         <Stack.Screen name="settings/payments" options={{ title: 'Payment Details' }} />
         <Stack.Screen name="settings/payment-method" options={{ title: 'Way to Pay', ...sheet }} />
+        <Stack.Screen name="settings/price-list" options={{ title: 'Price List' }} />
+        <Stack.Screen name="settings/offer" options={{ title: 'Package', ...sheet }} />
         <Stack.Screen name="settings/session-types" options={{ title: 'Session Types' }} />
         <Stack.Screen name="settings/session-type" options={{ title: 'Session Type', ...sheet }} />
         <Stack.Screen name="settings/schedule" options={{ title: 'Working Hours' }} />

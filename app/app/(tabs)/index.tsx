@@ -107,7 +107,7 @@ export default function TodayScreen() {
 
   const act = (n: Nudge) => {
     switch (n.kind) {
-      case 'overdue': router.push('/business'); break;
+      case 'overdue': router.push({ pathname: '/business', params: { segment: 'invoices' } }); break;
       case 'unmarked': router.push('/calendar'); break;
       case 'renew':
         if (n.clientId) router.push({ pathname: '/client/[id]', params: { id: n.clientId } });

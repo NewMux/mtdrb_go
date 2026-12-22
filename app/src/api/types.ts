@@ -58,6 +58,8 @@ export type OperationType =
   | 'workout.complete'
   | 'payment.record'
   | 'payment.reverse'
+  | 'expense.record'
+  | 'expense.void'
   | 'client.create'
   | 'client.update'
   | 'biometrics.record'

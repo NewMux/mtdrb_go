@@ -13,6 +13,7 @@ import { useRouter, type Href } from 'expo-router';
 import Constants from 'expo-constants';
 
 import { unsentCount } from '@/db/owner';
+import { listOffers } from '@/features/catalog';
 import { allSessionTypes, paymentMethods, practiceProfile } from '@/features/settings';
 import { useT } from '@/i18n';
 import { DEMO, useApp, useQuery } from '@/state/app';
@@ -33,6 +34,8 @@ export default function SettingsScreen() {
   const practice = useQuery((d) => practiceProfile(d), []).data;
   const methods = useQuery((d) => paymentMethods(d), []).data;
   const types = useQuery((d) => allSessionTypes(d), []).data;
+  const offers = useQuery((d) => listOffers(d), []).data;
+  const onSale = offers?.length ?? 0;
 
   const [asking, setAsking] = useState<'clean' | 'unsent' | null>(null);
   const [unsent, setUnsent] = useState(0);
@@ -76,6 +79,7 @@ export default function SettingsScreen() {
       <Section title={t('settings.groupPractice')}>
         <ListRow first icon="globe" hue="tint" title={t('settings.practiceRow')} value={countryName(practice?.country ?? null, i18n)} onPress={() => go('/settings/practice')} />
         <ListRow icon="bank" hue="teal" title={t('settings.paymentsRow')} value={methods ? main?.label ?? t('settings.paymentsNone') : undefined} onPress={() => go('/settings/payments')} />
+        <ListRow icon="tag" hue="green" title={t('priceList.row')} value={offers ? (onSale > 0 ? i18n.number(onSale) : t('priceList.rowNone')) : undefined} onPress={() => go('/settings/price-list')} />
         <ListRow icon="calendar" hue="purple" title={t('settings.typesRow')} value={types ? i18n.number(types.filter((x) => !x.archived).length) : undefined} onPress={() => go('/settings/session-types')} />
         <ListRow icon="clock" hue="indigo" title={t('settings.scheduleRow')} value={daysOpen > 0 ? t('settings.daysOpen', { count: daysOpen }) : undefined} onPress={() => go('/settings/schedule')} />
         <ListRow icon="shield" hue="orange" title={t('settings.policiesRow')} onPress={() => go('/settings/policies')} />

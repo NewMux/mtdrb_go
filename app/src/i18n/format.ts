@@ -92,7 +92,7 @@ export function formatAmount(minor: number, currency: string, options: FormatOpt
   return formatNumber(minor / 10 ** exponent, options, exponent);
 }
 
-type DateStyle = 'short' | 'medium' | 'long' | 'weekday' | 'month' | 'time' | 'dayMonth';
+type DateStyle = 'short' | 'medium' | 'long' | 'weekday' | 'month' | 'monthShort' | 'time' | 'dayMonth';
 
 const dateStyles: Record<DateStyle, Intl.DateTimeFormatOptions> = {
   short: { day: 'numeric', month: 'short' },
@@ -100,6 +100,7 @@ const dateStyles: Record<DateStyle, Intl.DateTimeFormatOptions> = {
   long: { weekday: 'long', day: 'numeric', month: 'long' },
   weekday: { weekday: 'short' },
   month: { month: 'long', year: 'numeric' },
+  monthShort: { month: 'short' },
   time: { hour: '2-digit', minute: '2-digit', hour12: false },
   dayMonth: { day: 'numeric', month: 'long', year: 'numeric' },
 };

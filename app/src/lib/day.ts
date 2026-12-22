@@ -34,6 +34,19 @@ export function addLocalDays(d: Date, days: number): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
 }
 
+/** The days of a month in rows of seven, padded with null to the week's start (0 Sunday). */
+export function monthGrid(year: number, month: number, weekStart: number): (string | null)[][] {
+  const first = new Date(year, month, 1);
+  const lead = (first.getDay() - weekStart + 7) % 7;
+  const count = new Date(year, month + 1, 0).getDate();
+  const cells: (string | null)[] = [
+    ...Array<null>(lead).fill(null),
+    ...Array.from({ length: count }, (_, i) => localDay(new Date(year, month, i + 1))),
+  ];
+  while (cells.length % 7) cells.push(null);
+  return Array.from({ length: cells.length / 7 }, (_, r) => cells.slice(r * 7, r * 7 + 7));
+}
+
 function pad(n: number): string {
   return String(n).padStart(2, '0');
 }

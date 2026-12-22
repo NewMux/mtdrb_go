@@ -216,7 +216,8 @@ The icon is `app/assets/icon.svg`. Edit it and run
 
 - contact info (name, email);
 - health and fitness data, which trainers record about their clients;
-- photos (progress photos);
+- photos (progress photos, and receipts the trainer photographs; the app asks
+  for the camera or photo library only when a receipt is added);
 - financial info (invoices and payments recorded; no card data);
 - user content;
 - identifiers (account ID);
@@ -240,9 +241,8 @@ encrypted in transit, and all of it can be deleted.
 These are deliberately out:
 
 - a payment provider;
-- data export;
-- financial reports in the app (the ledger computes them; no screen shows
-  them yet).
+- export of everything a practice holds (the money side exports as CSV from
+  Business → Reports).
 
 Calendar booking and the programme builder, out of the earlier launch, are in
 the iOS 27 app. [STATUS.md](STATUS.md) has the full list of what is next.

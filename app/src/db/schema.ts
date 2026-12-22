@@ -39,6 +39,8 @@ export const SYNC_TABLES = [
   'locations',
   'package_offers',
   'payment_methods',
+  'expenses',
+  'expense_categories',
 ] as const;
 
 export type SyncTable = (typeof SYNC_TABLES)[number];
@@ -417,6 +419,26 @@ export const UPGRADES: SchemaUpgrade[] = [
       `CREATE INDEX IF NOT EXISTS workout_exercises_exercise_idx ON workout_exercises (exercise_id)`,
     ],
     resync: ['workout_exercises', 'set_logs'],
+  },
+  {
+    // What the practice spends, written down where it is spent: the car park,
+    // the kit shop. The categories are the server's expense accounts, by name.
+    version: 11,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS expenses (
+         id TEXT PRIMARY KEY NOT NULL, spent_on TEXT NOT NULL,
+         amount_minor INTEGER NOT NULL, currency TEXT, category TEXT NOT NULL,
+         instrument TEXT, vendor TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+         receipt_media_id TEXT, voided_at TEXT, void_reason TEXT,
+         created_at TEXT, updated_at TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS expenses_spent_idx ON expenses (spent_on)`,
+      `CREATE TABLE IF NOT EXISTS expense_categories (
+         id TEXT PRIMARY KEY NOT NULL, slug TEXT NOT NULL, name TEXT NOT NULL,
+         is_system INTEGER NOT NULL DEFAULT 0, archived_at TEXT
+       )`,
+    ],
+    resync: ['expenses', 'expense_categories'],
   },
 ];
 

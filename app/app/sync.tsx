@@ -14,6 +14,7 @@ import { View } from 'react-native';
 import * as outbox from '@/sync/outbox';
 import type { OutboxEntry } from '@/sync/outbox';
 import { ErrorCode } from '@/api/types';
+import { dropRefused } from '@/features/expenses';
 import { DEMO, useApp } from '@/state/app';
 import {
   Banner, Body, Button, Card, EmptyState, HStack, IconBubble, Section, T, VStack,
@@ -46,6 +47,7 @@ export default function SyncScreen() {
   const discard = async (entry: OutboxEntry) => {
     if (!db) return;
     await outbox.discard(db, entry.id);
+    await dropRefused(db, entry);
     await load();
     touch();
   };
@@ -130,6 +132,9 @@ function describeOperation(entry: OutboxEntry): string {
         ? 'Recording a payment — it was more than the invoice owed'
         : 'Recording a payment';
     case 'payment.reverse': return 'Reversing a payment';
+    case 'expense.record':
+      return entry.data.vendor ? `Recording the expense at ${String(entry.data.vendor)}` : 'Recording an expense';
+    case 'expense.void': return 'Voiding an expense';
     case 'client.create': return 'Adding a client';
     case 'client.update':
       return entry.data.status === 'archived' ? 'Archiving a client'

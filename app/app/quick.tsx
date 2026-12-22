@@ -1,7 +1,7 @@
 /**
  * The create sheet, behind the + in every header.
  *
- * Six things a trainer starts from nowhere. Big tiles rather than a menu,
+ * Seven things a trainer starts from nowhere. Big tiles rather than a menu,
  * because this sheet is opened one-handed between clients.
  */
 
@@ -24,6 +24,7 @@ const ACTIONS: Action[] = [
   { key: 'workout', label: 'Start Workout', detail: 'Log sets live', icon: 'play', hue: 'orange' },
   { key: 'sell', label: 'Sell Package', detail: 'Invoice + link', icon: 'cart', hue: 'purple' },
   { key: 'payment', label: 'Record Payment', detail: 'Cash, bank, wallet', icon: 'money', hue: 'teal' },
+  { key: 'expense', label: 'Add Expense', detail: 'Rent, kit, travel', icon: 'receipt', hue: 'red' },
   { key: 'program', label: 'New Program', detail: 'Blank or template', icon: 'programs', hue: 'indigo' },
 ];
 
@@ -41,7 +42,8 @@ export default function QuickScreen() {
       case 'client': router.push('/client/new'); break;
       case 'workout': router.push({ pathname: '/client/pick', params: { next: 'workout' } }); break;
       case 'sell': router.push({ pathname: '/client/pick', params: { next: 'sell' } }); break;
-      case 'payment': router.push('/business'); break;
+      case 'payment': router.push({ pathname: '/business', params: { segment: 'invoices' } }); break;
+      case 'expense': router.push('/expense/new'); break;
       case 'program': {
         if (!db) return;
         const doc = emptyProgram();
@@ -86,6 +88,6 @@ const useStyles = makeStyles((c) => ({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
   tile: {
     flexBasis: '47%', flexGrow: 1, backgroundColor: c.surface, borderRadius: radius.lg,
-    padding: space.lg, gap: space.md, minHeight: 124, justifyContent: 'space-between',
+    padding: space.lg, gap: space.md, minHeight: 112, justifyContent: 'space-between',
   },
 }));

@@ -16,12 +16,14 @@
  * six months of payments, someone running out of sessions, someone gone quiet,
  * and goals in every state: on track, behind with a deadline close, reached
  * and waiting to be celebrated, achieved last month. Intake is mostly done,
- * with gaps for the profile to flag, and one client archived.
+ * with gaps for the profile to flag, and one client archived. The business
+ * side has a price list, half a year of expenses with one entered twice and
+ * voided, and an invoice issued by mistake.
  */
 
 import type { Database } from '@/db/types';
 import { newId } from '@/lib/id';
-import { localDay } from '@/lib/day';
+import { localDay, parseDay } from '@/lib/day';
 import type { Account } from '@/api/types';
 import { EXERCISE_LIBRARY, TEMPLATES } from '@/features/library';
 import { PARQ_QUESTIONS } from '@/features/intake';
@@ -135,6 +137,7 @@ export async function seedDemo(db: Database): Promise<void> {
     await seedIntake(db);
     await seedCoaching(db);
     await seedLogger(db);
+    await seedBusiness(db);
     return;
   }
 
@@ -371,6 +374,7 @@ export async function seedDemo(db: Database): Promise<void> {
   await seedIntake(db);
   await seedCoaching(db);
   await seedLogger(db);
+  await seedBusiness(db);
 }
 
 /** The practice's liability waiver, as a trainer in Ireland might word it. */
@@ -666,5 +670,107 @@ export async function seedLogger(db: Database): Promise<void> {
                      ORDER BY w.performed_on DESC, sl.set_index DESC LIMIT 1)`,
       [client.id],
     );
+  });
+}
+
+const DEMO_OFFERS = [
+  { name: '10 Sessions', kind: 'session_pack', credits: 10, minor: 50_000, days: 120, archived: false },
+  { name: '20 Sessions', kind: 'session_pack', credits: 20, minor: 90_000, days: 180, archived: false },
+  { name: 'Duo, 10 Sessions', kind: 'semi_private', credits: 10, minor: 70_000, days: 120, archived: false },
+  { name: 'New Year Starter', kind: 'session_pack', credits: 5, minor: 22_500, days: 60, archived: true },
+];
+
+/** The categories a practice starts with on the server (internal/ledger). */
+const EXPENSE_CATEGORIES: [string, string][] = [
+  ['expense_floor_rent', 'Floor Rent'], ['expense_equipment', 'Equipment'], ['expense_certifications', 'Certifications'],
+  ['expense_supplement_inventory', 'Supplement Inventory'], ['expense_travel_mileage', 'Travel and Mileage'],
+  ['expense_insurance', 'Insurance'], ['expense_other', 'Other Operating Expenses'],
+];
+
+/**
+ * The business side: a price list, six months of expenses, an invoice voided,
+ * and the sessions each pack has been used on — which is what lets the demo's
+ * reports work out what was earned, and when, instead of being told.
+ *
+ * Idempotent: does nothing once there are expense categories.
+ */
+export async function seedBusiness(db: Database): Promise<void> {
+  if (await db.selectOne('SELECT 1 FROM expense_categories LIMIT 1')) return;
+  const now = new Date();
+  const day = (ago: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago, 10);
+
+  await db.transaction(async () => {
+    for (const [i, o] of DEMO_OFFERS.entries()) {
+      await db.execute(
+        `INSERT INTO package_offers (id, name, description, kind, credits, price_minor, currency, price_includes_vat,
+           validity_days, cycle, session_type_id, sort_order, archived_at, updated_at)
+         VALUES (?, ?, '', ?, ?, ?, 'EUR', 1, ?, 'one_off',
+           (SELECT id FROM session_types WHERE name = ? LIMIT 1), ?, ?, ?)`,
+        [newId(), o.name, o.kind, o.credits, o.minor, o.days, o.kind === 'semi_private' ? 'Duo' : '1-on-1', i,
+          o.archived ? iso(day(200)) : null, iso(day(90))],
+      );
+    }
+
+    for (const [slug, name] of EXPENSE_CATEGORIES) {
+      await db.execute(`INSERT INTO expense_categories (id, slug, name, is_system) VALUES (?, ?, ?, 1)`, [newId(), slug, name]);
+    }
+    // One of the trainer's own, as the app makes them.
+    const ownId = newId();
+    const own = `expense_${ownId.replace(/-/g, '')}`;
+    await db.execute(`INSERT INTO expense_categories (id, slug, name, is_system) VALUES (?, ?, 'Music Licence', 0)`, [ownId, own]);
+
+    const spend = async (on: Date, minor: number, category: string, instrument: string, vendor: string, notes = '', voided = false) => {
+      // Never dated ahead: the first of this month can only be today or before.
+      const at = on > now ? now : on;
+      await db.execute(
+        `INSERT INTO expenses (id, spent_on, amount_minor, currency, category, instrument, vendor, notes, voided_at, void_reason, created_at, updated_at)
+         VALUES (?, ?, ?, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [newId(), ymd(at), minor, category, instrument, vendor, notes, voided ? iso(at) : null, voided ? 'Entered by mistake' : '', iso(at), iso(at)],
+      );
+    };
+    for (let back = 5; back >= 0; back--) {
+      const first = new Date(now.getFullYear(), now.getMonth() - back, 1, 9);
+      await spend(first, 35_000, 'expense_floor_rent', 'bank_transfer', 'Dockside Gym');
+      if (back > 0) {
+        await spend(new Date(now.getFullYear(), now.getMonth() - back, 12, 18), 4_200 + back * 310, 'expense_travel_mileage', 'digital_wallet', 'Fuel');
+      }
+    }
+    await spend(new Date(now.getFullYear(), now.getMonth(), 1, 9), 35_000, 'expense_floor_rent', 'bank_transfer', 'Dockside Gym', 'Entered twice', true);
+    await spend(day(150), 21_000, 'expense_insurance', 'bank_transfer', 'Coach Cover', 'Public liability, one year');
+    await spend(day(118), 14_500, 'expense_certifications', 'bank_transfer', 'First Aid Dublin', 'Renewal');
+    await spend(day(64), 8_990, 'expense_equipment', 'digital_wallet', 'Kit Shop', 'Two kettlebells');
+    await spend(day(20), 6_500, own, 'bank_transfer', 'Music licensing office');
+    await spend(day(3), 3_450, 'expense_equipment', 'cash', 'Kit Shop', 'Resistance bands');
+
+    // An invoice issued to the wrong person and voided: its number stays used.
+    const tom = await db.selectOne<{ id: string }>(`SELECT id FROM clients WHERE full_name = 'Tom O''Brien'`);
+    const last = await db.selectOne<{ number: string }>('SELECT max(number) AS number FROM invoices');
+    if (tom && last?.number) {
+      const next = Number(last.number.slice(-4)) + 1;
+      await db.execute(
+        `INSERT INTO invoices (id, client_id, number, status, currency, total_minor, issue_date, due_date, notes, issued_at, voided_at, created_at, updated_at)
+         VALUES (?, ?, ?, 'void', 'EUR', 50000, ?, ?, '', ?, ?, ?, ?)`,
+        [newId(), tom.id, `${last.number.slice(0, -4)}${String(next).padStart(4, '0')}`, ymd(day(26)), ymd(day(12)), iso(day(26)), iso(day(26)), iso(day(26)), iso(day(26))],
+      );
+    }
+
+    // Each session a pack has paid for, spread from its sale to the next one.
+    const packs = await db.select<{ id: string; client: string; total: number; left: number; bought: string }>(
+      `SELECT id, client_id AS client, credits_total AS total, credits_remaining AS "left", purchased_on AS bought
+         FROM packages WHERE id NOT IN (SELECT package_id FROM credit_transactions WHERE package_id IS NOT NULL) ORDER BY client_id, purchased_on`,
+    );
+    for (const [i, p] of packs.entries()) {
+      const start = parseDay(p.bought);
+      const following = packs[i + 1]?.client === p.client ? parseDay(packs[i + 1]!.bought) : now;
+      const add = (at: Date, delta: number, reason: string) => db.execute(
+        `INSERT INTO credit_transactions (id, package_id, client_id, delta, reason, memo, created_at) VALUES (?, ?, ?, ?, ?, '', ?)`,
+        [newId(), p.id, p.client, delta, reason, iso(at)],
+      );
+      await add(new Date(start.getTime() + 9 * 3_600_000), p.total, 'purchase');
+      const used = p.total - p.left;
+      for (let k = 1; k <= used; k++) {
+        await add(new Date(start.getTime() + ((following.getTime() - start.getTime()) * k) / (used + 1)), -1, 'session_completed');
+      }
+    }
   });
 }

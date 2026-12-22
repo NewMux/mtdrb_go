@@ -26,9 +26,9 @@ leaves:
 - **An app that is the v2 redesign without main's app features.** Main's
   screens were built on its design system and could not come across. Their
   server endpoints are all here; apart from onboarding (now rebuilt, see
-  "First-run onboarding" below) and settings and account security (rebuilt,
-  see "Settings and account" below) the app does not call them yet: locations,
-  the price list,
+  "First-run onboarding" below), settings and account security (rebuilt,
+  see "Settings and account" below) and the price list (rebuilt, see "The
+  business side" below) the app does not call them yet: locations,
   Arabic and right to left, and the recorded demo. Only
   main's logic modules came across, so those screens can be rebuilt on them
   in the iOS 27 idiom: `src/i18n/*` (English and Arabic dictionaries,
@@ -42,13 +42,13 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 329 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 307 offline (the day tests in two time zones), plus 13 against a live server |
-| Production Go | ~23,700 lines |
-| Test Go | ~14,100 lines |
-| Migrations | 22, each verified to roll back and reapply |
-| Tables | 44, every one under forced row-level security |
-| Client routes | 47, on Expo SDK 54 |
+| Server tests | 342 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 329 offline (the day tests in two time zones), plus 13 against a live server |
+| Production Go | ~26,400 lines |
+| Test Go | ~15,600 lines |
+| Migrations | 23, each verified to roll back and reapply |
+| Tables | 45, every one under forced row-level security |
+| Client routes | 53, on Expo SDK 54 |
 
 ### What the merge leaves open
 
@@ -71,6 +71,44 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    it yet.
 
 ---
+
+## The business side (2026-12-22)
+
+The ledger could say what a practice earned and nothing asked it. There was
+no way to write down rent, no invoice screen, and Sell a Package ignored the
+price list.
+
+- **Expenses.** Recorded offline (`expense.record`), voided rather than edited
+  (`expense.void`), each posted to the ledger under its own category. A
+  practice can add categories. A void posts the opposite entry and is
+  idempotent. The receipt's photograph goes straight to object storage, so it
+  is the one part that needs a signal; it can be added afterwards.
+- **Reports**, from the ledger when the screen opens: profit and loss, cash by
+  how it was paid, what is owed by how late it is, prepaid sessions still to
+  deliver, six months of earned, spent and collected, and a check that the
+  books balance. Month, quarter or year. Nothing is kept on the device: without
+  a signal the screen says so instead of showing old figures.
+- **Files** for an accountant: journal, invoices, payments, expenses and
+  sessions as CSV for the period, through the share sheet. UTF-8 with a mark
+  Excel needs for Arabic names; cells that a spreadsheet would run as a formula
+  are defused.
+- **Business tab**: Overview, Invoices, Payments, Expenses. An invoice shows
+  its state, what was sold and every payment, and can be shared, paid, issued,
+  voided or, as a draft, deleted. A payment still queued is shown as waiting;
+  the invoice is never called paid before the server says so.
+- **Price list** in Settings, and in Sell a Package: pick a pack, then Issue.
+  Due date and expiry can be changed; "Paid now" queues a payment once the
+  invoice exists. Offers sold by time (monthly, online coaching) are listed but
+  not sold in the app yet: an invoice line there needs a period, not credits.
+
+The demo works its reports out from its own rows, so they agree with the rest
+of the demo. It has no ledger, so it shows no balance check and makes no files.
+
+Found on the way and fixed: tapping Issue again after a dropped connection
+used a new idempotency key and could sell the pack twice. A retry of the same
+sale now carries the same keys.
+
+**A new build is needed**: the camera, file and share modules are native.
 
 ## Logger: swaps, set edits and notes (2026-12-22)
 
@@ -710,8 +748,7 @@ seeds.
 
 ### Next
 
-Financial reports screen (P&L, ageing — the
-ledger already computes them); goals, injuries and tags in intake; share links
+~~Financial reports screen~~ (done, see "The business side"); goals, injuries and tags in intake; share links
 for a workout recap and a monthly progress report. (The worker and sequenced
 session types, listed here before, arrived with the merge.)
 
@@ -1052,8 +1089,8 @@ In order. The product decisions they follow are in
    types, working hours, policies, password, two-step, devices, delete
    account, legal links, forgot password.
 9. ~~**Logger**~~ done: swap exercise, edit and delete sets, notes.
-10. **Business**: reports, expenses, invoices, CSV, the price list in Sell a
-    Package.
+10. ~~**Business**~~ done: reports, expenses, invoices, CSV, the price list in
+    Sell a Package.
 11. **Share links** for a workout recap and a monthly progress report.
 12. **Progress photos and measurements.**
 13. **Arabic and right to left** across the redesign.

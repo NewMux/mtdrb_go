@@ -50,6 +50,11 @@ under the same id does not bring it back (2026-12-22). A swapped exercise and
 its note are separate operations on one row, so last-write-wins applies to
 each alone.
 
+An expense is money, so it is an intent too (2026-12-22): `expense.record` and
+`expense.void`, and no operation that edits one. A wrong amount is voided and
+entered again. Voiding twice is answered as done, because two devices asking
+for the same thing do not disagree.
+
 ## Consequences
 
 Good:

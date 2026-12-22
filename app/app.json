@@ -22,7 +22,15 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "CoachPulse uses the camera to photograph the receipts you attach to expenses.",
+          "photosPermission": "CoachPulse opens only the photo you choose, to attach a receipt to an expense.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "extra": {
       "apiBaseUrl": "http://localhost:8080"
