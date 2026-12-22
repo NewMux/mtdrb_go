@@ -26,6 +26,7 @@ import { addLocalDays, localDay, parseDay } from '@/lib/day';
 // device and on the server, while act() mints the operation's own id.
 import { newId as newGoalId } from '@/lib/id';
 import type { TKey } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import type { IconName } from '@/ui/icon';
 import type { Hue } from '@/ui/theme';
 import {
@@ -619,7 +620,7 @@ export function suggestTitle(
     case 'body_fat':
       return t('goals.titles.bodyFat', { value: formatValue('body_fat', target, ctx) });
     case 'lift_1rm':
-      return t('goals.titles.lift', { lift: d.exerciseName ?? t('goals.metrics.lift_1rm'), value: formatValue('lift_1rm', target, ctx) });
+      return t('goals.titles.lift', { lift: d.exerciseName ? shipped(d.exerciseName) : t('goals.metrics.lift_1rm'), value: formatValue('lift_1rm', target, ctx) });
     case 'sessions_per_week':
       return t('goals.titles.sessions', { count: target });
     case 'circumference':

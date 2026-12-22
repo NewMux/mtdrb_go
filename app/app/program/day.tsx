@@ -14,23 +14,26 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { findDay, type Prescription, type ProgramDay } from '@/features/programs';
 import { useProgram } from '@/features/use-program';
+import { useT } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { useApp } from '@/state/app';
-import { Body, Button, Card, EmptyState, HStack, IconButton, Section, Spacer, T, Tag, VStack } from '@/ui/components';
+import { Body, Button, Card, emptyDirection, EmptyState, HStack, IconButton, Section, Spacer, T, Tag, VStack } from '@/ui/components';
 import { ActionSheet } from '@/ui/sheet';
-import { load as formatLoad, parseLoad } from '@/ui/format';
-import { makeStyles, radius, space, type as typography, useTheme } from '@/ui/theme';
+import { latinDigits, load as formatLoad, normaliseNumber, parseLoad, unitLabel } from '@/ui/format';
+import { inputStart, makeStyles, radius, space, type as typography, useTheme } from '@/ui/theme';
 
 export default function DayScreen() {
   const { program, day: dayId } = useLocalSearchParams<{ program: string; day: string }>();
   const router = useRouter();
   const { prefs } = useApp();
   const { c } = useTheme();
+  const { t } = useT();
   const { doc, loading, update, flush } = useProgram(program);
   const [menuFor, setMenuFor] = useState<Prescription | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const day = doc ? findDay(doc, dayId) : null;
-  if (!doc || !day) return <Body><EmptyState icon="strength" title={loading ? 'Loading…' : 'Day not found'} /></Body>;
+  if (!doc || !day) return <Body><EmptyState icon="strength" title={loading ? t('common.loading') : t('dayEditor.notFound')} /></Body>;
 
   const setDay = (change: (d: ProgramDay) => ProgramDay) =>
     update((p) => ({ ...p, blocks: p.blocks.map((b) => ({ ...b, days: b.days.map((d) => (d.id === dayId ? change(d) : d)) })) }));
@@ -75,22 +78,22 @@ export default function DayScreen() {
     <>
       <Stack.Screen options={{
         title: day.name,
-        headerRight: () => <IconButton icon="trash" label="Delete day" size={34} variant="gray" onPress={() => setConfirmDelete(true)} />,
+        headerRight: () => <IconButton icon="trash" label={t('dayEditor.delete')} size={34} variant="gray" onPress={() => setConfirmDelete(true)} />,
       }} />
       <Body keyboard>
         <View style={{ paddingHorizontal: space.xl }}>
           <TextInput
-            accessibilityLabel="Day name"
+            accessibilityLabel={t('dayEditor.name')}
             value={day.name}
             onChangeText={(name) => setDay((d) => ({ ...d, name }))}
-            style={[typography.title1, { color: c.label, padding: 0 }]}
+            style={[typography.title1, { textAlign: inputStart }, { color: c.label, padding: 0 }]}
           />
           <T variant="subhead" tone="label2" style={{ marginTop: 4 }}>{doc.name}</T>
         </View>
 
-        <Section plain title="Exercises">
+        <Section plain title={t('dayEditor.exercises')}>
           {day.prescriptions.length === 0 ? (
-            <Card><EmptyState icon="strength" hue="orange" title="No exercises yet" message="Add the first lift of the day." /></Card>
+            <Card><EmptyState icon="strength" hue="orange" title={t('programs.noExercises')} message={t('dayEditor.emptyBody')} /></Card>
           ) : (
             <VStack gap={space.md}>
               {day.prescriptions.map((p) => (
@@ -103,35 +106,35 @@ export default function DayScreen() {
 
         <View style={{ paddingHorizontal: space.lg, marginTop: space.lg }}>
           <Button
-            label="Add Exercise" icon="plus" variant="tinted" full
+            label={t('dayEditor.add')} icon="plus" variant="tinted" full
             onPress={() => { void flush().then(() => router.push({ pathname: '/exercises', params: { program, day: dayId } })); }}
           />
         </View>
         <T variant="footnote" tone="label2" align="center" style={{ marginTop: space.md, paddingHorizontal: space.xl }}>
-          Leave load empty to let the logger suggest one from the client&apos;s last session.
+          {t('dayEditor.loadHint')}
         </T>
         <Spacer />
       </Body>
 
       <ActionSheet
         visible={!!menuFor}
-        title={menuFor?.exercise_name}
+        title={menuFor ? shipped(menuFor.exercise_name ?? '') : undefined}
         onClose={() => setMenuFor(null)}
         actions={menuFor ? [
-          { label: 'Move Up', icon: 'chevronLeft', onPress: () => move(menuFor.id, -1) },
-          { label: 'Move Down', icon: 'chevronRight', onPress: () => move(menuFor.id, 1) },
+          { label: t('dayEditor.moveUp'), icon: 'chevronUp', onPress: () => move(menuFor.id, -1) },
+          { label: t('dayEditor.moveDown'), icon: 'chevronDown', onPress: () => move(menuFor.id, 1) },
           menuFor.superset_group
-            ? { label: 'Remove from Superset', icon: 'layers', onPress: () => setRx(menuFor.id, { superset_group: '' }) }
-            : { label: 'Superset with Next', icon: 'layers', onPress: () => supersetWithNext(menuFor.id) },
-          { label: 'Remove Exercise', icon: 'trash', destructive: true, onPress: remove },
+            ? { label: t('dayEditor.unsuperset'), icon: 'layers', onPress: () => setRx(menuFor.id, { superset_group: '' }) }
+            : { label: t('dayEditor.superset'), icon: 'layers', onPress: () => supersetWithNext(menuFor.id) },
+          { label: t('dayEditor.removeExercise'), icon: 'trash', destructive: true, onPress: remove },
         ] : []}
       />
       <ActionSheet
         visible={confirmDelete}
-        title={`Delete ${day.name}?`}
-        message="Its exercises go with it. Workouts already logged against it are kept."
+        title={t('dayEditor.deleteTitle', { name: day.name })}
+        message={t('dayEditor.deleteBody')}
         onClose={() => setConfirmDelete(false)}
-        actions={[{ label: 'Delete Day', destructive: true, onPress: deleteDay }]}
+        actions={[{ label: t('dayEditor.deleteAction'), destructive: true, onPress: deleteDay }]}
       />
     </>
   );
@@ -160,36 +163,37 @@ function RxCard({
   onMenu: () => void;
 }) {
   const s = useStyles();
+  const { t } = useT();
   return (
     <Card>
       <HStack gap={space.sm}>
         {label ? <Tag label={label} hue="purple" solid /> : null}
-        <T variant="headline" lines={1} style={{ flex: 1 }}>{rx.exercise_name ?? 'Exercise'}</T>
-        <IconButton icon="more" label="Exercise options" variant="gray" size={30} onPress={onMenu} />
+        <T variant="headline" lines={1} style={{ flex: 1 }}>{shipped(rx.exercise_name ?? '') || t('floor.exercise')}</T>
+        <IconButton icon="more" label={t('dayEditor.options')} variant="gray" size={30} onPress={onMenu} />
       </HStack>
       <View style={s.grid}>
-        <Mini label="Sets" value={String(rx.target_sets)} onChange={(t) => {
-          const n = parseInt(t, 10); if (Number.isFinite(n) && n > 0) onChange({ target_sets: Math.min(50, n) });
+        <Mini label={t('dayEditor.sets')} value={String(rx.target_sets)} onChange={(text) => {
+          const n = parseInt(latinDigits(text), 10); if (Number.isFinite(n) && n > 0) onChange({ target_sets: Math.min(50, n) });
         }} />
-        <Mini label="Reps" value={rx.target_reps_min == null ? '' : rx.target_reps_max != null && rx.target_reps_max !== rx.target_reps_min ? `${rx.target_reps_min}-${rx.target_reps_max}` : String(rx.target_reps_min)}
+        <Mini label={t('dayEditor.reps')} value={rx.target_reps_min == null ? '' : rx.target_reps_max != null && rx.target_reps_max !== rx.target_reps_min ? `${rx.target_reps_min}-${rx.target_reps_max}` : String(rx.target_reps_min)}
           keyboard="numbers-and-punctuation" placeholder="8-10"
-          onChange={(t) => {
-            const m = t.match(/^\s*(\d+)\s*(?:[-–]\s*(\d+))?\s*$/);
-            if (!t.trim()) onChange({ target_reps_min: null, target_reps_max: null });
+          onChange={(text) => {
+            const m = latinDigits(text).match(/^\s*(\d+)\s*(?:[-–]\s*(\d+))?\s*$/);
+            if (!text.trim()) onChange({ target_reps_min: null, target_reps_max: null });
             else if (m) {
               const lo = Number(m[1]); const hi = m[2] ? Number(m[2]) : lo;
               onChange({ target_reps_min: Math.min(lo, hi), target_reps_max: Math.max(lo, hi) });
             }
           }} />
-        <Mini label={units} value={rx.target_load_grams == null ? '' : formatLoad(rx.target_load_grams, units).replace(/\s.*$/, '')} placeholder="auto"
-          onChange={(t) => onChange({ target_load_grams: parseLoad(t, units) })} />
+        <Mini label={unitLabel(units)} value={rx.target_load_grams == null ? '' : formatLoad(rx.target_load_grams, units).replace(/\s.*$/, '')} placeholder={t('dayEditor.auto')}
+          onChange={(text) => onChange({ target_load_grams: parseLoad(text, units) })} />
         <Mini label="RPE" value={rx.target_rpe_tenths == null ? '' : String(rx.target_rpe_tenths / 10)} placeholder="—"
-          onChange={(t) => {
-            const v = Number(t.replace(',', '.'));
-            onChange({ target_rpe_tenths: t.trim() && Number.isFinite(v) && v >= 0 && v <= 10 ? Math.round(v * 10) : null });
+          onChange={(text) => {
+            const v = Number(normaliseNumber(text));
+            onChange({ target_rpe_tenths: text.trim() && Number.isFinite(v) && v >= 0 && v <= 10 ? Math.round(v * 10) : null });
           }} />
-        <Mini label="Rest s" value={rx.rest_seconds == null ? '' : String(rx.rest_seconds)} placeholder="90"
-          onChange={(t) => { const n = parseInt(t, 10); onChange({ rest_seconds: Number.isFinite(n) ? n : null }); }} />
+        <Mini label={t('dayEditor.restSeconds')} value={rx.rest_seconds == null ? '' : String(rx.rest_seconds)} placeholder="90"
+          onChange={(text) => { const n = parseInt(latinDigits(text), 10); onChange({ rest_seconds: Number.isFinite(n) ? n : null }); }} />
       </View>
       <NoteField value={rx.notes} onChange={(notes) => onChange({ notes })} />
     </Card>
@@ -232,14 +236,16 @@ function Mini({
 
 function NoteField({ value, onChange }: { value: string; onChange: (t: string) => void }) {
   const { c } = useTheme();
+  const { t } = useT();
   return (
     <TextInput
-      accessibilityLabel="Coaching note"
+      accessibilityLabel={t('dayEditor.note')}
       value={value}
       onChangeText={onChange}
-      placeholder="Coaching cue or note"
+      placeholder={t('dayEditor.notePlaceholder')}
+      {...emptyDirection(value)}
       placeholderTextColor={c.label3}
-      style={[typography.subhead, { color: c.label2, marginTop: space.md, padding: 0 }]}
+      style={[typography.subhead, { textAlign: inputStart }, { color: c.label2, marginTop: space.md, padding: 0 }]}
     />
   );
 }

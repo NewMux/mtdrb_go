@@ -22,15 +22,16 @@ import {
   Avatar, Banner, Body, Button, Card, HStack, IconTile, ListRow, Section, Segmented, Spacer, T, Tag, tap, VStack,
 } from '@/ui/components';
 import { ActionSheet } from '@/ui/sheet';
-import { clockTime } from '@/ui/format';
+import { clockTime, dateText, timeRange } from '@/ui/format';
 import { space } from '@/ui/theme';
 import { timeLabel, WhenPicker } from '@/ui/when-picker';
 
+/** Four across one control, so the late cancel is the one-word "Late". */
 const OUTCOMES = [
-  { value: 'completed', label: 'Attended' },
-  { value: 'no_show', label: 'No-show' },
-  { value: 'late_cancel', label: 'Late' },
-  { value: 'early_cancel', label: 'Cancelled' },
+  { value: 'completed', key: 'outcomes.completed' },
+  { value: 'no_show', key: 'outcomes.no_show' },
+  { value: 'late_cancel', key: 'outcomes.late' },
+  { value: 'early_cancel', key: 'outcomes.early_cancel' },
 ] as const;
 
 export default function SessionScreen() {
@@ -63,7 +64,7 @@ export default function SessionScreen() {
 
   const conflicts = useQuery((d) => (moving ? clashes(d, target, duration, id) : Promise.resolve([])), [moving, target.getTime(), duration, id]);
 
-  if (!x) return <Body><T variant="body" tone="label2" align="center">{session.loading ? 'Loading…' : 'This session is not on this device.'}</T></Body>;
+  if (!x) return <Body><T variant="body" tone="label2" align="center">{session.loading ? t('common.loading') : t('session.missing')}</T></Body>;
 
   const balance = new Map((credits.data ?? []).map((c) => [c.id, c.creditsRemaining]));
   const cancelled = x.status === 'cancelled';
@@ -104,16 +105,16 @@ export default function SessionScreen() {
             <VStack gap={2} style={{ flex: 1 }}>
               <T variant="title3" weight="700">{x.typeName}</T>
               <T variant="subhead" tone="label2">
-                {start.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}
+                {dateText(start, { weekday: 'long', day: 'numeric', month: 'long' })}
               </T>
-              <T variant="subhead" tone="label2">{clockTime(x.startsAt)}–{clockTime(x.endsAt)}{x.location ? ` · ${x.location}` : ''}</T>
+              <T variant="subhead" tone="label2">{timeRange(clockTime(x.startsAt), clockTime(x.endsAt))}{x.location ? ` · ${x.location}` : ''}</T>
             </VStack>
-            {cancelled ? <Tag label="Cancelled" hue="gray" /> : null}
+            {cancelled ? <Tag label={t('session.cancelled')} hue="gray" /> : null}
           </HStack>
         </Card>
       </View>
 
-      <Section title={x.attendees.length === 1 ? 'Client' : `Clients · ${x.attendees.length}`} plain>
+      <Section title={x.attendees.length === 1 ? t('session.client') : t('session.clients', { count: x.attendees.length })} plain>
         <VStack gap={space.md}>
           {x.attendees.map((a) => (
             <Card key={a.attendeeId}>
@@ -122,10 +123,12 @@ export default function SessionScreen() {
                 <VStack gap={0} style={{ flex: 1 }}>
                   <T variant="headline">{a.name}</T>
                   <T variant="footnote" tone={(balance.get(a.clientId) ?? 0) <= 0 ? 'red' : 'label2'}>
-                    {balance.get(a.clientId) ?? 0} session{(balance.get(a.clientId) ?? 0) === 1 ? '' : 's'} left
+                    {(balance.get(a.clientId) ?? 0) < 0
+                      ? t('home.owed', { count: -balance.get(a.clientId)! })
+                      : t('counts.sessionsLeft', { count: balance.get(a.clientId) ?? 0 })}
                   </T>
                 </VStack>
-                <Button label="Train" icon="play" size="small" variant="tinted" onPress={async () => {
+                <Button label={t('session.train')} icon="play" size="small" variant="tinted" onPress={async () => {
                   if (!db) return;
                   const w = await openOrStartWorkout(db, a.clientId, { sessionId: x.id });
                   if (w.created) touch();
@@ -136,7 +139,7 @@ export default function SessionScreen() {
                 <>
                   <Spacer size={space.md} />
                   <Segmented
-                    options={OUTCOMES}
+                    options={OUTCOMES.map((o) => ({ value: o.value, label: t(o.key) }))}
                     value={(OUTCOMES.some((o) => o.value === a.status) ? a.status : '') as (typeof OUTCOMES)[number]['value']}
                     onChange={(v) => { void mark(a.attendeeId, a.clientId, a.name, v); }}
                   />
@@ -144,22 +147,22 @@ export default function SessionScreen() {
               ) : null}
             </Card>
           ))}
-          {x.attendees.length === 0 ? <Card><T variant="body" tone="label2">Nobody is booked into this slot.</T></Card> : null}
+          {x.attendees.length === 0 ? <Card><T variant="body" tone="label2">{t('session.empty')}</T></Card> : null}
         </VStack>
       </Section>
 
       {!cancelled ? (
         <>
-          <Section title="Move" action={moving ? 'Close' : 'Change Time'} onAction={() => setMoving(!moving)} plain>
+          <Section title={t('session.move')} action={moving ? t('common.close') : t('session.changeTime')} onAction={() => setMoving(!moving)} plain>
             {moving ? (
               <VStack gap={space.md}>
                 <WhenPicker day={day} minutes={minutes} onDay={setDay} onMinutes={setMinutes} />
-                {(conflicts.data ?? []).length > 0 ? <Banner tone="orange" message="That overlaps another session." /> : null}
-                <Button label={`Move to ${target.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, ${timeLabel(minutes)}`}
+                {(conflicts.data ?? []).length > 0 ? <Banner tone="orange" message={t('session.overlaps')} /> : null}
+                <Button label={t('session.moveTo', { date: dateText(target, { weekday: 'short', day: 'numeric', month: 'short' }), time: timeLabel(minutes) })}
                   variant="filled" full onPress={() => { void move(); }} />
               </VStack>
             ) : (
-              <Card><T variant="subhead" tone="label2">Clients keep their place — only the time changes.</T></Card>
+              <Card><T variant="subhead" tone="label2">{t('session.moveHint')}</T></Card>
             )}
           </Section>
 
@@ -169,25 +172,25 @@ export default function SessionScreen() {
             </Section>
           ) : null}
 
-          <Section footer="Cancelling here means you called it off — nobody is charged. A client cancelling late is an outcome above, and does use a credit.">
-            <ListRow first title="Cancel Session" destructive accessory="none" onPress={() => setConfirmCancel(true)} />
+          <Section footer={t('session.cancelFooter')}>
+            <ListRow first title={t('session.cancel')} destructive accessory="none" onPress={() => setConfirmCancel(true)} />
           </Section>
         </>
       ) : null}
 
       <ActionSheet
         visible={confirmCancel}
-        title="Cancel this session?"
-        message="Everyone on it is taken off the schedule. No credits are used."
+        title={t('session.cancelTitle')}
+        message={t('session.cancelBody')}
         onClose={() => setConfirmCancel(false)}
-        actions={[{ label: 'Cancel Session', destructive: true, onPress: () => { void cancel(); } }]}
+        actions={[{ label: t('session.cancel'), destructive: true, onPress: () => { void cancel(); } }]}
       />
       <ActionSheet
         visible={!!overdraft}
-        title={overdraft ? `${overdraft.name} has no sessions left` : undefined}
-        message="Record this session as an overdraft to settle when they renew?"
+        title={overdraft ? t('home.noCredit', { name: overdraft.name }) : undefined}
+        message={t('session.overdraftBody')}
         onClose={() => setOverdraft(null)}
-        actions={overdraft ? [{ label: 'Record as Overdraft', icon: 'invoice', hue: 'orange', onPress: overdraft.go }] : []}
+        actions={overdraft ? [{ label: t('home.recordOverdraft'), icon: 'invoice', hue: 'orange', onPress: overdraft.go }] : []}
       />
     </Body>
   );

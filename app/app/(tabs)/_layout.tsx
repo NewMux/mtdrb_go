@@ -16,36 +16,38 @@
  */
 
 import React from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { NativeTabs, Icon as NativeIcon, Label } from 'expo-router/unstable-native-tabs';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useT, type TKey } from '@/i18n';
 import { Glass } from '@/ui/glass';
 import { Icon, type IconName } from '@/ui/icon';
-import { tap } from '@/ui/components';
-import { radius, type as typography, useTheme } from '@/ui/theme';
+import { T, tap } from '@/ui/components';
+import { radius, useTheme } from '@/ui/theme';
 
-const TABS: { name: string; title: string; icon: IconName; sf: { default: string; selected: string } }[] = [
-  { name: 'index', title: 'Today', icon: 'today', sf: { default: 'sun.max', selected: 'sun.max.fill' } },
-  { name: 'calendar', title: 'Calendar', icon: 'calendar', sf: { default: 'calendar', selected: 'calendar' } },
-  { name: 'clients', title: 'Clients', icon: 'clients', sf: { default: 'person.2', selected: 'person.2.fill' } },
-  { name: 'programs', title: 'Programs', icon: 'programs', sf: { default: 'dumbbell', selected: 'dumbbell.fill' } },
-  { name: 'business', title: 'Business', icon: 'business', sf: { default: 'chart.bar', selected: 'chart.bar.fill' } },
+const TABS: { name: string; title: TKey; icon: IconName; sf: { default: string; selected: string } }[] = [
+  { name: 'index', title: 'nav.today', icon: 'today', sf: { default: 'sun.max', selected: 'sun.max.fill' } },
+  { name: 'calendar', title: 'nav.calendar', icon: 'calendar', sf: { default: 'calendar', selected: 'calendar' } },
+  { name: 'clients', title: 'nav.clients', icon: 'clients', sf: { default: 'person.2', selected: 'person.2.fill' } },
+  { name: 'programs', title: 'nav.programs', icon: 'programs', sf: { default: 'dumbbell', selected: 'dumbbell.fill' } },
+  { name: 'business', title: 'nav.business', icon: 'business', sf: { default: 'chart.bar', selected: 'chart.bar.fill' } },
 ];
 
 export default function TabsLayout() {
   const { c } = useTheme();
+  const { t } = useT();
 
   if (Platform.OS === 'ios') {
     return (
       <NativeTabs tintColor={c.tint} minimizeBehavior="onScrollDown">
-        {TABS.map((t) => (
-          <NativeTabs.Trigger key={t.name} name={t.name}>
+        {TABS.map((tab) => (
+          <NativeTabs.Trigger key={tab.name} name={tab.name}>
             {/* The names are checked against the SF Symbols set by expo-symbols' types. */}
-            <NativeIcon sf={t.sf as never} />
-            <Label>{t.title}</Label>
+            <NativeIcon sf={tab.sf as never} />
+            <Label>{t(tab.title)}</Label>
           </NativeTabs.Trigger>
         ))}
       </NativeTabs>
@@ -57,7 +59,7 @@ export default function TabsLayout() {
       tabBar={(props) => <GlassTabBar {...props} />}
       screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: c.bg } }}
     >
-      {TABS.map((t) => <Tabs.Screen key={t.name} name={t.name} options={{ title: t.title }} />)}
+      {TABS.map((tab) => <Tabs.Screen key={tab.name} name={tab.name} options={{ title: t(tab.title) }} />)}
     </Tabs>
   );
 }
@@ -70,13 +72,14 @@ export default function TabsLayout() {
  */
 function GlassTabBar({ state, navigation }: BottomTabBarProps) {
   const { c } = useTheme();
+  const { t } = useT();
   const insets = useSafeAreaInsets();
 
   return (
     <View pointerEvents="box-none" style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 12) }]}>
       <Glass style={styles.bar} intensity={70}>
         {state.routes.map((route, index) => {
-          const tab = TABS.find((t) => t.name === route.name);
+          const tab = TABS.find((x) => x.name === route.name);
           if (!tab) return null;
           const focused = state.index === index;
           const color = focused ? c.tint : c.label;
@@ -85,7 +88,7 @@ function GlassTabBar({ state, navigation }: BottomTabBarProps) {
               key={route.key}
               accessibilityRole="tab"
               accessibilityState={{ selected: focused }}
-              accessibilityLabel={tab.title}
+              accessibilityLabel={t(tab.title)}
               onPress={() => {
                 const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
                 if (!focused && !event.defaultPrevented) {
@@ -97,9 +100,7 @@ function GlassTabBar({ state, navigation }: BottomTabBarProps) {
             >
               <View style={[styles.lozenge, focused && { backgroundColor: c.fill2 }]}>
                 <Icon name={tab.icon} size={22} color={color} />
-                <Text style={[typography.caption2, styles.label, { color, fontWeight: focused ? '700' : '500' }]} numberOfLines={1}>
-                  {tab.title}
-                </Text>
+                <T variant="caption2" weight={focused ? '700' : '500'} style={[styles.label, { color }]} lines={1}>{t(tab.title)}</T>
               </View>
             </Pressable>
           );
@@ -110,7 +111,7 @@ function GlassTabBar({ state, navigation }: BottomTabBarProps) {
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', paddingHorizontal: 16 },
+  wrap: { position: 'absolute', start: 0, end: 0, bottom: 0, alignItems: 'center', paddingHorizontal: 16 },
   bar: {
     flexDirection: 'row', width: '100%', maxWidth: 520, height: 64, borderRadius: radius.pill,
     paddingHorizontal: 6, alignItems: 'center',

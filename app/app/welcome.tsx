@@ -19,6 +19,7 @@ import { useT, type TKey } from '@/i18n';
 import { DEMO, useApp } from '@/state/app';
 import { Button, IconBubble, Spacer, T, tap, VStack } from '@/ui/components';
 import type { IconName } from '@/ui/icon';
+import { LanguageSwitch } from '@/ui/language';
 import { space, useTheme, type Hue } from '@/ui/theme';
 
 const PAGES: { key: 'programmes' | 'credits' | 'professional'; icon: IconName; hue: Hue }[] = [
@@ -28,7 +29,7 @@ const PAGES: { key: 'programmes' | 'credits' | 'professional'; icon: IconName; h
 ];
 
 export default function WelcomeScreen() {
-  const { t } = useT();
+  const { t, isRTL } = useT();
   const { enterDemo } = useApp();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -36,37 +37,55 @@ export default function WelcomeScreen() {
   const { width } = useWindowDimensions();
   const scroller = useRef<ScrollView>(null);
   const [page, setPage] = useState(0);
+  // The scroller reports offset 0 before it has been put on the first page.
+  const placed = useRef(false);
   const [entering, setEntering] = useState(false);
 
   const pageWidth = Math.min(width, 560);
+
+  // Every platform counts a right-to-left scroller's offset its own way, so
+  // the pager itself always runs left to right and Arabic lays its pages out
+  // from the far end: the first is on the right, and the next comes from the
+  // left, as an Arabic reader turns a page.
+  const pages = isRTL ? [...PAGES].reverse() : PAGES;
+  const slot = (index: number) => (isRTL ? PAGES.length - 1 - index : index);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const next = Math.round(e.nativeEvent.contentOffset.x / pageWidth);
+    if (!placed.current) return;
+    const next = slot(Math.round(e.nativeEvent.contentOffset.x / pageWidth));
     if (next !== page && next >= 0 && next < PAGES.length) setPage(next);
   };
   const goTo = (index: number) => {
     tap('select');
     setPage(index);
-    scroller.current?.scrollTo({ x: index * pageWidth, animated: true });
+    scroller.current?.scrollTo({ x: slot(index) * pageWidth, animated: true });
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.lg }}>
       <View style={{ width: pageWidth, alignSelf: 'center', flex: 1 }}>
-        <T variant="headline" tone="label2" align="center">{t('welcome.brand')}</T>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: space.xl, minHeight: 44 }}>
+          <T variant="headline" tone="label2">{t('welcome.brand')}</T>
+          <LanguageSwitch />
+        </View>
 
         <ScrollView
+          key={isRTL ? 'rtl' : 'ltr'}
           ref={scroller}
           horizontal
           pagingEnabled
           showsHorizontalScrollIndicator={false}
           onScroll={onScroll}
           scrollEventThrottle={32}
-          style={{ flex: 1 }}
+          style={{ flex: 1, direction: 'ltr' }}
+          onContentSizeChange={() => {
+            scroller.current?.scrollTo({ x: slot(page) * pageWidth, animated: false });
+            placed.current = true;
+          }}
         >
-          {PAGES.map((p) => (
+          {pages.map((p) => (
             <View
               key={p.key}
-              style={{ width: pageWidth, paddingHorizontal: space.xxl, justifyContent: 'center' }}
+              style={{ width: pageWidth, paddingHorizontal: space.xxl, justifyContent: 'center', direction: isRTL ? 'rtl' : 'ltr' }}
               accessible
               accessibilityLabel={`${t(`welcome.${p.key}.title` as TKey)}. ${t(`welcome.${p.key}.body` as TKey)}`}
             >

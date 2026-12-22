@@ -74,7 +74,7 @@ function ScheduleForm({ start, canEdit }: { start: PracticeProfile; canEdit: boo
                       <FieldRow label={t('business.to')} compact value={interval[1]} keyboardType="numbers-and-punctuation" autoCapitalize="none" onChangeText={(v) => change([interval[0], v])} />
                     </View>
                     {intervals.length > 1 ? (
-                      <View style={{ paddingRight: space.md }}>
+                      <View style={{ paddingEnd: space.md }}>
                         <IconButton icon="close" variant="gray" size={34} label={`${t('business.removeHours')}: ${t(`weekdays.${day}` as TKey)} ${interval[0]}`} onPress={() => setDay(day, intervals.filter((_x, k) => k !== n))} />
                       </View>
                     ) : null}
@@ -82,7 +82,7 @@ function ScheduleForm({ start, canEdit }: { start: PracticeProfile; canEdit: boo
                 );
               })}
               {intervals.length === 1 ? (
-                <View style={{ alignItems: 'flex-start', paddingLeft: space.xs }}>
+                <View style={{ alignItems: 'flex-start', paddingStart: space.xs }}>
                   <Button label={t('business.addShift')} icon="plus" variant="plain" size="small"
                     onPress={() => setDay(day, [...intervals, secondShift(intervals[0]!)])} />
                 </View>

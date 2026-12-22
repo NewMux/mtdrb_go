@@ -14,11 +14,11 @@ import { View } from 'react-native';
 import * as outbox from '@/sync/outbox';
 import type { OutboxEntry } from '@/sync/outbox';
 import { NetworkError } from '@/api/client';
-import { describeError } from '@/api/describe';
+import { describeError, describeRefusal } from '@/api/describe';
 import { ErrorCode } from '@/api/types';
 import { dropRefused } from '@/features/expenses';
 import { discardPhoto, failedPhotos, retryPhoto, type FailedPhoto } from '@/features/photos';
-import { useT } from '@/i18n';
+import { useT, type I18n } from '@/i18n';
 import { photoFiles } from '@/lib/photo-files';
 import { DEMO, useApp } from '@/state/app';
 import {
@@ -33,8 +33,8 @@ export default function SyncScreen() {
   const [photos, setPhotos] = useState<FailedPhoto[]>([]);
   const [photoNote, setPhotoNote] = useState<string | null>(null);
   const i18n = useT();
-  const { t, date } = i18n;
-  const status = describeSync(sync);
+  const { t, date, time, number } = i18n;
+  const status = describeSync(sync, i18n);
 
   const load = useCallback(async () => {
     if (!db) return;
@@ -83,19 +83,19 @@ export default function SyncScreen() {
           <HStack gap={space.md}>
             <IconBubble icon={status.icon} hue={DEMO ? 'orange' : status.hue} size={48} />
             <VStack gap={2} style={{ flex: 1 }}>
-              <T variant="headline">{DEMO ? 'Demo mode' : status.label}</T>
+              <T variant="headline">{DEMO ? t('outboxScreen.demo') : status.label}</T>
               <T variant="subhead" tone="label2">
-                {sync.lastSyncAt ? `Last synced ${new Date(sync.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Not synced on this device yet'}
+                {sync.lastSyncAt ? t('outboxScreen.lastSynced', { time: time(new Date(sync.lastSyncAt)) }) : t('outboxScreen.notYet')}
               </T>
             </VStack>
           </HStack>
           <View style={{ height: space.lg }} />
           <HStack justify="space-between">
             <VStack gap={0}>
-              <T variant="metricSmall">{sync.pending}</T>
-              <T variant="footnote" tone="label2">waiting to send</T>
+              <T variant="metricSmall">{number(sync.pending)}</T>
+              <T variant="footnote" tone="label2">{t('outboxScreen.waiting')}</T>
             </VStack>
-            <Button label="Sync Now" icon="sync" variant="filled" size="medium" busy={sync.running} onPress={() => { void syncNow(); }} />
+            <Button label={t('outboxScreen.syncNow')} icon="sync" variant="filled" size="medium" busy={sync.running} onPress={() => { void syncNow(); }} />
           </HStack>
         </Card>
       </View>
@@ -104,8 +104,8 @@ export default function SyncScreen() {
         <Banner
           style={{ marginHorizontal: space.lg, marginTop: space.lg }}
           tone="orange"
-          title="No server behind this build"
-          message="Everything you do is saved on this device and queued — but nothing can be sent, so credits are not burned, revenue is not recognised and invoices are not settled. That happens in the ledger, behind the API."
+          title={t('outboxScreen.demoTitle')}
+          message={t('outboxScreen.demoBody')}
         />
       ) : null}
 
@@ -113,18 +113,18 @@ export default function SyncScreen() {
         <Banner style={{ marginHorizontal: space.lg, marginTop: space.lg }} tone="red" message={sync.error} />
       ) : null}
 
-      <Section title="Refused" plain footer={failed.length || photos.length ? 'The server said no to these. Nothing else is held up behind them.' : undefined}>
+      <Section title={t('outboxScreen.refused')} plain footer={failed.length || photos.length ? t('outboxScreen.refusedFooter') : undefined}>
         {failed.length === 0 && photos.length === 0 ? (
-          <Card><EmptyState icon="checkCircle" hue="green" title="Nothing refused" message="Everything the server has seen, it accepted." /></Card>
+          <Card><EmptyState icon="checkCircle" hue="green" title={t('outboxScreen.nothingRefused')} message={t('outboxScreen.nothingRefusedBody')} /></Card>
         ) : (
           <VStack gap={space.md}>
             {failed.map((entry) => (
               <Card key={entry.id}>
-                <T variant="headline">{describeOperation(entry)}</T>
-                <T variant="subhead" tone="red" style={{ marginTop: 4 }}>{entry.error_message ?? 'The server refused this.'}</T>
+                <T variant="headline">{describeOperation(entry, t)}</T>
+                <T variant="subhead" tone="red" style={{ marginTop: 4 }}>{describeRefusal(entry.error_code, entry.error_message, i18n)}</T>
                 <HStack gap={space.sm} style={{ marginTop: space.md }}>
-                  <Button label="Try Again" variant="tinted" size="medium" style={{ flex: 1 }} full onPress={() => { void retry(entry); }} />
-                  <Button label="Discard" variant="destructive" size="medium" onPress={() => { void discard(entry); }} />
+                  <Button label={t('outboxScreen.tryAgain')} variant="tinted" size="medium" style={{ flex: 1 }} full onPress={() => { void retry(entry); }} />
+                  <Button label={t('common.discard')} variant="destructive" size="medium" onPress={() => { void discard(entry); }} />
                 </HStack>
               </Card>
             ))}
@@ -149,78 +149,61 @@ export default function SyncScreen() {
 }
 
 /** What the trainer did, in their words rather than the operation's. */
-function describeOperation(entry: OutboxEntry): string {
+function describeOperation(entry: OutboxEntry, t: I18n['t']): string {
+  const { data } = entry;
+  const named = (key: 'title' | 'name' | 'label' | 'vendor' | 'signed_name') => ({ name: String(data[key] ?? '') });
   switch (entry.type) {
     case 'attendance.mark':
-      if (entry.error_code === ErrorCode.InsufficientCredits) {
-        return 'Marking a session attended — the client had no sessions left';
-      }
-      return entry.error_code === ErrorCode.SessionCancelled
-        ? 'Marking a session — it had been cancelled'
-        : 'Marking a session';
-    case 'workout.start': return 'Starting a workout';
-    case 'workout.log_set': return 'Logging a set';
-    case 'workout.delete_set': return 'Deleting a set';
-    case 'workout.swap_exercise': return 'Swapping an exercise';
-    case 'workout.note_exercise': return 'Saving an exercise note';
-    case 'workout.complete': return 'Finishing a workout';
+      if (entry.error_code === ErrorCode.InsufficientCredits) return t('outboxScreen.ops.attendanceNoCredits');
+      return t(entry.error_code === ErrorCode.SessionCancelled ? 'outboxScreen.ops.attendanceCancelled' : 'outboxScreen.ops.attendance');
+    case 'workout.start': return t('outboxScreen.ops.workoutStart');
+    case 'workout.log_set': return t('outboxScreen.ops.logSet');
+    case 'workout.delete_set': return t('outboxScreen.ops.deleteSet');
+    case 'workout.swap_exercise': return t('outboxScreen.ops.swap');
+    case 'workout.note_exercise': return t('outboxScreen.ops.noteExercise');
+    case 'workout.complete': return t('outboxScreen.ops.workoutComplete');
     case 'payment.record':
-      return entry.error_code === ErrorCode.Overpayment
-        ? 'Recording a payment — it was more than the invoice owed'
-        : 'Recording a payment';
-    case 'payment.reverse': return 'Reversing a payment';
+      return t(entry.error_code === ErrorCode.Overpayment ? 'outboxScreen.ops.overpayment' : 'outboxScreen.ops.payment');
+    case 'payment.reverse': return t('outboxScreen.ops.reversePayment');
     case 'expense.record':
-      return entry.data.vendor ? `Recording the expense at ${String(entry.data.vendor)}` : 'Recording an expense';
-    case 'expense.void': return 'Voiding an expense';
-    case 'client.create': return 'Adding a client';
+      return data.vendor ? t('outboxScreen.ops.expenseAt', named('vendor')) : t('outboxScreen.ops.expense');
+    case 'expense.void': return t('outboxScreen.ops.voidExpense');
+    case 'client.create': return t('outboxScreen.ops.clientCreate');
     case 'client.update':
-      return entry.data.status === 'archived' ? 'Archiving a client'
-        : entry.data.status === 'active' && Object.keys(entry.data).length === 2 ? 'Bringing a client back'
-        : 'Updating a client';
-    case 'biometrics.record': return 'Recording a measurement';
-    case 'biometrics.delete': return 'Deleting a measurement';
-    case 'goal.save':
-      return entry.data.deleted
-        ? `Deleting the goal "${String(entry.data.title ?? '')}"`
-        : `Saving the goal "${String(entry.data.title ?? '')}"`;
+      return t(data.status === 'archived' ? 'outboxScreen.ops.clientArchive'
+        : data.status === 'active' && Object.keys(data).length === 2 ? 'outboxScreen.ops.clientRestore'
+        : 'outboxScreen.ops.clientUpdate');
+    case 'biometrics.record': return t('outboxScreen.ops.measure');
+    case 'biometrics.delete': return t('outboxScreen.ops.measureDelete');
+    case 'goal.save': return t(data.deleted ? 'outboxScreen.ops.goalDelete' : 'outboxScreen.ops.goalSave', named('title'));
     case 'goal.status':
-      return entry.data.status === 'achieved' ? 'Marking a goal achieved'
-        : entry.data.status === 'abandoned' ? 'Abandoning a goal' : 'Reopening a goal';
-    case 'note.save': return 'Saving a coach note';
-    case 'note.delete': return 'Deleting a coach note';
-    case 'injury.save':
-      return entry.data.deleted
-        ? `Deleting the injury "${String(entry.data.title ?? '')}"`
-        : `Saving the injury "${String(entry.data.title ?? '')}"`;
+      return t(data.status === 'achieved' ? 'outboxScreen.ops.goalAchieved'
+        : data.status === 'abandoned' ? 'outboxScreen.ops.goalAbandoned' : 'outboxScreen.ops.goalReopened');
+    case 'note.save': return t('outboxScreen.ops.noteSave');
+    case 'note.delete': return t('outboxScreen.ops.noteDelete');
+    case 'injury.save': return t(data.deleted ? 'outboxScreen.ops.injuryDelete' : 'outboxScreen.ops.injurySave', named('title'));
     case 'injury.status':
-      return entry.data.status === 'resolved' ? 'Marking an injury resolved'
-        : entry.data.status === 'recovering' ? 'Marking an injury recovering' : 'Marking an injury active again';
-    case 'parq.submit': return 'Recording a PAR-Q';
-    case 'parq.clear': return 'Recording medical clearance';
-    case 'waiver.publish': return `Publishing the waiver "${String(entry.data.title ?? '')}"`;
+      return t(data.status === 'resolved' ? 'outboxScreen.ops.injuryResolved'
+        : data.status === 'recovering' ? 'outboxScreen.ops.injuryRecovering' : 'outboxScreen.ops.injuryActive');
+    case 'parq.submit': return t('outboxScreen.ops.parq');
+    case 'parq.clear': return t('outboxScreen.ops.clearance');
+    case 'waiver.publish': return t('outboxScreen.ops.waiverPublish', named('title'));
     case 'waiver.sign':
       return entry.error_code === 'already_signed'
-        ? 'Signing a waiver — they had already signed it'
-        : `Signing the waiver as ${String(entry.data.signed_name ?? '')}`;
-    case 'tag.save':
-      return entry.error_code === 'tag_exists'
-        ? `Saving the tag "${String(entry.data.name ?? '')}" — that name is taken`
-        : `Saving the tag "${String(entry.data.name ?? '')}"`;
-    case 'tag.delete': return 'Deleting a tag';
-    case 'client.set_tags': return 'Changing a client\'s tags';
-    case 'session_type.save': return `Saving the session type "${String(entry.data.name ?? '')}"`;
-    case 'session_type.archive':
-      return entry.data.archived ? 'Taking a session type off the booking screen' : 'Offering a session type again';
-    case 'payment_method.save': return `Saving the payment details "${String(entry.data.label ?? '')}"`;
-    case 'payment_method.archive': return 'Removing a way to pay';
-    case 'session.book': return 'Booking a session — the slot may clash with another';
-    case 'session.reschedule': return 'Moving a session';
-    case 'session.cancel': return 'Cancelling a session';
+        ? t('outboxScreen.ops.waiverAlready') : t('outboxScreen.ops.waiverSign', named('signed_name'));
+    case 'tag.save': return t(entry.error_code === 'tag_exists' ? 'outboxScreen.ops.tagTaken' : 'outboxScreen.ops.tagSave', named('name'));
+    case 'tag.delete': return t('outboxScreen.ops.tagDelete');
+    case 'client.set_tags': return t('outboxScreen.ops.clientTags');
+    case 'session_type.save': return t('outboxScreen.ops.typeSave', named('name'));
+    case 'session_type.archive': return t(data.archived ? 'outboxScreen.ops.typeArchive' : 'outboxScreen.ops.typeRestore');
+    case 'payment_method.save': return t('outboxScreen.ops.methodSave', named('label'));
+    case 'payment_method.archive': return t('outboxScreen.ops.methodArchive');
+    case 'session.book': return t('outboxScreen.ops.book');
+    case 'session.reschedule': return t('outboxScreen.ops.reschedule');
+    case 'session.cancel': return t('outboxScreen.ops.cancel');
     case 'program.save':
-      return entry.error_code === ErrorCode.StaleProgram
-        ? `Saving the program "${String(entry.data.name ?? '')}" — sync first to load its weeks`
-        : `Saving the program "${String(entry.data.name ?? '')}"`;
-    case 'program.assign': return 'Assigning a program';
-    default: return 'A change';
+      return t(entry.error_code === ErrorCode.StaleProgram ? 'outboxScreen.ops.programStale' : 'outboxScreen.ops.programSave', named('name'));
+    case 'program.assign': return t('outboxScreen.ops.programAssign');
+    default: return t('outboxScreen.ops.unknown');
   }
 }

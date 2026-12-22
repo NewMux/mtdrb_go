@@ -16,6 +16,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
+import { describeError } from '@/api/describe';
 import { createClient, recordBiometrics, updateClient } from '@/features/actions';
 import { draftFromForm, emptyForm, listGoals, saveGoal, SITES, type FormError, type GoalForm, type GoalKind } from '@/features/goals';
 import {
@@ -29,7 +30,7 @@ import {
   Banner, Body, Button, FieldRow, HStack, IconTile, ListRow, ProgressBar, Section, Spacer, T,
 } from '@/ui/components';
 import { parseBodyWeight, parseSite } from '@/features/measurements';
-import { parseBodyFat } from '@/ui/format';
+import { parseBodyFat, unitLabel } from '@/ui/format';
 import { GoalFields, KindGrid } from '@/ui/goals';
 import type { IconName } from '@/ui/icon';
 import { ParqForm, WaiverForm, waiverReady, type WaiverDraft } from '@/ui/intake';
@@ -52,7 +53,8 @@ interface Contact {
 export default function IntakeScreen() {
   const params = useLocalSearchParams<{ client?: string; step?: IntakeStep }>();
   const { db, touch, syncNow, prefs } = useApp();
-  const { t } = useT();
+  const i18n = useT();
+  const { t } = i18n;
   const router = useRouter();
 
   const [clientId, setClientId] = useState<string | null>(params.client ?? null);
@@ -139,7 +141,7 @@ export default function IntakeScreen() {
       touch();
       await advance(typeof id === 'string' ? id : clientId);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('common.somethingWrong'));
+      setError(describeError(cause, i18n));
     } finally {
       setBusy(false);
     }
@@ -278,14 +280,14 @@ export default function IntakeScreen() {
           <>
             <Section footer={t('intake.savedOffline')}>
               <FieldRow first label={t('intake.contact.name')} value={contact.fullName} onChangeText={(fullName) => setContact({ ...contact, fullName })} autoCapitalize="words" placeholder={t('intake.contact.required')} />
-              <FieldRow label={t('intake.contact.phone')} value={contact.phone} onChangeText={(phone) => setContact({ ...contact, phone })} keyboardType="phone-pad" placeholder={t('intake.contact.phoneHint')} />
+              <FieldRow label={t('intake.contact.phone')} value={contact.phone} onChangeText={(phone) => setContact({ ...contact, phone })} keyboardType="phone-pad" figures placeholder={t('intake.contact.phoneHint')} />
               <FieldRow label={t('intake.contact.email')} value={contact.email} onChangeText={(email) => setContact({ ...contact, email })} keyboardType="email-address" autoCapitalize="none" placeholder={t('intake.contact.emailHint')} />
               <FieldRow label={t('intake.contact.birth')} value={contact.birth} onChangeText={(b) => setContact({ ...contact, birth: b })} keyboardType="numbers-and-punctuation" autoCapitalize="none" placeholder={t('intake.contact.birthHint')} />
             </Section>
             {birth === null ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>{t('intake.contact.birthInvalid')}</T> : null}
             <Section title={t('intake.contact.emergency')} footer={t('intake.contact.emergencyFooter')}>
               <FieldRow first label={t('intake.contact.emergencyName')} value={contact.emergencyName} onChangeText={(emergencyName) => setContact({ ...contact, emergencyName })} autoCapitalize="words" />
-              <FieldRow label={t('intake.contact.emergencyPhone')} value={contact.emergencyPhone} onChangeText={(emergencyPhone) => setContact({ ...contact, emergencyPhone })} keyboardType="phone-pad" />
+              <FieldRow label={t('intake.contact.emergencyPhone')} value={contact.emergencyPhone} onChangeText={(emergencyPhone) => setContact({ ...contact, emergencyPhone })} keyboardType="phone-pad" figures />
             </Section>
           </>
         ) : null}
@@ -310,13 +312,13 @@ export default function IntakeScreen() {
         {step === 'start' ? (
           <>
             <Section>
-              <FieldRow first label={t('intake.start.weight')} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="0" suffix={prefs.units} />
+              <FieldRow first label={t('intake.start.weight')} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="0" suffix={unitLabel(prefs.units)} />
               <FieldRow label={t('intake.start.bodyFat')} value={bodyFat} onChangeText={setBodyFat} keyboardType="decimal-pad" placeholder="0" suffix="%" />
             </Section>
             <Section title={t('intake.start.circumferences')} footer={t('intake.start.circumferencesFooter')}>
               {SITES.map((site, i) => (
                 <FieldRow key={site} first={i === 0} label={t(`intake.start.${site}` as TKey)} value={sites[site]}
-                  onChangeText={(v) => setSites({ ...sites, [site]: v })} keyboardType="decimal-pad" placeholder="0" suffix="cm" />
+                  onChangeText={(v) => setSites({ ...sites, [site]: v })} keyboardType="decimal-pad" placeholder="0" suffix={unitLabel('cm')} />
               ))}
             </Section>
             {startInvalid ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>{t('intake.start.invalid')}</T> : null}

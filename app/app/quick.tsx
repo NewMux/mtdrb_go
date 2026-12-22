@@ -11,21 +11,22 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { emptyProgram, saveProgram } from '@/features/programs';
+import { useT } from '@/i18n';
 import { useApp } from '@/state/app';
 import { HStack, IconButton, IconTile, T, tap } from '@/ui/components';
 import type { IconName } from '@/ui/icon';
 import { makeStyles, radius, space, type Hue } from '@/ui/theme';
 
-interface Action { key: string; label: string; detail: string; icon: IconName; hue: Hue }
+interface Action { key: 'book' | 'client' | 'workout' | 'sell' | 'payment' | 'expense' | 'program'; icon: IconName; hue: Hue }
 
 const ACTIONS: Action[] = [
-  { key: 'book', label: 'Book Session', detail: 'One-off or weekly', icon: 'calendar', hue: 'tint' },
-  { key: 'client', label: 'New Client', detail: 'Works offline', icon: 'personAdd', hue: 'green' },
-  { key: 'workout', label: 'Start Workout', detail: 'Log sets live', icon: 'play', hue: 'orange' },
-  { key: 'sell', label: 'Sell Package', detail: 'Invoice + link', icon: 'cart', hue: 'purple' },
-  { key: 'payment', label: 'Record Payment', detail: 'Cash, bank, wallet', icon: 'money', hue: 'teal' },
-  { key: 'expense', label: 'Add Expense', detail: 'Rent, kit, travel', icon: 'receipt', hue: 'red' },
-  { key: 'program', label: 'New Program', detail: 'Blank or template', icon: 'programs', hue: 'indigo' },
+  { key: 'book', icon: 'calendar', hue: 'tint' },
+  { key: 'client', icon: 'personAdd', hue: 'green' },
+  { key: 'workout', icon: 'play', hue: 'orange' },
+  { key: 'sell', icon: 'cart', hue: 'purple' },
+  { key: 'payment', icon: 'money', hue: 'teal' },
+  { key: 'expense', icon: 'receipt', hue: 'red' },
+  { key: 'program', icon: 'programs', hue: 'indigo' },
 ];
 
 export default function QuickScreen() {
@@ -33,8 +34,9 @@ export default function QuickScreen() {
   const insets = useSafeAreaInsets();
   const { db, touch } = useApp();
   const s = useStyles();
+  const { t } = useT();
 
-  const go = async (key: string) => {
+  const go = async (key: Action['key']) => {
     tap();
     router.back();
     switch (key) {
@@ -58,22 +60,22 @@ export default function QuickScreen() {
   return (
     <View style={[s.root, { paddingBottom: insets.bottom + space.lg }]}>
       <HStack justify="space-between" style={s.header}>
-        <T variant="title2">Create</T>
-        <IconButton icon="close" label="Close" variant="gray" size={32} onPress={() => router.back()} />
+        <T variant="title2">{t('titles.create')}</T>
+        <IconButton icon="close" label={t('common.close')} variant="gray" size={32} onPress={() => router.back()} />
       </HStack>
       <View style={s.grid}>
         {ACTIONS.map((a) => (
           <Pressable
             key={a.key}
             accessibilityRole="button"
-            accessibilityLabel={a.label}
+            accessibilityLabel={t(`quick.${a.key}.label`)}
             onPress={() => { void go(a.key); }}
             style={({ pressed }) => [s.tile, pressed && { opacity: 0.7, transform: [{ scale: 0.97 }] }]}
           >
             <IconTile icon={a.icon} hue={a.hue} size={40} />
             <View>
-              <T variant="headline">{a.label}</T>
-              <T variant="footnote" tone="label2">{a.detail}</T>
+              <T variant="headline">{t(`quick.${a.key}.label`)}</T>
+              <T variant="footnote" tone="label2">{t(`quick.${a.key}.detail`)}</T>
             </View>
           </Pressable>
         ))}

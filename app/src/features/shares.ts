@@ -16,9 +16,10 @@ import type { ApiClient } from '@/api/client';
 import type { Schema } from '@/api/conformance';
 import type { Database } from '@/db/types';
 import type { I18n, TKey } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { addLocalDays, localDay, parseDay } from '@/lib/day';
 import { counts } from '@/sync/outbox';
-import { load } from '@/ui/format';
+import { load, unitLabel, withSign } from '@/ui/format';
 import { formatValue, listGoals, sessionsPerWeek, siteLabel, SITES, type Goal, type GoalMetric, type Units } from './goals';
 import { e1rm } from './insights';
 import { practiceProfile } from './settings';
@@ -62,7 +63,7 @@ interface Lift { exerciseId: string; name: string; workoutId: string; on: string
 /** Every set that can hold a record, up to and including a day, in the order done. */
 async function lifts(db: Database, clientId: string, until: string): Promise<Lift[]> {
   return db.select<Lift>(
-    `SELECT sl.exercise_id AS exerciseId, coalesce(e.name, 'Exercise') AS name, w.id AS workoutId,
+    `SELECT sl.exercise_id AS exerciseId, coalesce(e.name, '') AS name, w.id AS workoutId,
             w.performed_on AS "on", sl.reps, sl.load_grams AS load
        FROM set_logs sl JOIN workout_sessions w ON w.id = sl.workout_session_id
        LEFT JOIN exercises e ON e.id = sl.exercise_id
@@ -126,7 +127,7 @@ export async function workoutRecap(db: Database, workoutId: string, o: RecapOpti
   );
   if (!w) return null;
   const sets = await db.select<{ exerciseId: string; name: string; reps: number | null; load: number | null; note: string }>(
-    `SELECT sl.exercise_id AS exerciseId, coalesce(e.name, 'Exercise') AS name, sl.reps, sl.load_grams AS load,
+    `SELECT sl.exercise_id AS exerciseId, coalesce(e.name, '') AS name, sl.reps, sl.load_grams AS load,
             coalesce(sl.notes, '') AS note
        FROM set_logs sl LEFT JOIN exercises e ON e.id = sl.exercise_id
       WHERE sl.workout_session_id = ? AND sl.completed = 1 AND sl.is_warmup = 0
@@ -399,7 +400,7 @@ type Words = Pick<I18n, 't' | 'number' | 'date'>;
 
 /** A total to the whole unit: nobody compares tonnes by the gram. */
 export function volumeText(grams: number, units: Units, { number }: Pick<I18n, 'number'>): string {
-  return `${number(Math.round(grams / (units === 'kg' ? 1000 : 453.59237)))} ${units}`;
+  return `${number(Math.round(grams / (units === 'kg' ? 1000 : 453.59237)))} ${unitLabel(units)}`;
 }
 
 /** "100 kg × 5", or "12 reps" for a bodyweight set. */
@@ -429,7 +430,7 @@ export function measureChange(m: ReportMeasurement, units: Units, { t }: Pick<I1
   if (m.from === null) return null;
   const d = m.to - m.from;
   if (d === 0) return t('shares.noChange');
-  return `${d > 0 ? '+' : '−'}${formatValue(m.metric, Math.abs(d), { units })}`;
+  return withSign(d, formatValue(m.metric, Math.abs(d), { units }));
 }
 
 /** The whole recap as a message, for when there is no signal to make a link. */
@@ -439,14 +440,14 @@ export function recapText(r: Recap, words: Words): string {
     t('shares.recapGreeting', { name: r.client_first_name, date: date(r.performed_on, 'medium') }),
     r.message,
     r.exercises.map((e) => [
-      `• ${e.name}: ${e.sets.map((s) => setText(s, r.units, words)).join(', ')}`,
+      `• ${shipped(e.name)}: ${e.sets.map((s) => setText(s, r.units, words)).join(t('common.listSeparator'))}`,
       ...[e.note, ...e.sets.map((s) => s.note)].filter(Boolean).map((n) => `  ${n}`),
     ].join('\n')).join('\n'),
     [
       t('shares.sets', { count: r.sets }),
       r.volume_grams > 0 ? t('shares.lifted', { total: volumeText(r.volume_grams, r.units, words) }) : null,
     ].filter(Boolean).join(' · '),
-    r.records.length ? t('shares.recordsLine', { lifts: r.records.map((x) => x.exercise).join(', ') }) : '',
+    r.records.length ? t('shares.recordsLine', { lifts: r.records.map((x) => shipped(x.exercise)).join(t('common.listSeparator')) }) : '',
   ];
   return blocks.filter(Boolean).join('\n\n');
 }

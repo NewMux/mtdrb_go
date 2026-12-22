@@ -17,6 +17,7 @@
  */
 
 import type { Database } from '@/db/types';
+import { currentI18n } from '@/i18n';
 import { newId } from '@/lib/id';
 import { localDay } from '@/lib/day';
 import { act } from './actions';
@@ -84,7 +85,7 @@ export async function sessionsBetween(db: Database, from: Date, to: Date, includ
     if (!s) {
       s = {
         id: r.id, startsAt: r.startsAt, endsAt: r.endsAt ?? r.startsAt, status: r.status,
-        location: r.location ?? '', notes: r.notes ?? '', typeId: r.typeId, typeName: r.typeName ?? 'Session',
+        location: r.location ?? '', notes: r.notes ?? '', typeId: r.typeId, typeName: r.typeName ?? currentI18n().t('session.fallback'),
         colour: r.colour, attendees: [],
       };
       byId.set(r.id, s);
@@ -238,12 +239,12 @@ export async function cancelSession(db: Database, sessionId: string): Promise<vo
 /** A client's upcoming sessions, soonest first. */
 export async function upcomingFor(db: Database, clientId: string, limit = 5) {
   return db.select<{ sessionId: string; startsAt: string; typeName: string; attendeeId: string }>(
-    `SELECT s.id AS sessionId, s.starts_at AS startsAt, coalesce(st.name, 'Session') AS typeName, sa.id AS attendeeId
+    `SELECT s.id AS sessionId, s.starts_at AS startsAt, coalesce(st.name, ?) AS typeName, sa.id AS attendeeId
        FROM session_attendees sa
        JOIN sessions s ON s.id = sa.session_id
        LEFT JOIN session_types st ON st.id = s.session_type_id
       WHERE sa.client_id = ? AND s.starts_at >= ? AND coalesce(s.status, '') != 'cancelled'
       ORDER BY s.starts_at LIMIT ?`,
-    [clientId, new Date().toISOString(), limit],
+    [currentI18n().t('session.fallback'), clientId, new Date().toISOString(), limit],
   );
 }

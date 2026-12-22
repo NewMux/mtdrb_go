@@ -17,11 +17,12 @@ import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, View } 
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ApiError, NetworkError } from '@/api/client';
+import { ApiError } from '@/api/client';
+import { describeError, describeRefusal } from '@/api/describe';
 import { ErrorCode } from '@/api/types';
 import { UnsentWorkError } from '@/db/owner';
 import { MIN_PASSWORD, passwordStrength } from '@/features/onboarding';
-import { useT } from '@/i18n';
+import { useT, type I18n } from '@/i18n';
 import { defaultCurrency } from '@/lib/locale';
 import { useApp } from '@/state/app';
 import { Banner, Button, Field, IconTile, ProgressBar, Spacer, T, VStack } from '@/ui/components';
@@ -39,7 +40,8 @@ const STRENGTH_VALUE: Record<ReturnType<typeof passwordStrength>, number> = {
 
 export default function SignUpScreen() {
   const { api, signUp } = useApp();
-  const { t } = useT();
+  const i18n = useT();
+  const { t } = i18n;
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
@@ -70,7 +72,7 @@ export default function SignUpScreen() {
       // The root gate takes it from here: a new practice goes to set-up.
     } catch (cause) {
       if (cause instanceof UnsentWorkError) { setUnsent(cause); return; }
-      const message = describe(cause, t);
+      const message = describe(cause, i18n);
       // An email already taken, or a password the server refused, is fixed
       // on the first page.
       if (cause instanceof ApiError && (cause.fields?.email || cause.fields?.password || cause.code === ErrorCode.EmailTaken)) {
@@ -200,15 +202,10 @@ export default function SignUpScreen() {
 }
 
 /** Turns the server's machine code into something a person can act on. */
-function describe(cause: unknown, t: ReturnType<typeof useT>['t']): string {
-  if (cause instanceof NetworkError) return t('signIn.noConnection');
-  if (cause instanceof ApiError) {
-    if (cause.code === ErrorCode.EmailTaken) return t('errors.emailTaken');
-    if (cause.code === ErrorCode.Validation) {
-      const fields = cause.fields ? Object.values(cause.fields) : [];
-      return fields[0] ?? cause.message;
-    }
-    return cause.message;
+function describe(cause: unknown, i18n: I18n): string {
+  // One field at a time is on screen, so its own text is the clearer one.
+  if (cause instanceof ApiError && cause.code === ErrorCode.Validation && cause.fields) {
+    return describeRefusal(cause.code, Object.values(cause.fields)[0] ?? cause.message, i18n);
   }
-  return cause instanceof Error ? cause.message : t('common.somethingWrong');
+  return describeError(cause, i18n, 'signIn.noConnection');
 }

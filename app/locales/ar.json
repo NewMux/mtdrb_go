@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "يستخدم CoachPulse الكاميرا لالتقاط صور تقدم عملائك وتصوير الإيصالات التي ترفقها بالمصروفات.",
+    "NSPhotoLibraryUsageDescription": "لا يفتح CoachPulse إلا الصور التي تختارها: صورة تقدم لعميل أو إيصال مصروف أو شعارك."
+  }
+}

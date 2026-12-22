@@ -14,6 +14,8 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { MOVEMENT_PATTERNS, PATTERN_HUE, PATTERN_LABEL } from '@/features/library';
 import { getProgram, newPrescription, saveProgram } from '@/features/programs';
+import { useT } from '@/i18n';
+import { libraryMatch, shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
 import { Body, ChipBar, EmptyState, IconTile, ListRow, SearchField, Section, Spacer, tap } from '@/ui/components';
 import { space } from '@/ui/theme';
@@ -25,6 +27,7 @@ export default function ExercisesScreen() {
   const picking = !!program && !!day;
   const { db, touch } = useApp();
   const router = useRouter();
+  const { t } = useT();
   const [search, setSearch] = useState('');
   const [pattern, setPattern] = useState<string>('all');
 
@@ -33,12 +36,13 @@ export default function ExercisesScreen() {
             coalesce(primary_muscle,'') AS muscle
        FROM exercises
       WHERE archived_at IS NULL
-        AND (? = '' OR name LIKE '%' || ? || '%' OR equipment LIKE '%' || ? || '%' OR primary_muscle LIKE '%' || ? || '%')
       ORDER BY name`,
-    [search.trim(), search.trim(), search.trim(), search.trim()],
-  ), [search]);
+  ), []);
 
-  const all = exercises.data ?? [];
+  // Filtered here rather than in SQL: the Arabic names are the app's, not the
+  // table's (i18n/library), and the whole library is a few dozen rows.
+  const all = (exercises.data ?? [])
+    .filter((e) => !search.trim() || [e.name, e.equipment, e.muscle].some((v) => libraryMatch(v, search)));
   const patterns = MOVEMENT_PATTERNS.filter((p) => all.some((e) => normalise(e.category) === p));
   const shown = pattern === 'all' ? all : all.filter((e) => normalise(e.category) === pattern);
   const groups = new Map<string, Exercise[]>();
@@ -68,30 +72,30 @@ export default function ExercisesScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: picking ? 'Add Exercise' : 'Exercises' }} />
+      <Stack.Screen options={{ title: picking ? t('dayEditor.add') : t('titles.exercises') }} />
       <Body keyboard>
         <View style={{ paddingHorizontal: space.lg }}>
-          <SearchField value={search} onChangeText={setSearch} placeholder="Name, equipment or muscle" />
+          <SearchField value={search} onChangeText={setSearch} placeholder={t('library.searchHint')} />
         </View>
         <Spacer size={space.md} />
         <ChipBar
           value={pattern}
           onChange={setPattern}
-          options={[{ value: 'all', label: 'All', count: all.length }, ...patterns.map((p) => ({ value: p, label: PATTERN_LABEL[p] ?? p }))]}
+          options={[{ value: 'all', label: t('roster.all'), count: all.length }, ...patterns.map((p) => ({ value: p, label: shipped(PATTERN_LABEL[p] ?? p) }))]}
         />
         {shown.length === 0 ? (
-          <EmptyState icon="search" title="No exercise matches" message="Try a different word." />
+          <EmptyState icon="search" title={t('library.noMatch')} message={t('library.noMatchBody')} />
         ) : [...groups].map(([k, list]) => (
-          <Section key={k} title={PATTERN_LABEL[k] ?? k}>
+          <Section key={k} title={shipped(PATTERN_LABEL[k] ?? k)}>
             {list.map((e, i) => (
               <ListRow
                 key={e.id}
                 first={i === 0}
                 leading={<IconTile icon="strength" hue={PATTERN_HUE[k] ?? 'gray'} size={30} />}
-                title={e.name}
-                subtitle={[e.muscle, e.equipment].filter(Boolean).join(' · ')}
+                title={shipped(e.name)}
+                subtitle={[e.muscle, e.equipment].filter(Boolean).map(shipped).join(' · ')}
                 accessory="none"
-                value={picking ? 'Add' : undefined}
+                value={picking ? t('library.add') : undefined}
                 valueTone="tint"
                 onPress={picking ? () => { void pick(e); } : undefined}
               />

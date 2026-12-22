@@ -11,8 +11,9 @@
 
 import { lowBalanceThreshold } from './settings';
 import type { Database } from '@/db/types';
+import { currentI18n } from '@/i18n';
 import { addLocalDays, localDay } from '@/lib/day';
-import { money } from '@/ui/format';
+import { dateText, money } from '@/ui/format';
 import { goalAlerts } from './goals';
 import { lowBalanceClients, PAID_MINOR, STANDING_PAYMENT, type LowBalanceClient } from './queries';
 
@@ -36,6 +37,7 @@ export interface Nudge {
  */
 export async function nudges(db: Database, threshold?: number, now = new Date()): Promise<Nudge[]> {
   const out: Nudge[] = [];
+  const { t } = currentI18n();
 
   const unmarked = await db.selectOne<{ n: number }>(
     `SELECT count(*) AS n FROM session_attendees sa JOIN sessions s ON s.id = sa.session_id
@@ -46,8 +48,8 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
   if ((unmarked?.n ?? 0) > 0) {
     out.push({
       key: 'unmarked', kind: 'unmarked', count: unmarked!.n,
-      title: `${unmarked!.n} session${unmarked!.n === 1 ? '' : 's'} to mark`,
-      detail: 'Finished but not marked — the credit and the revenue are waiting on you.',
+      title: t('nudges.unmarked', { count: unmarked!.n }),
+      detail: t('nudges.unmarkedBody'),
     });
   }
 
@@ -62,8 +64,8 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
   if ((overdue?.n ?? 0) > 0) {
     out.push({
       key: 'overdue', kind: 'overdue', count: overdue!.n,
-      title: `${overdue!.n} overdue invoice${overdue!.n === 1 ? '' : 's'}`,
-      detail: `${money(overdue!.total, overdue!.currency ?? '')} past its due date.`,
+      title: t('nudges.overdue', { count: overdue!.n }),
+      detail: t('nudges.overdueBody', { amount: money(overdue!.total, overdue!.currency ?? '') }),
     });
   }
 
@@ -71,14 +73,14 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
   for (const c of low.slice(0, 3)) {
     out.push({
       key: `renew-${c.id}`, kind: 'renew', clientId: c.id,
-      title: c.creditsRemaining <= 0 ? `${c.fullName} is out of sessions` : `${c.fullName} has ${c.creditsRemaining} left`,
-      detail: c.creditsRemaining < 0 ? 'Overdrawn — sell a renewal before the next session.' : 'A good moment to offer the next pack.',
+      title: c.creditsRemaining <= 0 ? t('nudges.out', { name: c.fullName }) : t('nudges.low', { name: c.fullName, count: c.creditsRemaining }),
+      detail: c.creditsRemaining < 0 ? t('nudges.overdrawnBody') : t('nudges.lowBody'),
     });
   }
   if (low.length > 3) {
     out.push({
       key: 'renew-more', kind: 'renew', count: low.length - 3,
-      title: `${low.length - 3} more to renew`, detail: 'See everyone running low.',
+      title: t('nudges.more', { count: low.length - 3 }), detail: t('nudges.moreBody'),
     });
   }
 
@@ -86,8 +88,8 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
   for (const c of inactive.slice(0, 2)) {
     out.push({
       key: `inactive-${c.id}`, kind: 'inactive', clientId: c.id,
-      title: `${c.fullName} hasn't trained in ${c.days} days`,
-      detail: 'Nothing booked. A quick message keeps them coming back.',
+      title: t('nudges.inactive', { name: c.fullName, count: c.days }),
+      detail: t('nudges.inactiveBody'),
     });
   }
 
@@ -103,8 +105,8 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
   for (const c of clearance.slice(0, 2)) {
     out.push({
       key: `clear-${c.id}`, kind: 'clearance', clientId: c.id,
-      title: `${c.fullName} needs medical clearance`,
-      detail: 'Their PAR-Q flagged something. Get sign-off before training hard.',
+      title: t('nudges.clearance', { name: c.fullName }),
+      detail: t('nudges.clearanceBody'),
     });
   }
 
@@ -114,8 +116,8 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
   for (const g of goals.reached.slice(0, 2)) {
     out.push({
       key: `goal-reached-${g.id}`, kind: 'goal_reached', clientId: g.clientId,
-      title: `${g.clientName} reached their goal`,
-      detail: `${g.title} — mark it achieved and send congratulations.`,
+      title: t('nudges.goalReached', { name: g.clientName }),
+      detail: t('nudges.goalReachedBody', { goal: g.title }),
     });
   }
   for (const g of goals.behind.slice(0, 2)) {
@@ -123,9 +125,9 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
     out.push({
       key: `goal-behind-${g.id}`, kind: 'goal_behind', clientId: g.clientId,
       title: days < 0
-        ? `${g.clientName}'s goal is ${-days} day${days === -1 ? '' : 's'} past its date`
-        : `${g.clientName}'s goal is due in ${days} day${days === 1 ? '' : 's'}`,
-      detail: `${g.title} is behind pace. Adjust the plan, or move the date together.`,
+        ? t('nudges.goalPast', { name: g.clientName, count: -days })
+        : t('nudges.goalDue', { name: g.clientName, count: days }),
+      detail: t('nudges.goalBehindBody', { goal: g.title }),
     });
   }
 
@@ -232,7 +234,7 @@ export async function liftRecords(db: Database, clientId: string, limit = 6): Pr
   const rows = await db.select<{
     exerciseId: string; name: string; on: string; reps: number; load: number;
   }>(
-    `SELECT sl.exercise_id AS exerciseId, coalesce(e.name, 'Exercise') AS name, w.performed_on AS "on",
+    `SELECT sl.exercise_id AS exerciseId, coalesce(e.name, '') AS name, w.performed_on AS "on",
             sl.reps, sl.load_grams AS load
        FROM set_logs sl
        JOIN workout_sessions w ON w.id = sl.workout_session_id
@@ -317,17 +319,18 @@ export interface ClientFlag {
 /** Intake and compliance gaps worth seeing before a session. */
 export async function clientFlags(db: Database, clientId: string): Promise<ClientFlag[]> {
   const flags: ClientFlag[] = [];
+  const { t } = currentI18n();
   const parq = await db.selectOne<{ requires_clearance: number | null; cleared_at: string | null }>(
     `SELECT requires_clearance, cleared_at FROM parq_responses WHERE client_id = ?
       ORDER BY completed_at DESC, id DESC LIMIT 1`,
     [clientId],
   );
-  if (!parq) flags.push({ key: 'parq', label: 'No PAR-Q', hue: 'orange' });
-  else if (parq.requires_clearance === 1 && !parq.cleared_at) flags.push({ key: 'clearance', label: 'Needs clearance', hue: 'red' });
+  if (!parq) flags.push({ key: 'parq', label: t('flags.parq'), hue: 'orange' });
+  else if (parq.requires_clearance === 1 && !parq.cleared_at) flags.push({ key: 'clearance', label: t('flags.clearance'), hue: 'red' });
   const waiver = await db.selectOne<{ n: number }>(
     `SELECT count(*) AS n FROM waiver_signatures WHERE client_id = ?`, [clientId],
   );
-  if ((waiver?.n ?? 0) === 0) flags.push({ key: 'waiver', label: 'Waiver unsigned', hue: 'orange' });
+  if ((waiver?.n ?? 0) === 0) flags.push({ key: 'waiver', label: t('flags.waiver'), hue: 'orange' });
   return flags;
 }
 
@@ -354,7 +357,7 @@ export async function collectedByMonth(db: Database, months = 6, now = new Date(
   for (let i = 0; i < months; i++) {
     const d = new Date(start.getFullYear(), start.getMonth() + i, 1);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    out.push({ month: key, label: d.toLocaleDateString(undefined, { month: 'short' }), minor: map.get(key) ?? 0 });
+    out.push({ month: key, label: dateText(d, { month: 'short' }), minor: map.get(key) ?? 0 });
   }
   return out;
 }

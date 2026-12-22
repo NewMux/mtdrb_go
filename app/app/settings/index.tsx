@@ -29,7 +29,7 @@ export default function SettingsScreen() {
   const { t } = i18n;
   const router = useRouter();
   const owner = useIsOwner();
-  const status = describe(sync);
+  const status = describe(sync, i18n);
 
   const practice = useQuery((d) => practiceProfile(d), []).data;
   const methods = useQuery((d) => paymentMethods(d), []).data;
@@ -94,7 +94,7 @@ export default function SettingsScreen() {
       </Section>
 
       <Section title={t('settings.groupDevice')}>
-        <ListRow first icon="circleHalf" hue="indigo" title={t('settings.preferencesRow')} value={t(`prefs.${prefs.theme}`)} onPress={() => go('/settings/preferences')} />
+        <ListRow first icon="circleHalf" hue="indigo" title={t('settings.preferencesRow')} value={t(i18n.locale === 'ar' ? 'prefs.arabic' : 'prefs.english')} onPress={() => go('/settings/preferences')} />
         <ListRow icon="sync" hue={status.hue} title={t('settings.syncRow')} value={DEMO ? t('settings.syncDemo') : status.label} onPress={() => go('/sync')} />
       </Section>
 

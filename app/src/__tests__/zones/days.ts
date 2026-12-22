@@ -13,7 +13,8 @@ import { recordBiometrics, recordPayment, startWorkout } from '@/features/action
 import { assignProgram } from '@/features/programs';
 import { nudges, weekGlance } from '@/features/insights';
 import { addLocalDays, localDay, parseDay } from '@/lib/day';
-import { dueLabel, shortDate } from '@/ui/format';
+import { shortDate } from '@/ui/format';
+import { i18nFor } from '@/i18n';
 import { daysUntil } from '@/i18n/format';
 import * as outbox from '@/sync/outbox';
 
@@ -92,8 +93,8 @@ export function localDaySuite(zone: string, wallClock: () => Date): void {
   it('counts days to a due date from today here', () => {
     expect(daysUntil('2026-12-19', at)).toBe(0);
     expect(daysUntil('2026-12-20', at)).toBe(1);
-    expect(dueLabel('2026-12-18', at)).toBe('1 day overdue');
-    expect(dueLabel('2026-12-19', at)).toBe('due today');
+    expect(i18nFor('en', 'latn').due('2026-12-18', at)).toBe('1 day overdue');
+    expect(i18nFor('en', 'latn').due('2026-12-19', at)).toBe('due today');
   });
 });
 }

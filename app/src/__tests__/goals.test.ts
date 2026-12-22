@@ -288,7 +288,7 @@ describe('goals on the device', () => {
     const goalNudges = list.filter((n) => n.kind === 'goal_reached' || n.kind === 'goal_behind');
     expect(goalNudges.map((n) => [n.kind, n.clientId, n.title])).toEqual([
       ['goal_reached', 'c1', 'Dana Rivers reached their goal'],
-      ['goal_behind', 'c2', "Morgan Hale's goal is due in 9 days"],
+      ['goal_behind', 'c2', "Morgan Hale’s goal is due in 9 days"],
     ]);
 
     const withProgress = await goalsWithProgress(db, 'c2', NOW);

@@ -9,6 +9,7 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
+import { describeError } from '@/api/describe';
 import { clearParq, parqComplete, submitParq, type ParqAnswers } from '@/features/intake';
 import { useT } from '@/i18n';
 import { useApp } from '@/state/app';
@@ -19,7 +20,8 @@ import { space } from '@/ui/theme';
 export default function ParqScreen() {
   const { client } = useLocalSearchParams<{ client: string }>();
   const { db, touch, syncNow } = useApp();
-  const { t } = useT();
+  const i18n = useT();
+  const { t } = i18n;
   const router = useRouter();
   const [answers, setAnswers] = useState<ParqAnswers>({});
   const [cleared, setCleared] = useState(false);
@@ -36,7 +38,7 @@ export default function ParqScreen() {
       void syncNow();
       router.back();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('common.somethingWrong'));
+      setError(describeError(cause, i18n));
     } finally {
       setBusy(false);
     }

@@ -28,8 +28,8 @@ leaves:
   server endpoints are all here; apart from onboarding (now rebuilt, see
   "First-run onboarding" below), settings and account security (rebuilt,
   see "Settings and account" below) and the price list (rebuilt, see "The
-  business side" below) the app does not call them yet: locations,
-  Arabic and right to left, and the recorded demo. Only
+  business side" below) and Arabic (see "Arabic and right to left" below) the
+  app does not call them yet: locations and the recorded demo. Only
   main's logic modules came across, so those screens can be rebuilt on them
   in the iOS 27 idiom: `src/i18n/*` (English and Arabic dictionaries,
   plurals, formatting), `src/db/forget.ts`, `src/api/{schema.d,conformance,describe,account}.ts`,
@@ -43,7 +43,7 @@ leaves:
 | | |
 |---|---|
 | Server tests | 366 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 375 offline (the day tests in two time zones), plus 15 against a live server |
+| Client tests | 400 offline (the day tests in two time zones), plus 15 against a live server |
 | Production Go | ~29,100 lines |
 | Test Go | ~16,900 lines |
 | Migrations | 26, each verified to roll back and reapply |
@@ -71,6 +71,55 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    it yet.
 
 ---
+
+## Arabic and right to left (2026-12-22)
+
+The app had an Arabic dictionary and a third of its screens used it. The rest
+were written in English, dates came out in the phone's language whatever the
+app was set to, and nothing turned round.
+
+- **Everything the app says is in both languages**: every screen, sheet,
+  empty state, error, accessibility label, nudge, reason for a suggested load,
+  and the two iOS permission prompts. The server's refusals are said in Arabic
+  by their code; English keeps the server's sentence, which names the figures.
+- **Settings → Language and Appearance**: System, English, العربية, and the
+  other language is one tap away on the welcome page. System takes the first
+  of the phone's languages we have. Android and iOS also list both in their
+  own per-app language settings.
+- **The layout turns round**: `start`/`end` everywhere, back and onward
+  chevrons mirrored, the calendar, charts and progress bars read from the
+  right. On a phone the direction is fixed as the app starts, so changing it
+  asks first and restarts; on the web it happens in place.
+- **Figures.** Dates use the Gulf's month names and the Gregorian calendar;
+  money, units (كغ، سم، د) and all six Arabic plural forms follow the
+  language. Digits are 0–9, as prices and IBANs are written in the Gulf;
+  fields accept ٠–٩. Ranges, signs, phone numbers and IBANs keep their order,
+  and a line that opens with a Latin name still runs from the right.
+- **The exercise library in Arabic** (`app/src/i18n/library.ts`): 66
+  exercises, muscles, equipment and the starter templates. The data stays in
+  English, because it is what the server seeds and history hangs on; only what
+  is shown changes. Search finds an exercise by either name, with or without
+  hamzas.
+- **Messages to a client** are written in English or Arabic from the same
+  sheet, starting in the app's language: the coach's language and the client's
+  are not always the same.
+
+Decisions taken without asking, as the owner asked:
+
+- What a trainer typed is never translated. A copied template is written in
+  the language on screen and is theirs from then on.
+- One word per idea: عميل، جلسة، حصة، باقة، رصيد، برنامج. A native-speaking
+  coach should still read it through before launch.
+
+`wording.test.ts` fails on English typed into a screen or a feature, on
+`left`/`right` in a style, and on a date in the device's language;
+`i18n.test.ts` on a key that is missing, still English, or short of a plural
+form; `library.test.ts` on a library word with no Arabic. Every screen was
+walked in the web demo in Arabic at 390 px, light and dark.
+
+Not here: the pages a client opens (invoice, recap, report), the hosted legal
+pages and emails are in English. Neither the restart nor the mirrored layout
+has been seen on a real iPhone or Android phone: only the web build runs here.
 
 ## Progress photos, measurements, the logo and erasing a client (2026-12-22)
 
@@ -268,8 +317,7 @@ signing out left the practice's clients on the phone.
 - **A form row** lets its input give way, so labels no longer wrap and units no
   longer run off the card on the web.
 
-Not in this slice: choosing a language (with Arabic). The logo came with
-progress photos.
+The logo came later with progress photos, and the language with Arabic.
 
 ---
 
@@ -581,8 +629,7 @@ that carry no bank details.
   online, offline, refused and retried, the checklist, IBAN, TRN and
   password checks) and the demo's seeded, already set-up practice.
 
-Not in this slice: contact
-import for the first client, and a language choice (with Arabic).
+Not in this slice: contact import for the first client.
 
 ---
 
@@ -642,8 +689,8 @@ Each fix has a Jest test that failed before it, against real SQLite.
   session (`POST /v1/session/logout`), and still keeps the device's data
   for the same practice.
 - **Translations are wired.** The root layout provides main's i18n
-  (`useT()`), in English with Latin digits until the Arabic pass; the
-  sign-in screen's new question is the first to use it, in both languages.
+  (`useT()`); the sign-in screen's new question was the first to use it. The
+  rest followed ("Arabic and right to left" above).
 
 ---
 
@@ -1170,7 +1217,8 @@ In order. The product decisions they follow are in
 11. ~~**Share links**~~ done: a workout recap and a monthly progress report.
 12. ~~**Progress photos and measurements**~~ done, with the invoice logo and
     erasing a client.
-13. **Arabic and right to left** across the redesign.
+13. ~~**Arabic and right to left**~~ done across the app. The pages a client
+    opens (invoice, recap, report) are still in English.
 14. **Accessibility and resilience.**
 15. **Retention insights, an ICS feed, recurring invoices.**
 

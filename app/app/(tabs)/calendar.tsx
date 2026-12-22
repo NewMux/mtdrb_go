@@ -15,13 +15,14 @@ import { Pressable, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { busyDays, dayKey, sessionsBetween, type CalendarSession } from '@/features/scheduling';
+import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import {
   Avatar, Card, EmptyState, HStack, IconButton, Page, Section, Segmented, Spacer, T, Tag, tap, VStack,
 } from '@/ui/components';
 import { SyncBadge } from '@/ui/sync-badge';
-import { clockTime } from '@/ui/format';
-import { makeStyles, radius, space, useTheme, wash } from '@/ui/theme';
+import { clockTime, dateText, timeRange } from '@/ui/format';
+import { makeStyles, radius, space, textEnd, useTheme, wash } from '@/ui/theme';
 
 const HOUR_HEIGHT = 64;
 const FIRST_HOUR = 6;
@@ -36,6 +37,7 @@ function startOfWeek(d: Date) { const s = startOfDay(d); return addDays(s, -((s.
 export default function CalendarScreen() {
   const router = useRouter();
   const { sync, syncNow } = useApp();
+  const { t } = useT();
   const s = useStyles();
   const [selected, setSelected] = useState(() => startOfDay(new Date()));
   const [view, setView] = useState<'day' | 'agenda'>('day');
@@ -60,23 +62,23 @@ export default function CalendarScreen() {
   const openSession = (id: string) => router.push({ pathname: '/session/[id]', params: { id } });
 
   const isToday = dayKey(selected) === dayKey(new Date());
-  const month = selected.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const month = dateText(selected, { month: 'long', year: 'numeric' });
 
   return (
     <Page
-      title="Calendar"
+      title={t('nav.calendar')}
       eyebrow={month}
       refreshing={sync.running}
       onRefresh={() => { void syncNow(); }}
       trailing={
         <>
           <SyncBadge />
-          <IconButton icon="plus" label="Book a session" onPress={() => book()} />
+          <IconButton icon="plus" label={t('calendar.book')} onPress={() => book()} />
         </>
       }
     >
       <View style={s.weekHeader}>
-        <IconButton icon="chevronLeft" label="Previous week" size={34} variant="gray" onPress={() => setSelected(addDays(selected, -7))} />
+        <IconButton icon="chevronLeft" label={t('calendar.previousWeek')} size={34} variant="gray" onPress={() => setSelected(addDays(selected, -7))} />
         <View style={s.week}>
           {days.map((d) => {
             const key = dayKey(d);
@@ -87,13 +89,13 @@ export default function CalendarScreen() {
               <Pressable
                 key={key}
                 accessibilityRole="button"
-                accessibilityLabel={d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}
+                accessibilityLabel={dateText(d, { weekday: 'long', day: 'numeric', month: 'long' })}
                 accessibilityState={{ selected: on }}
                 onPress={() => { tap('select'); setSelected(d); }}
                 style={s.day}
               >
                 <T variant="caption2" tone={on ? 'tint' : 'label2'} weight="600">
-                  {d.toLocaleDateString(undefined, { weekday: 'narrow' })}
+                  {dateText(d, { weekday: 'narrow' })}
                 </T>
                 <View style={[s.dateBubble, on && s.dateOn, !on && today && s.dateToday]}>
                   <T variant="headline" style={on ? s.dateOnText : today ? s.todayText : undefined}>{d.getDate()}</T>
@@ -105,20 +107,20 @@ export default function CalendarScreen() {
             );
           })}
         </View>
-        <IconButton icon="chevronRight" label="Next week" size={34} variant="gray" onPress={() => setSelected(addDays(selected, 7))} />
+        <IconButton icon="chevronRight" label={t('calendar.nextWeek')} size={34} variant="gray" onPress={() => setSelected(addDays(selected, 7))} />
       </View>
 
       <View style={{ paddingHorizontal: space.lg, marginTop: space.md }}>
         <HStack gap={space.sm}>
           <Segmented
             style={{ flex: 1 }}
-            options={[{ value: 'day', label: 'Day' }, { value: 'agenda', label: 'Next 2 Weeks' }] as const}
+            options={[{ value: 'day', label: t('calendar.day') }, { value: 'agenda', label: t('calendar.twoWeeks') }] as const}
             value={view}
             onChange={setView}
           />
           {!isToday ? (
             <Pressable accessibilityRole="button" onPress={() => setSelected(startOfDay(new Date()))} style={s.todayBtn}>
-              <T variant="subhead" tone="tint" weight="600">Today</T>
+              <T variant="subhead" tone="tint" weight="600">{t('calendar.today')}</T>
             </Pressable>
           ) : null}
         </HStack>
@@ -126,10 +128,11 @@ export default function CalendarScreen() {
 
       {view === 'day' ? (
         <>
-          <Section plain title={selected.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}>
+          <Section plain title={dateText(selected, { weekday: 'long', day: 'numeric', month: 'long' })}>
             <T variant="subhead" tone="label2" style={{ marginTop: -space.xs, marginBottom: space.md, paddingHorizontal: space.xs }}>
-              {(daySessions.data ?? []).length === 0 ? 'Nothing booked — tap an hour to book.' :
-                `${(daySessions.data ?? []).length} session${(daySessions.data ?? []).length === 1 ? '' : 's'} · ${(daySessions.data ?? []).reduce((n, x) => n + x.attendees.length, 0)} clients`}
+              {(daySessions.data ?? []).length === 0 ? t('calendar.tapToBook') :
+                [t('counts.sessions', { count: (daySessions.data ?? []).length }),
+                  t('counts.clients', { count: (daySessions.data ?? []).reduce((n, x) => n + x.attendees.length, 0) })].join(' · ')}
             </T>
             <Card padded={false} style={{ overflow: 'hidden' }}>
               <DayTimeline sessions={daySessions.data ?? []} day={selected} onBook={book} onOpen={openSession} />
@@ -148,6 +151,7 @@ function DayTimeline({
 }: { sessions: CalendarSession[]; day: Date; onBook: (hour: number) => void; onOpen: (id: string) => void }) {
   const { c } = useTheme();
   const s = useStyles();
+  const { t } = useT();
   const hours = Array.from({ length: LAST_HOUR - FIRST_HOUR }, (_, i) => FIRST_HOUR + i);
   const now = new Date();
   const showNow = dayKey(now) === dayKey(day) && now.getHours() >= FIRST_HOUR && now.getHours() < LAST_HOUR;
@@ -162,7 +166,7 @@ function DayTimeline({
         <Pressable
           key={h}
           accessibilityRole="button"
-          accessibilityLabel={`Book at ${h}:00`}
+          accessibilityLabel={t('calendar.bookAt', { time: `${h}:00` })}
           onPress={() => { tap('select'); onBook(h); }}
           style={({ pressed }) => [s.hour, { top: TIMELINE_PAD + i * HOUR_HEIGHT }, pressed && { backgroundColor: c.fill2 }]}
         >
@@ -184,22 +188,25 @@ function DayTimeline({
           <Pressable
             key={x.id}
             accessibilityRole="button"
-            accessibilityLabel={`${x.typeName} at ${clockTime(x.startsAt)} with ${x.attendees.map((a) => a.name).join(', ') || 'nobody'}`}
+            accessibilityLabel={t('calendar.sessionA11y', {
+              type: x.typeName, time: clockTime(x.startsAt),
+              names: x.attendees.map((a) => a.name).join(t('common.listSeparator')) || t('calendar.nobody'),
+            })}
             onPress={() => { tap(); onOpen(x.id); }}
             style={({ pressed }) => [s.block, {
               top, height,
-              left: `${(lane.index / lane.count) * 100}%`,
+              start: `${(lane.index / lane.count) * 100}%`,
               width: `${100 / lane.count}%`,
               opacity: pressed ? 0.7 : 1,
             }]}
           >
-            <View style={[s.blockInner, { backgroundColor: wash(colour, c.scheme === 'dark' ? 0.28 : 0.16), borderLeftColor: colour }]}>
+            <View style={[s.blockInner, { backgroundColor: wash(colour, c.scheme === 'dark' ? 0.28 : 0.16), borderStartColor: colour }]}>
               <T variant="footnote" weight="700" lines={1}>
-                {x.attendees.map((a) => a.name.split(' ')[0]).join(', ') || x.typeName}
+                {x.attendees.map((a) => a.name.split(' ')[0]).join(t('common.listSeparator')) || x.typeName}
               </T>
               {height > 44 ? (
                 <T variant="caption" tone="label2" lines={1}>
-                  {clockTime(x.startsAt)}–{clockTime(x.endsAt)} · {x.typeName}
+                  {timeRange(clockTime(x.startsAt), clockTime(x.endsAt))} · {x.typeName}
                 </T>
               ) : null}
             </View>
@@ -243,10 +250,11 @@ function layoutLanes(sessions: CalendarSession[]): Map<string, { index: number; 
 
 function Agenda({ sessions, onOpen, onBook }: { sessions: CalendarSession[]; onOpen: (id: string) => void; onBook: () => void }) {
   const s = useStyles();
+  const { t } = useT();
   if (sessions.length === 0) {
     return (
       <Section plain>
-        <Card><EmptyState icon="calendar" title="Nothing in the next two weeks" message="Book a session, or a weekly slot, and it appears here." action="Book a Session" onAction={onBook} /></Card>
+        <Card><EmptyState icon="calendar" title={t('calendar.emptyTitle')} message={t('calendar.emptyBody')} action={t('home.book')} onAction={onBook} /></Card>
       </Section>
     );
   }
@@ -259,9 +267,9 @@ function Agenda({ sessions, onOpen, onBook }: { sessions: CalendarSession[]; onO
     <>
       {[...groups].map(([key, list]) => {
         const d = new Date(list[0]!.startsAt);
-        const label = key === dayKey(new Date()) ? 'Today'
-          : key === dayKey(addDays(new Date(), 1)) ? 'Tomorrow'
-          : d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
+        const label = key === dayKey(new Date()) ? t('calendar.today')
+          : key === dayKey(addDays(new Date(), 1)) ? t('calendar.tomorrow')
+          : dateText(d, { weekday: 'long', day: 'numeric', month: 'short' });
         return (
           <Section key={key} title={label} plain>
             <Card padded={false}>
@@ -280,10 +288,10 @@ function Agenda({ sessions, onOpen, onBook }: { sessions: CalendarSession[]; onO
                     {x.attendees.slice(0, 3).map((a) => <Avatar key={a.attendeeId} name={a.name} size={34} />)}
                   </HStack>
                   <VStack gap={2} style={{ flex: 1 }}>
-                    <T variant="body" weight="600" lines={1}>{x.attendees.map((a) => a.name).join(', ') || 'Open slot'}</T>
+                    <T variant="body" weight="600" lines={1}>{x.attendees.map((a) => a.name).join(t('common.listSeparator')) || t('calendar.openSlot')}</T>
                     <T variant="footnote" tone="label2" lines={1}>{[x.typeName, x.location].filter(Boolean).join(' · ')}</T>
                   </VStack>
-                  {x.attendees.length > 0 && x.attendees.every((a) => a.status === 'completed') ? <Tag label="Done" hue="green" /> : null}
+                  {x.attendees.length > 0 && x.attendees.every((a) => a.status === 'completed') ? <Tag label={t('calendar.done')} hue="green" /> : null}
                 </Pressable>
               ))}
             </Card>
@@ -307,13 +315,13 @@ const useStyles = makeStyles((c) => ({
   dots: { flexDirection: 'row', gap: 3, height: 5 },
   dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.label3 },
   todayBtn: { height: 38, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: c.fill2, justifyContent: 'center' },
-  hour: { position: 'absolute', left: 0, right: 0, height: HOUR_HEIGHT, flexDirection: 'row' },
-  hourLabel: { width: 52, textAlign: 'right', paddingRight: 8, marginTop: -7 },
+  hour: { position: 'absolute', start: 0, end: 0, height: HOUR_HEIGHT, flexDirection: 'row' },
+  hourLabel: { width: 52, textAlign: textEnd, paddingEnd: 8, marginTop: -7 },
   hourLine: { flex: 1, height: 0.5, backgroundColor: c.separator },
-  block: { position: 'absolute', paddingRight: 6 },
-  blockInner: { flex: 1, borderRadius: 8, borderLeftWidth: 3, paddingHorizontal: 8, paddingVertical: 5, overflow: 'hidden' },
-  lanes: { position: 'absolute', top: 0, bottom: 0, left: 56, right: 0 },
-  now: { position: 'absolute', left: 46, right: 0, flexDirection: 'row', alignItems: 'center' },
+  block: { position: 'absolute', paddingEnd: 6 },
+  blockInner: { flex: 1, borderRadius: 8, borderStartWidth: 3, paddingHorizontal: 8, paddingVertical: 5, overflow: 'hidden' },
+  lanes: { position: 'absolute', top: 0, bottom: 0, start: 56, end: 0 },
+  now: { position: 'absolute', start: 46, end: 0, flexDirection: 'row', alignItems: 'center' },
   nowDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: c.red },
   nowLine: { flex: 1, height: 1.5, backgroundColor: c.red },
   agendaRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg },

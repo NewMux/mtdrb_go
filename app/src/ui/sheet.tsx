@@ -13,6 +13,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useT } from '@/i18n';
 import { Glass } from './glass';
 import { Icon, type IconName } from './icon';
 import { T, tap, toneColor } from './components';
@@ -37,6 +38,7 @@ export function ActionSheet({
   onClose: () => void;
 }) {
   const { c } = useTheme();
+  const { t } = useT();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
 
@@ -60,7 +62,7 @@ export function ActionSheet({
   return (
     <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
       <Animated.View style={[StyleSheet.absoluteFill, { opacity: progress }]}>
-        <Pressable accessibilityLabel="Dismiss" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} onPress={onClose} />
+        <Pressable accessibilityLabel={t('common.close')} style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} onPress={onClose} />
       </Animated.View>
       <View pointerEvents="box-none" style={[styles.wrap, { paddingBottom: insets.bottom + space.sm }]}>
         <Animated.View style={[styles.stack, { transform: [{ translateY: rise }] }]}>
@@ -91,7 +93,7 @@ export function ActionSheet({
           </Glass>
           <Pressable accessibilityRole="button" onPress={onClose} style={({ pressed }) => [styles.cancelWrap, pressed && { opacity: 0.7 }]}>
             <Glass style={[styles.panel, styles.cancel]} intensity={80}>
-              <T variant="headline" style={{ color: c.tint }}>Cancel</T>
+              <T variant="headline" style={{ color: c.tint }}>{t('common.cancel')}</T>
             </Glass>
           </Pressable>
         </Animated.View>

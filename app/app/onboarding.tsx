@@ -23,6 +23,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { describeError } from '@/api/describe';
 import type { PaymentMethod, Settings } from '@/api/account';
 import { createClient } from '@/features/actions';
 import { quickGoal, saveGoal, type GoalKind } from '@/features/goals';
@@ -105,7 +106,8 @@ function defaultHours(weekStart: number): Record<string, Interval> {
 const percent = (bp: number) => String(bp / 100);
 
 export default function OnboardingScreen() {
-  const { t } = useT();
+  const i18n = useT();
+  const { t } = i18n;
   const { api, db, account, prefs, setPrefs, syncNow, touch, updateAccount } = useApp();
   const router = useRouter();
   // Opened from Settings rather than sent by the gate: there is somewhere to
@@ -224,14 +226,15 @@ export default function OnboardingScreen() {
         // This page's own answer refused: stay, so it can be answered again.
         const own = result.refused.find((r) => keys.has(r.request.key));
         if (own) {
-          setError(own.error.message);
+          setError(describeError(own.error, i18n));
           touch();
           return;
         }
         // An answer from an earlier page, queued without signal, refused
         // now: this page's answer went through, so move on (answering it
         // again would send it twice) and say what the server would not take.
-        earlier = result.refused[0]?.error.message ?? null;
+        const first = result.refused[0]?.error;
+        earlier = first ? describeError(first, i18n) : null;
         setQueued(result.offline);
       }
       if (after) await after();
@@ -239,7 +242,7 @@ export default function OnboardingScreen() {
       await advance();
       if (earlier) setError(t('onboarding.earlierRefused', { reason: earlier }));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('common.somethingWrong'));
+      setError(describeError(cause, i18n));
     } finally {
       setBusy(false);
     }
@@ -346,7 +349,7 @@ export default function OnboardingScreen() {
       }
       router.replace('/');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('common.somethingWrong'));
+      setError(describeError(cause, i18n));
     } finally {
       setBusy(false);
     }
@@ -542,7 +545,7 @@ export default function OnboardingScreen() {
               <Section footer={t('onboarding.payment.footer')}>
                 <FieldRow first label={t('onboarding.payment.holder')} value={draft.holder} onChangeText={(holder) => set({ holder })} autoCapitalize="words" />
                 <FieldRow label={t('onboarding.payment.bank')} value={draft.bank} onChangeText={(bank) => set({ bank })} autoCapitalize="words" placeholder={t('onboarding.payment.optional')} />
-                <FieldRow compact label="IBAN" value={draft.iban} onChangeText={(iban) => set({ iban: formatIban(iban) })} autoCapitalize="none" placeholder="AE07 0331 …" />
+                <FieldRow compact label={t('paymentMethods.iban')} value={draft.iban} onChangeText={(iban) => set({ iban: formatIban(iban) })} figures autoCapitalize="none" placeholder="AE07 0331 …" />
               </Section>
               {draft.iban.trim() !== '' && !ibanOk
                 ? <T variant="footnote" tone="red" style={{ marginHorizontal: space.xxl, marginTop: space.sm }}>{t('onboarding.payment.ibanInvalid')}</T>
@@ -579,7 +582,7 @@ export default function OnboardingScreen() {
             <>
               <Section footer={t('onboarding.client.offline')}>
                 <FieldRow first label={t('onboarding.client.name')} value={draft.clientName} onChangeText={(clientName) => set({ clientName })} autoCapitalize="words" />
-                <FieldRow label={t('onboarding.client.phone')} value={draft.clientPhone} onChangeText={(clientPhone) => set({ clientPhone })} keyboardType="phone-pad" autoCapitalize="none" />
+                <FieldRow label={t('onboarding.client.phone')} value={draft.clientPhone} onChangeText={(clientPhone) => set({ clientPhone })} keyboardType="phone-pad" figures autoCapitalize="none" />
               </Section>
               <T variant="footnote" tone="label2" weight="600" style={{ marginHorizontal: space.xl, marginTop: space.xl, marginBottom: space.sm }}>
                 {t('onboarding.client.goal').toUpperCase()}

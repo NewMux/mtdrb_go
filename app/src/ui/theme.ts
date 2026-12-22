@@ -12,7 +12,7 @@
  */
 
 import React, { createContext, useContext, useMemo } from 'react';
-import { Platform, StyleSheet, useColorScheme } from 'react-native';
+import { I18nManager, Platform, StyleSheet, useColorScheme } from 'react-native';
 
 export type Scheme = 'light' | 'dark';
 export type ThemePreference = 'system' | Scheme;
@@ -152,6 +152,17 @@ export const type = {
 } as const;
 
 export type TypeStyle = keyof typeof type;
+
+/**
+ * "Against the far edge", for a value at the end of a row.
+ *
+ * On a phone React Native itself turns `left` and `right` round for text in a
+ * right-to-left layout, but not for a text input; a browser turns round only
+ * `start` and `end`, which React Native's types do not know.
+ */
+export const textEnd = Platform.OS === 'web' ? ('end' as 'right') : 'right';
+export const inputStart = Platform.OS === 'web' ? ('start' as 'left') : I18nManager.isRTL ? 'right' : 'left';
+export const inputEnd = Platform.OS === 'web' ? ('end' as 'right') : I18nManager.isRTL ? 'left' : 'right';
 
 /** The platform minimum, and the larger one for mid-set thumbs in the logger. */
 export const TOUCH = 44;

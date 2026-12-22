@@ -4,8 +4,8 @@ import React, { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
 import type { PracticeProfile } from '@/features/settings';
-import { searchZones, zoneCity, zoneOffset } from '@/features/timezones';
-import { useT } from '@/i18n';
+import { searchZones, zoneCity, zoneOffset, zoneRegion } from '@/features/timezones';
+import { ltr, useT } from '@/i18n';
 import { deviceTimeZone } from '@/lib/locale';
 import { Banner, EmptyState, ListRow, SearchField, Section } from '@/ui/components';
 import { PracticePage, useSaveSettings } from '@/ui/settings';
@@ -35,8 +35,8 @@ function ZoneList({ practice }: { practice: PracticeProfile }) {
             key={zone}
             first={i === 0}
             title={zoneCity(zone)}
-            subtitle={zone === device ? t('business.timezoneDevice') : zone.split('/')[0]}
-            value={zoneOffset(zone)}
+            subtitle={zone === device ? t('business.timezoneDevice') : zoneRegion(zone)}
+            value={ltr(zoneOffset(zone))}
             accessory={zone === practice.timezone ? 'check' : 'none'}
             onPress={() => { if (!form.busy) void form.save({ timezone: zone }); }}
           />

@@ -11,9 +11,11 @@
  */
 
 import type { Database } from '@/db/types';
+import { libraryMatch } from '@/i18n/library';
 import { newId } from '@/lib/id';
 import * as outbox from '@/sync/outbox';
 import { act, logSet, type SetInput } from './actions';
+import { PATTERN_LABEL } from './library';
 import { contraindications, currentInjuries, type Contraindication } from './notes';
 import type { Prescription } from './programs';
 import type { LoggedSet } from './queries';
@@ -51,7 +53,7 @@ export interface Slot {
 
 export async function slotRecords(db: Database, workoutId: string): Promise<SlotRecord[]> {
   return db.select<SlotRecord>(
-    `SELECT we.slot_id AS slotId, we.exercise_id AS exerciseId, coalesce(e.name, 'Exercise') AS exerciseName,
+    `SELECT we.slot_id AS slotId, we.exercise_id AS exerciseId, coalesce(e.name, '') AS exerciseName,
             we.swapped_from_exercise_id AS swappedFromId, f.name AS swappedFromName, we.notes
        FROM workout_exercises we LEFT JOIN exercises e ON e.id = we.exercise_id
        LEFT JOIN exercises f ON f.id = we.swapped_from_exercise_id
@@ -88,7 +90,7 @@ export function buildSlots(
       letters.set(rx.superset_group, n);
       label = `${rx.superset_group}${n}`;
     }
-    const name = rx.exercise_name ?? 'Exercise';
+    const name = rx.exercise_name ?? '';
     const record = recorded.get(rx.id);
     const swapped = record?.swappedFromId && record.exerciseId !== rx.exercise_id ? record : null;
     slots.push({
@@ -236,7 +238,7 @@ export async function alternatives(
        FROM exercises e WHERE e.archived_at IS NULL AND e.id <> ?`,
     [opts.clientId, opts.exerciseId],
   );
-  const term = (opts.search ?? '').trim().toLowerCase();
+  const term = (opts.search ?? '').trim();
   const exclude = new Set(opts.exclude ?? []);
   // "Other" is no pattern at all, so there the muscle stands in for it.
   const pattern = original?.category && original.category !== 'other' ? original.category : null;
@@ -245,7 +247,7 @@ export async function alternatives(
     ? r.category === pattern : muscle !== null && r.primaryMuscle.toLowerCase() === muscle);
 
   const found = rows.filter((r) => !exclude.has(r.id) && (term
-    ? [r.name, r.equipment, r.primaryMuscle, r.category.replace(/_/g, ' ')].some((v) => v.toLowerCase().includes(term))
+    ? [r.name, r.equipment, r.primaryMuscle, r.category, PATTERN_LABEL[r.category] ?? ''].some((v) => libraryMatch(v, term))
     : same(r)));
   const flagged = contraindications(await currentInjuries(db, opts.clientId), found.map((r) => ({ id: r.id, category: r.category || null })));
 

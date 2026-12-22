@@ -5,6 +5,8 @@
  * a device — a wrong plate count is a wrong lift.
  */
 
+import { currentI18n } from '@/i18n';
+
 const LB = 453.59237;
 
 /** The smallest sensible jump for a lift, in grams. */
@@ -50,7 +52,7 @@ export function suggest(opts: {
   const done = opts.previous.filter((s) => s.completed === 1 && s.loadGrams && s.loadGrams > 0);
   if (done.length === 0) {
     if (opts.targetLoadGrams) {
-      return { loadGrams: opts.targetLoadGrams, reps: opts.repsMin ?? null, reason: 'Prescribed load', direction: 'first' };
+      return { loadGrams: opts.targetLoadGrams, reps: opts.repsMin ?? null, reason: currentI18n().t('floor.tips.prescribed'), direction: 'first' };
     }
     return null;
   }
@@ -62,7 +64,7 @@ export function suggest(opts: {
     return {
       loadGrams: top + increment(opts.category, opts.units),
       reps: opts.repsMin ?? target,
-      reason: `Hit ${target} reps on every set last time`,
+      reason: currentI18n().t('floor.tips.hitTop', { count: target }),
       direction: 'up',
     };
   }
@@ -70,7 +72,9 @@ export function suggest(opts: {
   return {
     loadGrams: top,
     reps: target !== null ? Math.min(target, bestReps + 1) : bestReps || null,
-    reason: target !== null ? `Same load — aim for ${Math.min(target, bestReps + 1)} reps` : 'Same as last time',
+    reason: target !== null
+      ? currentI18n().t('floor.tips.sameLoad', { count: Math.min(target, bestReps + 1) })
+      : currentI18n().t('floor.tips.same'),
     direction: 'same',
   };
 }

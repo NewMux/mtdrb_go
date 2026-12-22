@@ -21,7 +21,8 @@ import {
 } from '@/features/goals';
 import { adherence, clientFlags, liftRecords, type LiftRecord } from '@/features/insights';
 import { bodyReadings, deleteReading, siteSeries, type BodyReading } from '@/features/measurements';
-import { MESSAGE_TEMPLATES, sendMessage } from '@/features/messages';
+import { buildMessage, MESSAGE_KINDS, type MessageKind } from '@/features/messages';
+import { sendMessage } from '@/lib/send-message';
 import { clientPhotos } from '@/features/photos';
 import { nextSession } from '@/features/programs';
 import {
@@ -34,7 +35,8 @@ import {
   clientTags, currentInjuries, deleteInjury, latestNote, listInjuries, listNotes, setInjuryStatus,
   type Injury, type InjuryStatus,
 } from '@/features/notes';
-import { useT, type TKey } from '@/i18n';
+import { daysUntil, i18nFor, ltr, useT, type I18n, type Locale, type TKey } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
 import { LineChart, Ring, Sparkline } from '@/ui/charts';
 import {
@@ -47,7 +49,7 @@ import { InjuryFlags, NoteBody, TagChips, severityHue, useInjuryLine } from '@/u
 import { Icon, type IconName } from '@/ui/icon';
 import { ActionSheet } from '@/ui/sheet';
 import {
-  bodyFat as formatBodyFat, centimetres, clockTime, dueLabel, load as formatLoad, money, shortDate,
+  bodyFat as formatBodyFat, centimetres, clockTime, dateText, load as formatLoad, money, shortDate,
 } from '@/ui/format';
 import { useLowBalance } from '@/ui/settings';
 import { makeStyles, radius, space, useTheme, wash, type Hue } from '@/ui/theme';
@@ -62,7 +64,9 @@ export default function ClientScreen() {
   const { c } = useTheme();
   const [tab, setTab] = useState<Tab>('overview');
   const [messaging, setMessaging] = useState<'pick' | 'whatsapp' | 'sms' | null>(null);
-  const { t } = useT();
+  const { t, locale, number } = useT();
+  /** What the messages are written in: the client's language, which starts out as the app's. */
+  const [writing, setWriting] = useState<Locale>(locale);
   const [goalMenu, setGoalMenu] = useState<GoalWithProgress | null>(null);
   const [celebrating, setCelebrating] = useState<GoalWithProgress | null>(null);
   const [deleting, setDeleting] = useState<GoalWithProgress | null>(null);
@@ -103,7 +107,7 @@ export default function ClientScreen() {
   if (!profile) {
     return (
       <Body>
-        <EmptyState icon="person" title={client.loading ? 'Loading…' : 'Not on this device'} message={client.loading ? undefined : 'This client has not synced here yet.'} />
+        <EmptyState icon="person" title={client.loading ? t('common.loading') : t('clientProfile.notHere')} message={client.loading ? undefined : t('clientProfile.notHereBody')} />
       </Body>
     );
   }
@@ -134,11 +138,23 @@ export default function ClientScreen() {
   const messageCtx = {
     goalTitle: celebrated?.title ?? null,
     firstName,
-    trainerName: (account?.display_name ?? '').split(' ')[0] || 'Your coach',
+    trainerName: (account?.display_name ?? '').split(' ')[0],
     creditsRemaining: profile.creditsRemaining,
-    nextSession: upcoming.data?.[0] ? new Date(upcoming.data[0].startsAt).toLocaleString(undefined, { weekday: 'long', hour: '2-digit', minute: '2-digit' }) : null,
-    owed: owed > 0 ? money(owed, currency) : null,
+    nextSession: upcoming.data?.[0] ? upcoming.data[0].startsAt : null,
+    owed: owed > 0 ? { minor: owed, currency } : null,
   };
+
+  // The stand-in for a trainer with no name on file is a word of the message,
+  // so it is said in the message's language.
+  const write = (kind: MessageKind, goalTitle = messageCtx.goalTitle) => buildMessage(kind, {
+    ...messageCtx, goalTitle, trainerName: messageCtx.trainerName || i18nFor(writing, 'latn').t('clientProfile.yourCoach'),
+  }, writing);
+
+  /** Offered under the messages: the same ones in the other language. */
+  const otherLanguage = (again: () => void) => ({
+    label: t(writing === 'ar' ? 'messages.inEnglish' : 'messages.inArabic'), icon: 'globe' as IconName,
+    onPress: () => { setWriting(writing === 'ar' ? 'en' : 'ar'); again(); },
+  });
 
   const recordClearance = async () => {
     if (!db || !parq.data) return;
@@ -168,7 +184,7 @@ export default function ClientScreen() {
           <Spacer size={space.sm} />
           <T variant="title1" align="center">{profile.fullName}</T>
           <T variant="subhead" tone="label2" align="center">
-            {[profile.phone, profile.email].filter(Boolean).join(' · ') || 'No contact details'}
+            {[profile.phone && ltr(profile.phone), profile.email].filter(Boolean).join(' · ') || t('clientProfile.noContact')}
           </T>
           {(flags.data ?? []).length > 0 || (injuries.data ?? []).length > 0 ? (
             <HStack gap={6} style={{ marginTop: space.sm }} wrap justify="center">
@@ -178,7 +194,7 @@ export default function ClientScreen() {
           ) : null}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={(tags.data ?? []).length ? `${t('tags.edit')}: ${(tags.data ?? []).map((x) => x.name).join(', ')}` : t('tags.edit')}
+            accessibilityLabel={(tags.data ?? []).length ? `${t('tags.edit')}: ${(tags.data ?? []).map((x) => x.name).join(t('common.listSeparator'))}` : t('tags.edit')}
             onPress={() => { tap(); router.push({ pathname: '/client/tags', params: { client: profile.id } }); }}
             style={({ pressed }) => [{ minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.6 }]}
           >
@@ -199,23 +215,23 @@ export default function ClientScreen() {
         ) : null}
 
         <View style={s.actions}>
-          <QuickAction icon="message" label="Message" onPress={() => setMessaging('pick')} />
+          <QuickAction icon="message" label={t('clientProfile.message')} onPress={() => setMessaging('pick')} />
           {/* Nobody books a session for someone who has left: unarchive first. */}
           {profile.status !== 'archived' ? (
-            <QuickAction icon="calendar" label="Book" onPress={() => router.push({ pathname: '/session/new', params: { client: profile.id } })} />
+            <QuickAction icon="calendar" label={t('clientProfile.book')} onPress={() => router.push({ pathname: '/session/new', params: { client: profile.id } })} />
           ) : null}
-          <QuickAction icon="play" label="Train" onPress={() => { void train(); }} />
-          <QuickAction icon="cart" label="Sell" onPress={() => router.push({ pathname: '/sell-package', params: { client: profile.id, name: profile.fullName } })} />
+          <QuickAction icon="play" label={t('clientProfile.train')} onPress={() => { void train(); }} />
+          <QuickAction icon="cart" label={t('clientProfile.sell')} onPress={() => router.push({ pathname: '/sell-package', params: { client: profile.id, name: profile.fullName } })} />
         </View>
 
         <View style={{ paddingHorizontal: space.lg }}>
           <Segmented
             options={[
-              { value: 'overview', label: 'Overview' },
-              { value: 'training', label: 'Training' },
-              { value: 'progress', label: 'Progress' },
+              { value: 'overview', label: t('clientProfile.overview') },
+              { value: 'training', label: t('clientProfile.training') },
+              { value: 'progress', label: t('clientProfile.progress') },
               { value: 'notes', label: t('notes.tab') },
-              { value: 'billing', label: 'Billing' },
+              { value: 'billing', label: t('clientProfile.billing') },
             ] as const}
             value={tab}
             onChange={setTab}
@@ -225,19 +241,19 @@ export default function ClientScreen() {
         {tab === 'overview' ? (
           <>
             <View style={s.duo}>
-              <Card style={{ flex: 1 }} onPress={() => setTab('billing')} accessibilityLabel="Sessions left">
+              <Card style={{ flex: 1 }} onPress={() => setTab('billing')} accessibilityLabel={`${t('clientProfile.sessionsLeft')}: ${number(profile.creditsRemaining)}`}>
                 <HStack gap={space.md}>
                   <Ring
                     value={activePack && activePack.creditsTotal > 0 ? Math.max(0, profile.creditsRemaining) / activePack.creditsTotal : 0}
                     hue={profile.creditsRemaining <= 0 ? 'red' : profile.creditsRemaining <= lowBalance ? 'orange' : 'green'}
                     size={58} stroke={6}
                   >
-                    <T variant="headline">{profile.creditsRemaining}</T>
+                    <T variant="headline">{ltr(String(profile.creditsRemaining))}</T>
                   </Ring>
                   <VStack gap={0} style={{ flex: 1 }}>
-                    <T variant="footnote" tone="label2">Sessions left</T>
+                    <T variant="footnote" tone="label2">{t('clientProfile.sessionsLeft')}</T>
                     <T variant="subhead" weight="600" lines={2}>
-                      {profile.creditsRemaining < 0 ? 'Overdrawn' : activePack ? `of ${activePack.creditsTotal}` : 'No pack'}
+                      {profile.creditsRemaining < 0 ? t('clientProfile.overdrawn') : activePack ? t('clientProfile.ofTotal', { count: activePack.creditsTotal }) : t('clientProfile.noPack')}
                     </T>
                   </VStack>
                 </HStack>
@@ -248,8 +264,8 @@ export default function ClientScreen() {
                     <T variant="caption" weight="700">{stick.data?.rate == null ? '—' : `${Math.round(stick.data.rate * 100)}%`}</T>
                   </Ring>
                   <VStack gap={0} style={{ flex: 1 }}>
-                    <T variant="footnote" tone="label2">Attendance</T>
-                    <T variant="subhead" weight="600">{stick.data ? `${stick.data.done} of ${stick.data.total}` : '—'}</T>
+                    <T variant="footnote" tone="label2">{t('clientProfile.attendance')}</T>
+                    <T variant="subhead" weight="600">{stick.data ? t('clientProfile.doneOf', { done: stick.data.done, total: stick.data.total }) : '—'}</T>
                   </VStack>
                 </HStack>
               </Card>
@@ -260,9 +276,9 @@ export default function ClientScreen() {
                 style={{ marginHorizontal: space.lg, marginTop: space.md }}
                 tone={profile.creditsRemaining <= 0 ? 'red' : 'orange'}
                 icon="cart"
-                title={profile.creditsRemaining <= 0 ? 'Out of sessions' : 'Running low'}
-                message={profile.creditsRemaining <= 0 ? 'Sell a renewal before the next session.' : `${profile.creditsRemaining} session${profile.creditsRemaining === 1 ? '' : 's'} left — a good time to offer the next pack.`}
-                action="Sell a Package"
+                title={profile.creditsRemaining <= 0 ? t('clientProfile.outTitle') : t('clientProfile.lowTitle')}
+                message={profile.creditsRemaining <= 0 ? t('clientProfile.outBody') : t('clientProfile.lowBody', { sessions: t('counts.sessionsLeft', { count: profile.creditsRemaining }) })}
+                action={t('clientProfile.sellPackage')}
                 onAction={() => router.push({ pathname: '/sell-package', params: { client: profile.id, name: profile.fullName } })}
               />
             ) : null}
@@ -316,57 +332,56 @@ export default function ClientScreen() {
               )}
             </Section>
 
-            <Section title="Program" action={plan.data ? 'Change' : undefined} onAction={() => router.push({ pathname: '/program/assign', params: { client: profile.id } })} plain>
+            <Section title={t('clientProfile.program')} action={plan.data ? t('clientProfile.change') : undefined} onAction={() => router.push({ pathname: '/program/assign', params: { client: profile.id } })} plain>
               {plan.data ? (
                 <Card>
                   <HStack gap={space.md}>
                     <IconTile icon="programs" hue="tint" size={40} />
                     <VStack gap={0} style={{ flex: 1 }}>
                       <T variant="headline" lines={1}>{plan.data.program.name}</T>
-                      <T variant="subhead" tone="label2">Week {Math.min(plan.data.week, plan.data.totalWeeks)} of {plan.data.totalWeeks}</T>
+                      <T variant="subhead" tone="label2">{t('clientProfile.weekOf', { week: Math.min(plan.data.week, plan.data.totalWeeks), total: plan.data.totalWeeks })}</T>
                     </VStack>
                   </HStack>
                   <Spacer size={space.md} />
                   <ProgressBar value={plan.data.completed / Math.max(1, plan.data.planned)} />
                   <T variant="footnote" tone="label2" style={{ marginTop: 6 }}>
-                    {plan.data.completed} of {plan.data.planned} workouts done
+                    {t('clientProfile.workoutsDone', { done: plan.data.completed, total: plan.data.planned })}
                   </T>
                   <Spacer size={space.md} />
                   <View style={s.nextUp}>
                     <VStack gap={2} style={{ flex: 1 }}>
-                      <T variant="caption2" tone="label2" weight="700">UP NEXT</T>
+                      <T variant="caption2" tone="label2" weight="700">{t('clientProfile.upNext').toUpperCase()}</T>
                       <T variant="headline">{plan.data.day.name}</T>
                       <T variant="footnote" tone="label2" lines={1}>
-                        {plan.data.day.prescriptions.map((p) => p.exercise_name).slice(0, 3).join(', ')}
-                        {plan.data.day.prescriptions.length > 3 ? ` +${plan.data.day.prescriptions.length - 3}` : ''}
+                        {firstOf(plan.data.day.prescriptions.map((p) => shipped(p.exercise_name ?? '')), t)}
                       </T>
                     </VStack>
-                    <Button label="Start" icon="play" variant="filled" size="medium" onPress={() => { void train(); }} />
+                    <Button label={t('clientProfile.start')} icon="play" variant="filled" size="medium" onPress={() => { void train(); }} />
                   </View>
                 </Card>
               ) : (
                 <Card>
                   <EmptyState
                     icon="programs"
-                    title="No program yet"
-                    message="Assign one and every workout opens on the right day with targets filled in."
-                    action="Assign a Program"
+                    title={t('clientProfile.noProgram')}
+                    message={t('clientProfile.noProgramBody')}
+                    action={t('clientProfile.assign')}
                     onAction={() => router.push({ pathname: '/program/assign', params: { client: profile.id } })}
                   />
                 </Card>
               )}
             </Section>
 
-            <Section title="Upcoming" action="Book" onAction={() => router.push({ pathname: '/session/new', params: { client: profile.id } })}>
+            <Section title={t('clientProfile.upcoming')} action={t('clientProfile.book')} onAction={() => router.push({ pathname: '/session/new', params: { client: profile.id } })}>
               {(upcoming.data ?? []).length === 0 ? (
-                <ListRow first title="Nothing booked" titleTone="label2" accessory="none" />
+                <ListRow first title={t('home.nothingBooked')} titleTone="label2" accessory="none" />
               ) : (upcoming.data ?? []).map((u, i) => (
                 <ListRow
                   key={u.sessionId}
                   first={i === 0}
                   icon="calendar"
                   hue="tint"
-                  title={new Date(u.startsAt).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}
+                  title={dateText(new Date(u.startsAt), { weekday: 'long', day: 'numeric', month: 'short' })}
                   subtitle={`${clockTime(u.startsAt)} · ${u.typeName}`}
                   onPress={() => router.push({ pathname: '/session/[id]', params: { id: u.sessionId } })}
                 />
@@ -419,24 +434,27 @@ export default function ClientScreen() {
 
       <ActionSheet
         visible={messaging === 'pick'}
-        title={`Message ${firstName}`}
+        title={t('clientProfile.messageTo', { name: firstName })}
         onClose={() => setMessaging(null)}
         actions={[
           { label: 'WhatsApp', icon: 'message', hue: 'green', onPress: () => setTimeout(() => setMessaging('whatsapp'), 250) },
-          { label: 'Text Message', icon: 'message', hue: 'tint', onPress: () => setTimeout(() => setMessaging('sms'), 250) },
-          ...(profile.phone ? [{ label: 'Call', icon: 'phone' as IconName, hue: 'green' as Hue, onPress: () => { void Linking.openURL(`tel:${profile.phone}`); } }] : []),
+          { label: t('clientProfile.textMessage'), icon: 'message', hue: 'tint', onPress: () => setTimeout(() => setMessaging('sms'), 250) },
+          ...(profile.phone ? [{ label: t('clientProfile.call'), icon: 'phone' as IconName, hue: 'green' as Hue, onPress: () => { void Linking.openURL(`tel:${profile.phone}`); } }] : []),
         ]}
       />
       <ActionSheet
         visible={messaging === 'whatsapp' || messaging === 'sms'}
-        title="Choose a message"
-        message="It opens ready to send — edit it first if you like."
+        title={t('clientProfile.chooseMessage')}
+        message={t('clientProfile.chooseMessageBody')}
         onClose={() => setMessaging(null)}
-        actions={MESSAGE_TEMPLATES.filter((m) => m.key !== 'goal' || messageCtx.goalTitle).map((m) => {
-          const text = m.build(messageCtx);
-          const channel = messaging === 'sms' ? 'sms' : 'whatsapp';
-          return { label: m.label, detail: text, onPress: () => { void sendMessage(channel, profile.phone, text); } };
-        })}
+        actions={[
+          ...MESSAGE_KINDS.filter((kind) => kind !== 'goal' || messageCtx.goalTitle).map((kind) => {
+            const text = write(kind);
+            const channel = messaging === 'sms' ? 'sms' : 'whatsapp';
+            return { label: t(`messages.labels.${kind}`), detail: text, onPress: () => { void sendMessage(channel, profile.phone, text); } };
+          }),
+          otherLanguage(() => setMessaging(messaging)),
+        ]}
       />
 
       <ActionSheet
@@ -481,17 +499,23 @@ export default function ClientScreen() {
         title={t('goals.celebrateTitle')}
         message={celebrating ? t('goals.celebrateBody', { name: firstName, title: celebrating.title }) : undefined}
         onClose={() => setCelebrating(null)}
-        actions={celebrating ? (['whatsapp', 'sms'] as const).map((channel) => {
-          const text = MESSAGE_TEMPLATES.find((m) => m.key === 'goal')!.build({ ...messageCtx, goalTitle: celebrating.title });
+        actions={celebrating ? [...(['whatsapp', 'sms'] as const).map((channel) => {
+          const text = write('goal', celebrating.title);
           return {
-            label: channel === 'whatsapp' ? 'WhatsApp' : 'Text Message', icon: 'message' as IconName,
+            label: channel === 'whatsapp' ? 'WhatsApp' : t('clientProfile.textMessage'), icon: 'message' as IconName,
             hue: (channel === 'whatsapp' ? 'green' : 'tint') as Hue, detail: text,
             onPress: () => { void sendMessage(channel, profile.phone, text); },
           };
-        }) : []}
+        }), otherLanguage(() => setCelebrating(celebrating))] : []}
       />
     </>
   );
+}
+
+/** The first three exercises, and how many more there are. */
+function firstOf(names: string[], t: I18n['t']): string {
+  const shown = names.slice(0, 3).join(t('common.listSeparator'));
+  return names.length > 3 ? t('clientProfile.more', { names: shown, count: names.length - 3 }) : shown;
 }
 
 function QuickAction({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
@@ -653,9 +677,9 @@ function TrainingTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
 
   return (
     <>
-      <Section title="Personal Records" plain footer="Estimated one-rep max from the best working set (Epley). Tap a lift to see its trend.">
+      <Section title={t('clientProfile.records')} plain footer={t('clientProfile.recordsFooter')}>
         {(lifts.data ?? []).length === 0 ? (
-          <Card><EmptyState icon="trophy" hue="yellow" title="No lifts logged yet" message="Records appear after the first workout." /></Card>
+          <Card><EmptyState icon="trophy" hue="yellow" title={t('clientProfile.noLifts')} message={t('clientProfile.noLiftsBody')} /></Card>
         ) : (
           <Card padded={false}>
             {(lifts.data ?? []).map((l, i) => (
@@ -665,9 +689,9 @@ function TrainingTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
         )}
       </Section>
 
-      <Section title="Recent Workouts">
+      <Section title={t('clientProfile.recentWorkouts')}>
         {(workouts.data ?? []).length === 0 ? (
-          <ListRow first title="No workouts logged yet" titleTone="label2" accessory="none" />
+          <ListRow first title={t('clientProfile.noWorkouts')} titleTone="label2" accessory="none" />
         ) : (workouts.data ?? []).map((w, i) => (
           <ListRow
             key={w.id}
@@ -675,8 +699,11 @@ function TrainingTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
             icon={w.status === 'completed' ? 'checkCircle' : 'play'}
             hue={w.status === 'completed' ? 'green' : 'orange'}
             title={shortDate(w.performedOn)}
-            subtitle={`${w.setCount} sets${w.volumeGrams > 0 ? ` · ${formatLoad(w.volumeGrams, units).replace(/\.\d+/, '')} moved` : ''}`}
-            value={w.status === 'completed' ? undefined : 'In progress'}
+            subtitle={[
+              t('counts.sets', { count: w.setCount }),
+              w.volumeGrams > 0 ? t('clientProfile.moved', { load: formatLoad(w.volumeGrams, units).replace(/\.\d+/, '') }) : null,
+            ].filter(Boolean).join(' · ')}
+            value={w.status === 'completed' ? undefined : t('clientProfile.inProgress')}
             valueTone="orange"
             onPress={() => router.push({ pathname: '/workout/[id]', params: { id: w.id, client: clientId } })}
             trailing={w.status === 'completed' && w.setCount > 0 ? (
@@ -699,7 +726,7 @@ function LiftRow({ lift, units, first, open, onPress }: { lift: LiftRecord; unit
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => { tap('select'); onPress(); }} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg }, pressed && { backgroundColor: c.fill2 }]}>
         <IconTile icon="trophy" hue="yellow" size={32} />
         <VStack gap={0} style={{ flex: 1 }}>
-          <T variant="body" weight="600" lines={1}>{lift.name}</T>
+          <T variant="body" weight="600" lines={1}>{shipped(lift.name)}</T>
           <T variant="footnote" tone="label2">
             {formatLoad(lift.bestLoadGrams, units)} × {lift.bestReps} · {shortDate(lift.on)}
           </T>
@@ -789,7 +816,7 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
               <LineChart data={weights} hue="tint" format={(v) => formatLoad(v, units)} />
               {weightChange !== null ? (
                 <T variant="footnote" weight="600" tone={goodChange ? 'green' : 'orange'} style={{ marginTop: space.sm }}>
-                  {weightChange <= 0 ? '▼' : '▲'} {formatLoad(Math.abs(weightChange), units)} since {weights[0]!.label}
+                  {weightChange <= 0 ? '▼' : '▲'} {t('clientProfile.changeSince', { load: formatLoad(Math.abs(weightChange), units), date: weights[0]!.label })}
                 </T>
               ) : null}
             </>
@@ -838,6 +865,7 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
 
 function BillingTab({ clientId, currency, onSell, onPay }: { clientId: string; currency: string; onSell: () => void; onPay: (invoiceId: string) => void }) {
   const { c } = useTheme();
+  const { t, due } = useT();
   const lowBalance = useLowBalance();
   const packs = useQuery((d) => clientPackages(d, clientId), [clientId]);
   const invoices = useQuery((d) => outstandingInvoices(d, clientId), [clientId]);
@@ -849,42 +877,44 @@ function BillingTab({ clientId, currency, onSell, onPay }: { clientId: string; c
   // the payment and its reversal, and the invoice is owed again.
   const reverse = async (p: ClientPayment) => {
     if (!db) return;
-    await reversePayment(db, p.id, 'Recorded in error');
+    await reversePayment(db, p.id, t('clientProfile.reverseReason'));
     touch();
     void syncNow();
   };
 
   return (
     <>
-      <Section title="Packages" action="Sell" onAction={onSell}>
+      <Section title={t('clientProfile.packages')} action={t('clientProfile.sell')} onAction={onSell}>
         {(packs.data ?? []).length === 0 ? (
-          <ListRow first title="No packages yet" titleTone="label2" accessory="none" />
+          <ListRow first title={t('clientProfile.noPackages')} titleTone="label2" accessory="none" />
         ) : (packs.data ?? []).map((p, i) => (
           <View key={p.id} style={[{ padding: space.lg, gap: space.sm }, i > 0 && { borderTopWidth: 0.5, borderTopColor: c.separator }]}>
             <HStack justify="space-between">
               <T variant="body" weight="600" lines={1} style={{ flex: 1 }}>{p.name}</T>
-              <Tag label={p.status === 'active' ? 'Active' : p.status === 'exhausted' ? 'Used up' : p.status} hue={p.status === 'active' ? 'green' : 'gray'} />
+              <Tag label={t(`clientProfile.packStatus.${packStatus(p.status)}`)} hue={p.status === 'active' ? 'green' : 'gray'} />
             </HStack>
             <ProgressBar value={p.creditsTotal > 0 ? (p.creditsTotal - p.creditsRemaining) / p.creditsTotal : 0} hue={p.creditsRemaining <= lowBalance ? 'orange' : 'tint'} />
             <T variant="footnote" tone="label2">
-              {p.creditsRemaining} of {p.creditsTotal} left · {money(p.unitPriceMinor, p.currency || currency)} each
-              {p.expiresAt ? ` · expires ${shortDate(p.expiresAt)}` : ''}
+              {t('clientProfile.packLine', {
+                left: p.creditsRemaining, total: p.creditsTotal, price: money(p.unitPriceMinor, p.currency || currency),
+              })}
+              {p.expiresAt ? ` · ${t('clientProfile.expires', { date: shortDate(p.expiresAt) })}` : ''}
             </T>
           </View>
         ))}
       </Section>
 
-      <Section title="Outstanding">
+      <Section title={t('clientProfile.outstanding')}>
         {(invoices.data ?? []).length === 0 ? (
-          <ListRow first icon="checkCircle" hue="green" title="All paid up" accessory="none" />
+          <ListRow first icon="checkCircle" hue="green" title={t('clientProfile.paidUp')} accessory="none" />
         ) : (invoices.data ?? []).map((inv, i) => (
           <ListRow
             key={inv.id}
             first={i === 0}
             icon="invoice"
-            hue={dueLabel(inv.dueDate).endsWith('overdue') ? 'red' : 'orange'}
-            title={inv.number ?? 'Invoice'}
-            subtitle={dueLabel(inv.dueDate) || 'No due date'}
+            hue={inv.dueDate && daysUntil(inv.dueDate) < 0 ? 'red' : 'orange'}
+            title={inv.number ?? t('clientProfile.invoice')}
+            subtitle={due(inv.dueDate) || t('invoices.noDue')}
             value={money(inv.totalMinor - inv.paidMinor, inv.currency || currency)}
             valueTone="label"
             onPress={() => onPay(inv.id)}
@@ -892,31 +922,36 @@ function BillingTab({ clientId, currency, onSell, onPay }: { clientId: string; c
         ))}
       </Section>
 
-      <Section title="Payments">
+      <Section title={t('clientProfile.payments')}>
         {(payments.data ?? []).length === 0 ? (
-          <ListRow first title="No payments yet" titleTone="label2" accessory="none" />
+          <ListRow first title={t('clientProfile.noPayments')} titleTone="label2" accessory="none" />
         ) : (payments.data ?? []).map((p, i) => (
           <ListRow key={p.id} first={i === 0} icon="money" hue="green" title={money(p.amountMinor, p.currency || currency)}
             subtitle={[shortDate(p.receivedOn), p.invoiceNumber].filter(Boolean).join(' · ')} accessory="none"
-            accessibilityLabel={`Payment of ${money(p.amountMinor, p.currency || currency)} on ${shortDate(p.receivedOn)}. Opens options to reverse it.`}
+            accessibilityLabel={t('clientProfile.paymentA11y', { amount: money(p.amountMinor, p.currency || currency), date: shortDate(p.receivedOn) })}
             onPress={() => setReversing(p)} />
         ))}
       </Section>
 
       <ActionSheet
         visible={reversing !== null}
-        title="Reverse this payment?"
+        title={t('clientProfile.reverseTitle')}
         message={reversing
-          ? `${money(reversing.amountMinor, reversing.currency || currency)} received ${shortDate(reversing.receivedOn)}. The invoice will be owed again. The payment and its reversal both stay in your records.`
+          ? t('clientProfile.reverseBody', { amount: money(reversing.amountMinor, reversing.currency || currency), date: shortDate(reversing.receivedOn) })
           : undefined}
         onClose={() => setReversing(null)}
         actions={reversing ? [{
-          label: 'Reverse Payment', icon: 'repeat', destructive: true,
+          label: t('clientProfile.reverse'), icon: 'repeat', destructive: true,
           onPress: () => { void reverse(reversing); },
         }] : []}
       />
     </>
   );
+}
+
+/** The package states with a word of their own; a new one from the server reads as closed. */
+function packStatus(status: string): 'active' | 'exhausted' | 'expired' | 'cancelled' | 'closed' {
+  return status === 'active' || status === 'exhausted' || status === 'expired' || status === 'cancelled' ? status : 'closed';
 }
 
 const useStyles = makeStyles((c) => ({

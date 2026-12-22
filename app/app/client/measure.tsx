@@ -18,7 +18,7 @@ import { localDay, parseDay } from '@/lib/day';
 import { useApp } from '@/state/app';
 import { Body, Button, FieldRow, Section, Spacer, T, tap } from '@/ui/components';
 import { DateRow } from '@/ui/date-picker';
-import { parseBodyFat } from '@/ui/format';
+import { parseBodyFat, unitLabel } from '@/ui/format';
 import { space } from '@/ui/theme';
 
 interface Form { day: string; weight: string; fat: string; sites: Record<string, string>; notes: string }
@@ -96,14 +96,14 @@ export default function MeasureScreen() {
       <Stack.Screen options={{ title: t(before ? 'measure.correct' : 'measure.title') }} />
       <Section>
         <DateRow first label={t('measure.date')} value={form.day} max={localDay()} onChange={(day) => { if (day) set({ day }); }} />
-        <FieldRow label={t('measure.weight')} value={form.weight} onChangeText={(v) => set({ weight: v })} keyboardType="decimal-pad" suffix={units} placeholder="0" />
+        <FieldRow label={t('measure.weight')} value={form.weight} onChangeText={(v) => set({ weight: v })} keyboardType="decimal-pad" suffix={unitLabel(units)} placeholder="0" />
         <FieldRow label={t('measure.bodyFat')} value={form.fat} onChangeText={(v) => set({ fat: v })} keyboardType="decimal-pad" suffix="%" placeholder="0" />
       </Section>
 
       <Section title={t('measure.sites')} footer={t('measure.sitesFooter')}>
         {places.map((s, i) => (
           <FieldRow key={s} first={i === 0} label={siteLabel(s, t)} value={form.sites[s] ?? ''}
-            onChangeText={(v) => set({ sites: { ...form.sites, [s]: v } })} keyboardType="decimal-pad" suffix="cm" placeholder="0" />
+            onChangeText={(v) => set({ sites: { ...form.sites, [s]: v } })} keyboardType="decimal-pad" suffix={unitLabel('cm')} placeholder="0" />
         ))}
       </Section>
 

@@ -21,6 +21,7 @@
 
 import type { Database } from '@/db/types';
 import { act } from './actions';
+import { currentI18n } from '@/i18n';
 import { newId } from '@/lib/id';
 import { normaliseNumber } from '@/ui/format';
 
@@ -121,7 +122,7 @@ export async function latestParq(db: Database, clientId: string): Promise<ParqRe
 export async function submitParq(
   db: Database, clientId: string, answers: ParqAnswers, at: Date = new Date(),
 ): Promise<string> {
-  if (!parqComplete(answers)) throw new Error('Every PAR-Q question needs an answer.');
+  if (!parqComplete(answers)) throw new Error(currentI18n().t('intake.parq.answerAll'));
   const id = newId();
   const list = PARQ_QUESTIONS.map((question) => ({ question, yes: answers[question] === true }));
   const completedAt = at.toISOString();
@@ -180,7 +181,7 @@ export async function publishWaiver(db: Database, title: string, body: string): 
   const id = newId();
   const t = title.trim();
   const b = body.trim();
-  if (!t || !b) throw new Error('A waiver needs a title and its text.');
+  if (!t || !b) throw new Error(currentI18n().t('errors.waiverIncomplete'));
   await act(db, 'waiver.publish', { id, title: t, body: b }, async () => {
     const now = new Date().toISOString();
     const prior = await db.selectOne<{ v: number | null }>(
@@ -240,7 +241,7 @@ export async function signWaiver(
   input: { clientId: string; waiverId: string; signedName: string; strokes?: Point[][]; at?: Date },
 ): Promise<string> {
   const name = input.signedName.trim();
-  if (!name) throw new Error('A signature needs the client’s name.');
+  if (!name) throw new Error(currentI18n().t('errors.signatureName'));
   const svg = input.strokes ? signaturePath(input.strokes) : null;
   const id = newId();
   const signedAt = (input.at ?? new Date()).toISOString();

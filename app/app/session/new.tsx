@@ -17,20 +17,18 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { listClients } from '@/features/queries';
 import { bookSession, clashes, sessionsBetween, sessionTypes } from '@/features/scheduling';
+import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import {
   Avatar, Banner, Body, Button, FieldRow, HStack, Section, SearchField, Segmented, T, tap, VStack,
 } from '@/ui/components';
+import { dateText, timeRange } from '@/ui/format';
 import { Icon } from '@/ui/icon';
 import { makeStyles, radius, space, useTheme } from '@/ui/theme';
 import { timeLabel, WhenPicker } from '@/ui/when-picker';
 
-const REPEATS = [
-  { value: '1', label: 'Once' },
-  { value: '4', label: '4 weeks' },
-  { value: '8', label: '8 weeks' },
-  { value: '12', label: '12 weeks' },
-] as const;
+/** How many weeks to book the same slot for. */
+const REPEATS = ['1', '4', '8', '12'] as const;
 
 function addDays(d: Date, n: number) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
 function startOfDay(d: Date) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
@@ -41,6 +39,7 @@ export default function BookSessionScreen() {
   const router = useRouter();
   const s = useStyles();
   const { c } = useTheme();
+  const { t } = useT();
 
   const initial = params.at ? new Date(params.at) : (() => {
     const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1); return d;
@@ -52,7 +51,7 @@ export default function BookSessionScreen() {
   const [day, setDay] = useState(startOfDay(initial));
   const [minutes, setMinutes] = useState(initial.getHours() * 60 + initial.getMinutes());
   const [typeId, setTypeId] = useState<string | null>(null);
-  const [repeat, setRepeat] = useState<(typeof REPEATS)[number]['value']>('1');
+  const [repeat, setRepeat] = useState<(typeof REPEATS)[number]>('1');
   const [location, setLocation] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -61,7 +60,7 @@ export default function BookSessionScreen() {
   const everyone = useQuery((d) => listClients(d, '', { includeArchived: true }), []);
   const dayBookings = useQuery((d) => sessionsBetween(d, day, addDays(day, 1)), [day.getTime()]);
 
-  const type = (types.data ?? []).find((t) => t.id === typeId) ?? (types.data ?? [])[0] ?? null;
+  const type = (types.data ?? []).find((x) => x.id === typeId) ?? (types.data ?? [])[0] ?? null;
   const duration = type?.durationMinutes ?? 60;
   const capacity = type?.capacity ?? 1;
 
@@ -106,22 +105,22 @@ export default function BookSessionScreen() {
   return (
     <Body keyboard>
       {(types.data ?? []).length === 0 && !types.loading ? (
-        <Banner style={{ marginHorizontal: space.lg }} tone="orange" message="No session types have synced to this device yet. Connect once to pull them down." />
+        <Banner style={{ marginHorizontal: space.lg }} tone="orange" message={t('booking.noTypes')} />
       ) : null}
 
-      <Section title="Who" action={picking ? 'Done' : 'Change'} onAction={() => setPicking(!picking)} plain>
+      <Section title={t('booking.who')} action={picking ? t('common.done') : t('booking.change')} onAction={() => setPicking(!picking)} plain>
         {!picking ? (
           <View style={s.card}>
             {clientIds.length === 0 ? (
               <Pressable onPress={() => setPicking(true)} style={{ padding: space.lg }}>
-                <T variant="body" tone="tint">Choose a client</T>
+                <T variant="body" tone="tint">{t('booking.choose')}</T>
               </Pressable>
             ) : (
               <HStack gap={space.sm} wrap style={{ padding: space.md }}>
                 {clientIds.map((id) => (
                   <View key={id} style={s.pill}>
                     <Avatar name={names.get(id) ?? '?'} size={26} />
-                    <T variant="subhead" weight="600">{names.get(id) ?? 'Client'}</T>
+                    <T variant="subhead" weight="600">{names.get(id) ?? t('booking.client')}</T>
                   </View>
                 ))}
               </HStack>
@@ -130,7 +129,7 @@ export default function BookSessionScreen() {
         ) : (
           <View style={s.card}>
             <View style={{ padding: space.md }}>
-              <SearchField value={search} onChangeText={setSearch} placeholder="Find a client" />
+              <SearchField value={search} onChangeText={setSearch} placeholder={t('roster.find')} />
             </View>
             {(clients.data ?? []).slice(0, 8).map((x) => {
               const on = clientIds.includes(x.id);
@@ -144,50 +143,56 @@ export default function BookSessionScreen() {
               );
             })}
             {(clients.data ?? []).length === 0 ? (
-              <T variant="subhead" tone="label2" style={{ padding: space.lg }}>No clients match.</T>
+              <T variant="subhead" tone="label2" style={{ padding: space.lg }}>{t('roster.noneMatch')}</T>
             ) : null}
           </View>
         )}
       </Section>
 
       {(types.data ?? []).length > 1 ? (
-        <Section title="Type" plain>
+        <Section title={t('booking.type')} plain>
           <Segmented
-            options={(types.data ?? []).map((t) => ({ value: t.id, label: t.name }))}
+            options={(types.data ?? []).map((x) => ({ value: x.id, label: x.name }))}
             value={type?.id ?? ''}
             onChange={setTypeId}
           />
-          <T variant="footnote" tone="label2" style={{ marginTop: 6, marginLeft: 4 }}>
-            {duration} min · up to {capacity} {capacity === 1 ? 'client' : 'clients'} · {type?.creditCost ?? 1} credit{(type?.creditCost ?? 1) === 1 ? '' : 's'} each
+          <T variant="footnote" tone="label2" style={{ marginTop: 6, marginStart: 4 }}>
+            {t('booking.typeSummary', {
+              length: t('counts.minutes', { count: duration }),
+              clients: t('counts.clients', { count: capacity }),
+              credits: t('counts.credits', { count: type?.creditCost ?? 1 }),
+            })}
           </T>
         </Section>
       ) : null}
 
-      <Section title="When" plain>
+      <Section title={t('booking.when')} plain>
         <WhenPicker day={day} minutes={minutes} onDay={setDay} onMinutes={setMinutes} taken={taken} />
       </Section>
 
-      <Section title="Repeat" plain>
-        <Segmented options={REPEATS} value={repeat} onChange={setRepeat} />
+      <Section title={t('booking.repeat')} plain>
+        <Segmented options={REPEATS.map((v) => ({ value: v, label: v === '1' ? t('booking.once') : t('counts.weeks', { count: Number(v) }) }))} value={repeat} onChange={setRepeat} />
       </Section>
 
       <Section>
-        <FieldRow first label="Location" value={location} onChangeText={setLocation} placeholder="Studio, park, client's home" />
+        <FieldRow first label={t('booking.location')} value={location} onChangeText={setLocation} placeholder={t('booking.locationHint')} />
       </Section>
 
       <View style={{ paddingHorizontal: space.lg, marginTop: space.lg, gap: space.md }}>
         {(conflicts.data ?? []).length > 0 ? (
-          <Banner tone="orange" title="This clashes" message={`Overlaps ${(conflicts.data ?? []).map((x) => x.attendees.map((a) => a.name).join(', ') || x.typeName).join('; ')}. You can still book it — the server will refuse it if the slot is truly taken.`} />
+          <Banner tone="orange" title={t('booking.clashTitle')} message={t('booking.clashBody', {
+            names: (conflicts.data ?? []).map((x) => x.attendees.map((a) => a.name).join(t('common.listSeparator')) || x.typeName).join(t('common.listSeparator')),
+          })} />
         ) : null}
-        {tooMany ? <Banner tone="red" message={`This session type seats ${capacity}. Choose a group type or fewer clients.`} /> : null}
-        {inPast ? <Banner tone="gray" message="That time has already passed — fine for recording a session after the fact." /> : null}
+        {tooMany ? <Banner tone="red" message={t('booking.tooMany', { count: capacity })} /> : null}
+        {inPast ? <Banner tone="gray" message={t('booking.past')} /> : null}
         <VStack gap={4} align="center">
           <T variant="subhead" tone="label2">
-            {startsAt.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })} · {timeLabel(minutes)}–{timeLabel(minutes + duration)}
+            {dateText(startsAt, { weekday: 'long', day: 'numeric', month: 'long' })} · {timeRange(timeLabel(minutes), timeLabel(minutes + duration))}
           </T>
         </VStack>
         <Button
-          label={count > 1 ? `Book ${count} Sessions` : 'Book Session'}
+          label={count > 1 ? t('booking.bookMany', { count }) : t('booking.book')}
           icon="calendar"
           variant="filled"
           full
@@ -202,6 +207,6 @@ export default function BookSessionScreen() {
 
 const useStyles = makeStyles((c) => ({
   card: { backgroundColor: c.surface, borderRadius: radius.lg, overflow: 'hidden' },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: 12, paddingLeft: 4, height: 34, borderRadius: radius.pill, backgroundColor: c.fill2 },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingEnd: 12, paddingStart: 4, height: 34, borderRadius: radius.pill, backgroundColor: c.fill2 },
   pickRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 10, borderTopWidth: 0.5, borderTopColor: c.separator },
 }));

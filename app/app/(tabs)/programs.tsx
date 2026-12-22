@@ -12,6 +12,8 @@ import { useFocusEffect, useRouter } from 'expo-router';
 
 import { TEMPLATES, type ProgramTemplate } from '@/features/library';
 import { emptyProgram, listPrograms, saveProgram } from '@/features/programs';
+import { useT } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
 import {
   Card, EmptyState, HStack, IconButton, IconTile, ListRow, Page, Section, Segmented, Spacer, T, Tag, tap, VStack,
@@ -23,6 +25,7 @@ import { makeStyles, radius, space, useTheme, wash } from '@/ui/theme';
 export default function ProgramsScreen() {
   const router = useRouter();
   const { db, touch } = useApp();
+  const { t } = useT();
   const [tab, setTab] = useState<'mine' | 'templates'>('mine');
 
   const programs = useQuery((database) => listPrograms(database), []);
@@ -40,18 +43,18 @@ export default function ProgramsScreen() {
 
   return (
     <Page
-      title="Programs"
-      eyebrow={`${mine.length} program${mine.length === 1 ? '' : 's'} · ${TEMPLATES.length} templates`}
+      title={t('nav.programs')}
+      eyebrow={`${t('counts.programs', { count: mine.length })} · ${t('counts.templates', { count: TEMPLATES.length })}`}
       trailing={
         <>
           <SyncBadge />
-          <IconButton icon="plus" label="New program" onPress={() => { void create(); }} />
+          <IconButton icon="plus" label={t('programs.newProgram')} onPress={() => { void create(); }} />
         </>
       }
     >
       <View style={{ paddingHorizontal: space.lg }}>
         <Segmented
-          options={[{ value: 'mine', label: 'My Programs' }, { value: 'templates', label: 'Templates' }] as const}
+          options={[{ value: 'mine', label: t('programs.mine') }, { value: 'templates', label: t('programs.templates') }] as const}
           value={tab}
           onChange={setTab}
         />
@@ -63,9 +66,9 @@ export default function ProgramsScreen() {
             <Card>
               <EmptyState
                 icon="programs"
-                title="No programs yet"
-                message="Start from a proven template, or build your own from the exercise library."
-                action="Browse Templates"
+                title={t('programs.emptyTitle')}
+                message={t('programs.emptyBody')}
+                action={t('programs.browse')}
                 onAction={() => setTab('templates')}
               />
             </Card>
@@ -80,37 +83,37 @@ export default function ProgramsScreen() {
                 hue="tint"
                 title={p.name}
                 subtitle={[
-                  `${p.weeks} wk`,
-                  `${p.days} day${p.days === 1 ? '' : 's'}`,
-                  `${p.exercises} exercises`,
+                  t('counts.weeks', { count: p.weeks }),
+                  t('counts.days', { count: p.days }),
+                  t('counts.exercises', { count: p.exercises }),
                 ].join(' · ')}
-                trailing={p.clients > 0 ? <Tag label={`${p.clients} client${p.clients === 1 ? '' : 's'}`} hue="green" /> : undefined}
+                trailing={p.clients > 0 ? <Tag label={t('counts.clients', { count: p.clients })} hue="green" /> : undefined}
                 onPress={() => router.push({ pathname: '/program/[id]', params: { id: p.id } })}
               />
             ))}
           </Section>
         )
       ) : (
-        <Section plain footer="Templates are starting points. Using one copies it into My Programs, where you can change anything.">
+        <Section plain footer={t('programs.templatesFooter')}>
           <VStack gap={space.md}>
-            {TEMPLATES.map((t) => (
+            {TEMPLATES.map((x) => (
               <TemplateCard
-                key={t.key}
-                template={t}
-                onPress={() => router.push({ pathname: '/program/[id]', params: { id: 'template', template: t.key } })}
+                key={x.key}
+                template={x}
+                onPress={() => router.push({ pathname: '/program/[id]', params: { id: 'template', template: x.key } })}
               />
             ))}
           </VStack>
         </Section>
       )}
 
-      <Section title="Library">
+      <Section title={t('programs.library')}>
         <ListRow
           first
           icon="list"
           hue="indigo"
-          title="Exercise Library"
-          subtitle="Browse by movement pattern"
+          title={t('programs.exerciseLibrary')}
+          subtitle={t('programs.exerciseLibraryHint')}
           onPress={() => router.push('/exercises')}
         />
       </Section>
@@ -119,35 +122,36 @@ export default function ProgramsScreen() {
   );
 }
 
-function TemplateCard({ template: t, onPress }: { template: ProgramTemplate; onPress: () => void }) {
+function TemplateCard({ template, onPress }: { template: ProgramTemplate; onPress: () => void }) {
   const { c } = useTheme();
   const s = useStyles();
-  const color = (c as unknown as Record<string, string>)[t.hue]!;
-  const exercises = t.days.reduce((n, d) => n + d.exercises.length, 0);
+  const { t } = useT();
+  const color = (c as unknown as Record<string, string>)[template.hue]!;
+  const exercises = template.days.reduce((n, d) => n + d.exercises.length, 0);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${t.name}, ${t.level}, ${t.goal}`}
+      accessibilityLabel={[template.name, template.level, template.goal].map(shipped).join(t('common.listSeparator'))}
       onPress={() => { tap(); onPress(); }}
       style={({ pressed }) => [s.card, pressed && { opacity: 0.8, transform: [{ scale: 0.985 }] }]}
     >
       <View style={[s.band, { backgroundColor: wash(color, c.scheme === 'dark' ? 0.22 : 0.12) }]}>
-        <IconTile icon={t.icon} hue={t.hue} size={44} />
+        <IconTile icon={template.icon} hue={template.hue} size={44} />
         <VStack gap={2} style={{ flex: 1 }}>
-          <T variant="headline">{t.name}</T>
+          <T variant="headline">{shipped(template.name)}</T>
           <HStack gap={6} wrap>
-            <Tag label={t.goal} hue={t.hue} />
-            <Tag label={t.level} hue="gray" />
+            <Tag label={shipped(template.goal)} hue={template.hue} />
+            <Tag label={shipped(template.level)} hue="gray" />
           </HStack>
         </VStack>
         <Icon name="chevronRight" size={14} color={c.label3} weight="bold" />
       </View>
       <View style={s.body}>
-        <T variant="subhead" tone="label2" lines={2}>{t.summary}</T>
+        <T variant="subhead" tone="label2" lines={2}>{shipped(template.summary)}</T>
         <HStack gap={space.lg} style={{ marginTop: space.md }}>
-          <Meta icon="calendar" label={`${t.daysPerWeek}× per week`} />
-          <Meta icon="hourglass" label={`${t.weeks} weeks`} />
-          <Meta icon="list" label={`${exercises} exercises`} />
+          <Meta icon="calendar" label={t('programs.perWeek', { count: template.daysPerWeek })} />
+          <Meta icon="hourglass" label={t('counts.weeks', { count: template.weeks })} />
+          <Meta icon="list" label={t('counts.exercises', { count: exercises })} />
         </HStack>
       </View>
     </Pressable>

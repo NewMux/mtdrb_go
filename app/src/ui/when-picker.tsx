@@ -7,7 +7,9 @@
 import React, { useMemo } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
+import { useT } from '@/i18n';
 import { T, tap } from './components';
+import { dateText } from './format';
 import { makeStyles, radius, space } from './theme';
 
 function addDays(d: Date, n: number) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
@@ -32,6 +34,7 @@ export function WhenPicker({
   days?: number;
 }) {
   const s = useStyles();
+  const { t } = useT();
   const dayList = useMemo(() => Array.from({ length: days }, (_, i) => addDays(startOfDay(new Date()), i)), [days]);
   const slots = useMemo(
     () => Array.from({ length: (lastHour - firstHour) * 2 + 1 }, (_, i) => firstHour * 60 + i * 30),
@@ -46,10 +49,10 @@ export function WhenPicker({
           const on = key(d) === key(day);
           return (
             <Pressable key={key(d)} accessibilityRole="button" accessibilityState={{ selected: on }}
-              accessibilityLabel={d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}
+              accessibilityLabel={dateText(d, { weekday: 'long', day: 'numeric', month: 'long' })}
               onPress={() => { tap('select'); onDay(d); }} style={[s.dayChip, on && s.on]}>
               <T variant="caption2" weight="600" tone={on ? undefined : 'label2'} style={on ? s.onText : undefined}>
-                {key(d) === today ? 'TODAY' : d.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase()}
+                {key(d) === today ? t('picker.today').toUpperCase() : dateText(d, { weekday: 'short' }).toUpperCase()}
               </T>
               <T variant="title3" weight="700" style={on ? s.onText : undefined}>{d.getDate()}</T>
             </Pressable>
@@ -63,7 +66,7 @@ export function WhenPicker({
           const clash = !on && !!taken?.(m);
           return (
             <Pressable key={m} accessibilityRole="button" accessibilityState={{ selected: on }}
-              accessibilityLabel={`${timeLabel(m)}${clash ? ', clashes with a booking' : ''}`}
+              accessibilityLabel={clash ? t('picker.clash', { time: timeLabel(m) }) : timeLabel(m)}
               onPress={() => { tap('select'); onMinutes(m); }}
               style={[s.time, on && s.on, clash && { opacity: 0.4 }]}>
               <T variant="subhead" weight="600" style={[on ? s.onText : undefined, clash ? { textDecorationLine: 'line-through' } : undefined]}>

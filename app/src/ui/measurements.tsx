@@ -8,12 +8,12 @@ import type { SiteSeries } from '@/features/measurements';
 import { useT } from '@/i18n';
 import { LineChart, Sparkline } from './charts';
 import { HStack, IconTile, Section, T, tap, VStack } from './components';
-import { centimetres } from './format';
+import { centimetres, withSign } from './format';
 import { space, useTheme } from './theme';
 
 /** "+1.5 cm", "−3 cm". */
 export function signedCentimetres(mm: number): string {
-  return `${mm > 0 ? '+' : mm < 0 ? '−' : ''}${centimetres(Math.abs(mm))}`;
+  return withSign(mm, centimetres(Math.abs(mm)));
 }
 
 export function SiteCharts({ series }: { series: SiteSeries[] }) {

@@ -13,13 +13,19 @@ import React, {
 } from 'react';
 import { AppState as RNAppState, type AppStateStatus } from 'react-native';
 import Constants from 'expo-constants';
+import { getLocales } from 'expo-localization';
 
+import { describeError } from '@/api/describe';
 import { ApiClient, NetworkError } from '@/api/client';
 import type { Account, SessionResponse } from '@/api/types';
 import { openDatabase } from '@/db';
 import { getMeta, setMeta, type Database } from '@/db/types';
 import { forgetWhenQuiet } from '@/db/forget';
 import { adoptDevice, checkNewPractice, claimDevice } from '@/db/owner';
+import { currentI18n, type Locale } from '@/i18n';
+import { resolveLanguage, type LanguagePreference } from '@/i18n/language';
+import { isRTL } from '@/i18n/plural';
+import { needsRestart, restartInto } from '@/lib/direction';
 import { deviceTimeZone } from '@/lib/locale';
 import { clearSharedFiles } from '@/lib/share-file';
 import { isWeb, secureTokens } from '@/auth/tokens';
@@ -51,6 +57,8 @@ const PREFS_KEY = 'ui.prefs';
  * under auth.* or sync.*: the demo practice is not a real one to forget.
  */
 const DEMO_ENTERED_KEY = 'demo.entered';
+/** The direction last restarted into, so a phone that refuses it is asked once, not for ever. */
+const DIRECTION_KEY = 'ui.direction';
 
 /**
  * Device-local preferences.
@@ -59,14 +67,28 @@ const DEMO_ENTERED_KEY = 'demo.entered';
  * the gym tablet and light on their phone should get both.
  */
 export interface Prefs {
+  /** 'system' follows the phone's languages (src/i18n/language.ts). */
+  language: LanguagePreference;
   theme: 'system' | 'light' | 'dark';
   units: 'kg' | 'lb';
   /** Default rest between working sets, in seconds. */
   restSeconds: number;
 }
 
-export const DEFAULT_PREFS: Prefs = { theme: 'system', units: 'kg', restSeconds: 90 };
+export const DEFAULT_PREFS: Prefs = { language: 'system', theme: 'system', units: 'kg', restSeconds: 90 };
 const LAST_SYNC_KEY = 'sync.last_at';
+
+/**
+ * Read once: a phone whose language changes restarts the app itself on iOS,
+ * and on Android the next launch picks it up, with the layout to match.
+ */
+const deviceLanguages: string[] = (() => {
+  try {
+    return getLocales().map((l) => l.languageTag);
+  } catch {
+    return [];
+  }
+})();
 
 export interface SyncState {
   running: boolean;
@@ -130,7 +152,16 @@ interface AppContextValue {
   updateAccount: (patch: Partial<Pick<Account, 'currency' | 'display_name' | 'email'>>) => Promise<void>;
   syncNow: () => Promise<SyncReport | null>;
   prefs: Prefs;
-  setPrefs: (patch: Partial<Prefs>) => void;
+  setPrefs: (patch: Partial<Omit<Prefs, 'language'>>) => void;
+  /** The language in use, the phone's or the one chosen. */
+  locale: Locale;
+  /**
+   * Whether choosing `language` turns the layout round, which on a phone
+   * restarts the app: worth asking first.
+   */
+  languageRestarts: (language: LanguagePreference) => boolean;
+  /** Changes the language, restarting where the layout has to turn round. */
+  setLanguage: (language: LanguagePreference) => Promise<void>;
 }
 
 export interface SignUpInput {
@@ -215,12 +246,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (cancelled) return;
 
       const storedPrefs = await getMeta(database, PREFS_KEY);
+      let restored = DEFAULT_PREFS;
       if (storedPrefs) {
         try {
-          setPrefsState({ ...DEFAULT_PREFS, ...(JSON.parse(storedPrefs) as Partial<Prefs>) });
+          restored = { ...DEFAULT_PREFS, ...(JSON.parse(storedPrefs) as Partial<Prefs>) };
         } catch {
           // A corrupt preference blob is not worth failing a launch over.
         }
+      }
+      if (cancelled) return;
+      setPrefsState(restored);
+
+      // The phone's language changed since the last launch, or this is the
+      // first one on an Arabic phone: turn round before anything is drawn.
+      const rtl = isRTL(resolveLanguage(restored.language, deviceLanguages));
+      if (needsRestart(rtl) && (await getMeta(database, DIRECTION_KEY)) !== String(rtl)) {
+        await setMeta(database, DIRECTION_KEY, String(rtl));
+        try {
+          await restartInto(rtl);
+          return;
+        } catch {
+          // No way to restart here. The words are still right; the layout
+          // follows at the next launch.
+        }
+      } else if (!needsRestart(rtl)) {
+        await setMeta(database, DIRECTION_KEY, '');
       }
 
       if (DEMO) {
@@ -246,12 +296,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // a roster the app cannot refresh; a token with no account has nobody to
       // show it to.
       if (stored && token) {
-        const restored = JSON.parse(stored) as Account;
+        const known = JSON.parse(stored) as Account;
         // A device signed in before it learned whose data it holds: the
         // signed-in account's, by definition.
-        await adoptDevice(database, restored);
+        await adoptDevice(database, known);
         if (cancelled) return;
-        setAccount(restored);
+        setAccount(known);
       }
       setSync((s) => ({ ...s, lastSyncAt: lastSync }));
       await refreshCounts(database);
@@ -285,6 +335,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const report = await synchronise(db, api);
     if (!report.error && setup?.refused.length) {
       report.error = setup.refused[0]!.error.message;
+      report.cause = setup.refused[0]!.error;
     }
     const at = new Date().toISOString();
     if (!report.offline) await setMeta(db, LAST_SYNC_KEY, at);
@@ -296,7 +347,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       lastSyncAt: report.offline ? null : at,
       pending: counts.pending,
       failed: counts.failed,
-      error: report.error ?? null,
+      error: report.error ? describeError(report.cause ?? new Error(report.error), currentI18n()) : null,
     });
     // Rows arrived, so anything on screen is now stale.
     if (report.pulled > 0 || report.pushed > 0 || setup?.refused.length) touch();
@@ -368,7 +419,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    */
   const enter = useCallback(async (next: Account, discardUnsent: boolean, newPractice = false) => {
     // The sign-in screen is shown only once the database is open.
-    if (!db) throw new Error('local storage is not open yet');
+    if (!db) throw new Error(currentI18n().t('errors.storage'));
     let outcome: 'kept' | 'wiped';
     try {
       outcome = await claimDevice(db, next, { discardUnsent });
@@ -403,7 +454,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const timezone = deviceTimeZone();
     // Asked before the account exists (src/db/owner checkNewPractice): asked
     // after, agreeing would repeat a sign-up the server already took.
-    if (!db) throw new Error('local storage is not open yet');
+    if (!db) throw new Error(currentI18n().t('errors.storage'));
     await checkNewPractice(db, options);
     const session = await api.signup({ ...input, ...(timezone ? { timezone } : {}) });
     await enter(session.account, options.discardUnsent === true, true);
@@ -470,6 +521,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   signedOut.current = () => { void persistAccount(null); };
 
+  const locale = resolveLanguage(prefs.language, deviceLanguages);
+
+  const languageRestarts = useCallback(
+    (language: LanguagePreference) => needsRestart(isRTL(resolveLanguage(language, deviceLanguages))), []);
+
+  const setLanguage = useCallback(async (language: LanguagePreference) => {
+    const next = { ...prefs, language };
+    // Written before the restart, which would otherwise come up in the old one.
+    if (db) await setMeta(db, PREFS_KEY, JSON.stringify(next));
+    const rtl = isRTL(resolveLanguage(language, deviceLanguages));
+    if (needsRestart(rtl)) {
+      if (db) await setMeta(db, DIRECTION_KEY, String(rtl));
+      try {
+        await restartInto(rtl);
+        return;
+      } catch {
+        // As at launch: the words now, the layout at the next one.
+      }
+    }
+    setPrefsState(next);
+  }, [db, prefs]);
+
   const setPrefs = useCallback((patch: Partial<Prefs>) => {
     setPrefsState((current) => {
       const next = { ...current, ...patch };
@@ -482,11 +555,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () => ({
       db, api, account, ready, fatal, sync, revision, touch, signIn, verifyMfa, signUp, signOut,
       deleteAccount, enterDemo, updateAccount,
-      syncNow, prefs, setPrefs,
+      syncNow, prefs, setPrefs, locale, languageRestarts, setLanguage,
     }),
     [db, api, account, ready, fatal, sync, revision, touch, signIn, verifyMfa, signUp, signOut,
       deleteAccount, enterDemo, updateAccount,
-      syncNow, prefs, setPrefs],
+      syncNow, prefs, setPrefs, locale, languageRestarts, setLanguage],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
@@ -526,7 +599,8 @@ export function useQuery<T>(
   run: (db: Database) => Promise<T>,
   deps: React.DependencyList = [],
 ): QueryResult<T> {
-  const { db, revision } = useApp();
+  // The language too: names, dates and nudges come out of a query in words.
+  const { db, revision, locale } = useApp();
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
@@ -553,7 +627,7 @@ export function useQuery<T>(
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [db, revision, local, ...deps]);
+  }, [db, revision, local, locale, ...deps]);
 
   const reload = useCallback(() => setLocal((n) => n + 1), []);
   return { data, loading, error, reload };

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
+import { describeError } from '@/api/describe';
 import {
   allSessionTypes, archiveSessionType, saveSessionType, SESSION_COLOURS, sessionTypeNameTaken, type SessionTypeRow,
 } from '@/features/settings';
@@ -27,7 +28,8 @@ export default function SessionTypeScreen() {
 
 function TypeForm({ type, types }: { type?: SessionTypeRow; types: SessionTypeRow[] }) {
   const { db, touch, syncNow } = useApp();
-  const { t, number } = useT();
+  const i18n = useT();
+  const { t, number } = i18n;
   const { c } = useTheme();
   const router = useRouter();
 
@@ -47,7 +49,7 @@ function TypeForm({ type, types }: { type?: SessionTypeRow; types: SessionTypeRo
       const problem = await work();
       if (problem) setError(problem); else finish();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('common.somethingWrong'));
+      setError(describeError(cause, i18n));
     }
   };
 

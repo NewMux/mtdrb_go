@@ -8,6 +8,7 @@
 
 import type { Database } from '@/db/types';
 import type { AttendanceStatus } from '@/api/types';
+import { libraryMatch } from '@/i18n/library';
 
 export interface RosterEntry {
   attendeeId: string;
@@ -333,15 +334,15 @@ export async function openWorkout(
 
 /** A client's exercise library, for picking a lift on the floor. */
 export async function searchExercises(db: Database, search = '', limit = 50) {
-  const term = search.trim();
-  return db.select<{ id: string; name: string; category: string; equipment: string }>(
+  const rows = await db.select<{ id: string; name: string; category: string; equipment: string }>(
     `SELECT id, name, coalesce(category,'') AS category, coalesce(equipment,'') AS equipment
-       FROM exercises
-      WHERE archived_at IS NULL
-        AND (? = '' OR name LIKE '%' || ? || '%' OR coalesce(equipment,'') LIKE '%' || ? || '%')
-      ORDER BY name LIMIT ?`,
-    [term, term, term, limit],
+       FROM exercises WHERE archived_at IS NULL ORDER BY name`,
   );
+  // Not in SQL: the Arabic names a trainer may type are the app's
+  // (i18n/library), and the library is a few dozen rows.
+  return rows
+    .filter((r) => !search.trim() || [r.name, r.equipment, r.category].some((v) => libraryMatch(v, search)))
+    .slice(0, limit);
 }
 
 export interface RosterClient extends ClientSummary {

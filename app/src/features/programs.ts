@@ -18,6 +18,8 @@ import type { Database } from '@/db/types';
 import { newId } from '@/lib/id';
 import { localDay } from '@/lib/day';
 import { act } from './actions';
+import { currentI18n } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { TEMPLATES, type ProgramTemplate } from './library';
 
 export interface Prescription {
@@ -157,17 +159,28 @@ async function attachNames(db: Database, doc: ProgramDoc): Promise<void> {
   );
   const names = new Map(rows.map((r) => [r.id, r.name]));
   for (const b of doc.blocks) for (const d of b.days) for (const p of d.prescriptions) {
-    p.exercise_name = names.get(p.exercise_id) ?? p.exercise_name ?? 'Exercise';
+    p.exercise_name = names.get(p.exercise_id) ?? p.exercise_name ?? currentI18n().t('floor.exercise');
   }
 }
 
 /* ───────────────────────────── writing ───────────────────────────── */
 
-export function emptyProgram(name = 'New Program'): ProgramDoc {
+/**
+ * The names a new programme starts with are the trainer's to keep, so they are
+ * written once, in the language they were reading.
+ */
+export function emptyProgram(name = currentI18n().t('programs.defaults.name')): ProgramDoc {
   return {
     id: newId(), name, description: '', is_template: false,
-    blocks: [{ id: newId(), name: 'Block 1', weeks: 4, sort_order: 0, notes: '', days: [] }],
+    blocks: [{ id: newId(), name: currentI18n().t('programs.defaults.block', { n: 1 }), weeks: 4, sort_order: 0, notes: '', days: [] }],
   };
+}
+
+/** "Day A", "اليوم أ": the next letter, or the number once they run out. */
+export function dayName(index: number): string {
+  const { t, locale } = currentI18n();
+  const letters = locale === 'ar' ? 'أبجدهوزحطي' : 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  return t('programs.defaults.day', { letter: letters[index] ?? String(index + 1) });
 }
 
 export function newDay(name: string, sortOrder: number): ProgramDay {
@@ -186,7 +199,7 @@ export function newPrescription(exerciseId: string, exerciseName: string, sortOr
 function normalise(doc: ProgramDoc): ProgramDoc {
   return {
     ...doc,
-    name: doc.name.trim() || 'Untitled Program',
+    name: doc.name.trim() || currentI18n().t('programs.defaults.untitled'),
     blocks: doc.blocks.map((b, bi) => ({
       ...b,
       sort_order: bi,
@@ -316,7 +329,7 @@ export async function duplicateProgram(db: Database, id: string): Promise<string
   const copy: ProgramDoc = {
     ...doc,
     id: newId(),
-    name: `${doc.name} (Copy)`,
+    name: currentI18n().t('programs.defaults.copy', { name: doc.name }),
     blocks: doc.blocks.map((b) => ({
       ...b, id: newId(),
       days: b.days.map((d) => ({ ...d, id: newId(), prescriptions: d.prescriptions.map((p) => ({ ...p, id: newId() })) })),
@@ -332,6 +345,9 @@ export async function duplicateProgram(db: Database, id: string): Promise<string
  * Exercises are matched by name against this practice's library. One that
  * the trainer has renamed or archived is left out rather than failing the
  * copy; the count of what was skipped comes back so the screen can say so.
+ *
+ * The copy is in the language on screen, name and notes alike. From here on
+ * it is the trainer's own text, and nothing translates it again.
  */
 export async function copyTemplate(
   db: Database, template: ProgramTemplate,
@@ -344,13 +360,13 @@ export async function copyTemplate(
 
   const doc: ProgramDoc = {
     id: newId(),
-    name: template.name,
-    description: template.summary,
+    name: shipped(template.name),
+    description: shipped(template.summary),
     is_template: false,
     blocks: [{
-      id: newId(), name: `${template.weeks}-Week Block`, weeks: template.weeks, sort_order: 0, notes: '',
+      id: newId(), name: currentI18n().t('programs.defaults.weekBlock', { count: template.weeks }), weeks: template.weeks, sort_order: 0, notes: '',
       days: template.days.map((day, di) => ({
-        id: newId(), name: day.name, sort_order: di, notes: '',
+        id: newId(), name: shipped(day.name), sort_order: di, notes: '',
         prescriptions: day.exercises.flatMap((e, pi) => {
           const match = byName.get(e.name.toLowerCase());
           if (!match) { skipped.push(e.name); return []; }
@@ -358,7 +374,7 @@ export async function copyTemplate(
             id: newId(), exercise_id: match.id, exercise_name: match.name, sort_order: pi,
             target_sets: e.sets, target_reps_min: e.reps[0], target_reps_max: e.reps[1],
             target_load_grams: null, target_rpe_tenths: e.rpe ? e.rpe * 10 : null, target_rir: null,
-            rest_seconds: e.rest ?? null, tempo: '', superset_group: e.superset ?? '', notes: e.notes ?? '',
+            rest_seconds: e.rest ?? null, tempo: '', superset_group: e.superset ?? '', notes: shipped(e.notes ?? ''),
           }];
         }),
       })),

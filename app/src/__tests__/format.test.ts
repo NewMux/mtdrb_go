@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { i18nFor } from '@/i18n';
+
 import {
-  money, moneyInput, load, rpe, bodyFat, rest, repRange, dueLabel, currencyExponent,
+  money, moneyInput, load, rpe, bodyFat, rest, repRange, currencyExponent,
   parseLoad, parseMoney, parseRpe, parseReps, parseBodyFat, normaliseNumber,
 } from '@/ui/format';
 
@@ -86,10 +88,10 @@ describe('formatting', () => {
 
   it('says how overdue an invoice is in plain words', () => {
     const today = new Date('2026-05-10T12:00:00Z');
-    expect(dueLabel('2026-05-07', today)).toBe('3 days overdue');
-    expect(dueLabel('2026-05-10', today)).toBe('due today');
-    expect(dueLabel('2026-05-15', today)).toBe('due in 5 days');
-    expect(dueLabel('2026-05-09', today)).toBe('1 day overdue');
+    expect(i18nFor('en', 'latn').due('2026-05-07', today)).toBe('3 days overdue');
+    expect(i18nFor('en', 'latn').due('2026-05-10', today)).toBe('due today');
+    expect(i18nFor('en', 'latn').due('2026-05-15', today)).toBe('due in 5 days');
+    expect(i18nFor('en', 'latn').due('2026-05-09', today)).toBe('1 day overdue');
   });
 });
 

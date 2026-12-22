@@ -10,12 +10,17 @@
  * grid, and one direct label on the latest value instead of a number on every
  * point. Text is in label colours, never the series colour. Press and drag
  * scrubs a line chart to read any point, standing in for hover on a phone.
+ *
+ * Time runs the way the language reads: in Arabic the latest value is on the
+ * left, as in Apple's own charts, so the picture agrees with the labels under
+ * it. An SVG is not turned round by the layout, so each chart does it.
  */
 
 import React, { useMemo, useState } from 'react';
 import { View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
+import { useT } from '@/i18n';
 import { T, HStack, toneColor } from './components';
 import { useTheme, wash, type Hue } from './theme';
 
@@ -61,6 +66,7 @@ export function LineChart({
   zeroBased?: boolean;
 }) {
   const { c } = useTheme();
+  const { t, isRTL } = useT();
   const [width, onLayout] = useWidth();
   const [active, setActive] = useState<number | null>(null);
   const color = toneColor(c, hue);
@@ -78,7 +84,8 @@ export function LineChart({
   const span = max - min;
   if (!zeroBased) { min -= span * 0.15; max += span * 0.15; }
 
-  const x = (i: number) => (data.length <= 1 ? width / 2 : 6 + (i * (width - 12)) / (data.length - 1));
+  const along = (i: number) => 6 + (i * (width - 12)) / (data.length - 1);
+  const x = (i: number) => (data.length <= 1 ? width / 2 : isRTL ? width - along(i) : along(i));
   const y = (v: number) => padTop + plotH - ((v - min) / (max - min)) * plotH;
   const xy = data.map((d, i) => [x(i), y(d.value)] as [number, number]);
   const line = smoothPath(xy);
@@ -87,8 +94,9 @@ export function LineChart({
   const shown = active ?? data.length - 1;
   const point = data[shown];
 
-  const scrub = (px: number) => {
+  const scrub = (touched: number) => {
     if (data.length === 0) return;
+    const px = isRTL ? width - touched : touched;
     const i = Math.round(((px - 6) / Math.max(1, width - 12)) * (data.length - 1));
     setActive(Math.max(0, Math.min(data.length - 1, i)));
   };
@@ -109,7 +117,7 @@ export function LineChart({
         onResponderMove={(e) => scrub(e.nativeEvent.locationX)}
         onResponderRelease={() => setActive(null)}
         onResponderTerminate={() => setActive(null)}
-        accessibilityLabel={`Chart: ${data.map((d) => `${d.label} ${format(d.value)}`).join(', ')}`}
+        accessibilityLabel={t('chart.a11y', { values: data.map((d) => `${d.label} ${format(d.value)}`).join(t('common.listSeparator')) })}
       >
         <Svg width={width} height={height}>
           <Defs>
@@ -146,12 +154,13 @@ export function Sparkline({
   values, hue = 'tint', width = 64, height = 24,
 }: { values: number[]; hue?: Hue; width?: number; height?: number }) {
   const { c } = useTheme();
+  const { isRTL } = useT();
   if (values.length < 2) return null;
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
   const xy = values.map((v, i) => [
-    2 + (i * (width - 4)) / (values.length - 1),
+    2 + ((isRTL ? values.length - 1 - i : i) * (width - 4)) / (values.length - 1),
     2 + (height - 4) - ((v - min) / span) * (height - 4),
   ] as [number, number]);
   const last = xy[xy.length - 1]!;
@@ -179,6 +188,7 @@ export function BarChart({
   highlightLast?: boolean;
 }) {
   const { c } = useTheme();
+  const { isRTL } = useT();
   const [width, onLayout] = useWidth();
   const [active, setActive] = useState<number | null>(null);
   const color = toneColor(c, hue);
@@ -205,7 +215,7 @@ export function BarChart({
             return (
               <Rect
                 key={i}
-                x={i * (barW + gap)}
+                x={(isRTL ? data.length - 1 - i : i) * (barW + gap)}
                 y={height - h}
                 width={barW}
                 height={h}

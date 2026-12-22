@@ -20,6 +20,7 @@ import { listGoals, suggestedTemplates } from '@/features/goals';
 import { programWarnings, templateWarnings } from '@/features/notes';
 import { assignProgram, copyTemplate, listPrograms } from '@/features/programs';
 import { useT } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { rosterOverview } from '@/features/queries';
 import { useApp, useQuery } from '@/state/app';
 import { Avatar, Banner, Body, Button, EmptyState, ListRow, Section, Segmented, T, tap } from '@/ui/components';
@@ -73,16 +74,16 @@ export default function AssignScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Assign Program' }} />
+      <Stack.Screen options={{ title: t('titles.assign') }} />
       <Body>
         {suggestions.length > 0 ? (
           <Section
             title={t('goals.suggestedTitle')}
-            footer={t('goals.suggestedFooter', { goals: activeGoals.map((g) => g.title).join(', ') })}
+            footer={t('goals.suggestedFooter', { goals: activeGoals.map((g) => g.title).join(t('common.listSeparator')) })}
           >
             {suggestions.map((x, i) => (
-              <ListRow key={x.key} first={i === 0} icon={x.icon} hue={x.hue} title={x.name}
-                subtitle={`${x.goal} · ${x.weeks} wk · ${x.daysPerWeek} days`}
+              <ListRow key={x.key} first={i === 0} icon={x.icon} hue={x.hue} title={shipped(x.name)}
+                subtitle={[shipped(x.goal), t('counts.weeks', { count: x.weeks }), t('counts.daysAWeek', { count: x.daysPerWeek })].join(' · ')}
                 accessory={x.key === templateKey ? 'check' : 'none'}
                 onPress={() => { setTemplateKey(x.key); setProgramId(null); }} />
             ))}
@@ -90,29 +91,29 @@ export default function AssignScreen() {
         ) : null}
 
         {!params.program ? (
-          <Section title="Program">
+          <Section title={t('assign.program')}>
             {(programs.data ?? []).length === 0 ? (
-              <EmptyState icon="programs" title="No programs yet" message="Create one or copy a template from the Programs tab." />
+              <EmptyState icon="programs" title={t('programs.emptyTitle')} message={t('assign.emptyBody')} />
             ) : (programs.data ?? []).map((p, i) => (
               <ListRow key={p.id} first={i === 0} icon="programs" hue="tint" title={p.name}
-                subtitle={`${p.weeks} wk · ${p.days} days`} accessory={p.id === programId ? 'check' : 'none'}
+                subtitle={`${t('counts.weeks', { count: p.weeks })} · ${t('counts.days', { count: p.days })}`} accessory={p.id === programId ? 'check' : 'none'}
                 onPress={() => { setProgramId(p.id); setTemplateKey(null); }} />
             ))}
           </Section>
         ) : null}
 
         {!params.client ? (
-          <Section title="Client" footer="A client follows one program at a time — assigning replaces their current one.">
+          <Section title={t('assign.client')} footer={t('assign.clientFooter')}>
             {(clients.data ?? []).map((c, i) => (
               <ListRow key={c.id} first={i === 0} leading={<Avatar name={c.fullName} size={32} />} title={c.fullName}
-                subtitle={c.programName ? `On ${c.programName}` : 'No program'}
+                subtitle={c.programName ? t('assign.on', { name: c.programName }) : t('roster.noProgram')}
                 accessory={c.id === clientId ? 'check' : 'none'} onPress={() => setClientId(c.id)} />
             ))}
           </Section>
         ) : null}
 
-        <Section title="Starting" plain>
-          <Segmented options={[{ value: 'today', label: 'Today' }, { value: 'monday', label: 'Next Monday' }] as const} value={start} onChange={setStart} />
+        <Section title={t('assign.starting')} plain>
+          <Segmented options={[{ value: 'today', label: t('assign.today') }, { value: 'monday', label: t('assign.monday') }] as const} value={start} onChange={setStart} />
         </Section>
 
         {(flagged.data ?? []).length > 0 ? (
@@ -121,15 +122,17 @@ export default function AssignScreen() {
             tone="red"
             icon="bandage"
             title={t('injuries.planWarning', { count: (flagged.data ?? []).length })}
-            message={`${(flagged.data ?? []).join(', ')}. ${t('injuries.swapHint')}`}
+            message={`${(flagged.data ?? []).map(shipped).join(t('common.listSeparator'))}. ${t('injuries.swapHint')}`}
           />
         ) : null}
 
         <View style={{ paddingHorizontal: space.lg, marginTop: space.xl, gap: space.sm }}>
           {(program || template) && client ? (
-            <T variant="subhead" tone="label2" align="center">{client.fullName} → {program?.name ?? template?.name}</T>
+            <T variant="subhead" tone="label2" align="center">
+              {t('assign.summary', { client: client.fullName, program: program?.name ?? shipped(template?.name ?? '') })}
+            </T>
           ) : null}
-          <Button label="Assign" variant="filled" full busy={busy} disabled={(!programId && !template) || !clientId} onPress={() => { void assign(); }} />
+          <Button label={t('programs.assign')} variant="filled" full busy={busy} disabled={(!programId && !template) || !clientId} onPress={() => { void assign(); }} />
         </View>
       </Body>
     </>

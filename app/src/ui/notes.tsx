@@ -181,7 +181,7 @@ export function PrepDetails({ prep }: { prep: SessionPrep }) {
   for (const i of prep.injuries) {
     rows.push({
       key: `injury-${i.id}`, icon: 'bandage', hue: severityHue(i.severity), label: t('prep.injuries'),
-      value: `${text.full(i)}${i.avoidCategories.length ? ` (${i.avoidCategories.map((p) => text.pattern(p).toLowerCase()).join(', ')})` : ''}`,
+      value: `${text.full(i)}${i.avoidCategories.length ? ` (${i.avoidCategories.map((p) => text.pattern(p).toLowerCase()).join(t('common.listSeparator'))})` : ''}`,
     });
   }
   if (prep.latestNote) {

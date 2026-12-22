@@ -40,6 +40,7 @@ import {
 import { contraindications, currentInjuries, exerciseWarnings } from '@/features/notes';
 import { workoutPlan } from '@/features/programs';
 import { previousSets, searchExercises, workoutSets, type LoggedSet } from '@/features/queries';
+import { PATTERN_LABEL } from '@/features/library';
 import { fromUnits, plates, suggest, toUnits, increment, warmups } from '@/features/training';
 import { useApp, useQuery } from '@/state/app';
 import {
@@ -51,8 +52,9 @@ import { ExerciseNoteEditor, SetEditor, SetRow, stepLoad, SwapPicker } from '@/u
 import { InjuryWarning } from '@/ui/notes';
 import { RestTimer } from '@/ui/rest-timer';
 import { useT } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { ActionSheet, type SheetAction } from '@/ui/sheet';
-import { load as formatLoad, repRange, rest as formatRest, rpe as formatRpe } from '@/ui/format';
+import { by, load as formatLoad, repRange, rest as formatRest, rpe as formatRpe, unitLabel } from '@/ui/format';
 import { makeStyles, radius, space, TOUCH, TOUCH_FLOOR, useTheme, wash } from '@/ui/theme';
 
 const RPES = [6, 7, 8, 9, 10];
@@ -65,12 +67,13 @@ export default function WorkoutScreen() {
   const { c } = useTheme();
   const s = useStyles();
   const units = prefs.units;
+  const { t, date, number } = useT();
 
   const meta = useQuery((d) => d.selectOne<{ clientId: string; name: string; status: string; startedAt: string | null }>(
     `SELECT w.client_id AS clientId, c.full_name AS name, w.status, w.created_at AS startedAt
        FROM workout_sessions w JOIN clients c ON c.id = w.client_id WHERE w.id = ?`, [workoutId]), [workoutId]);
   const clientId = params.client ?? meta.data?.clientId ?? '';
-  const clientName = params.name ?? meta.data?.name ?? 'Workout';
+  const clientName = params.name ?? meta.data?.name ?? t('titles.workout');
 
   const plan = useQuery((d) => workoutPlan(d, workoutId), [workoutId]);
   const sets = useQuery((d) => workoutSets(d, workoutId), [workoutId]);
@@ -112,7 +115,6 @@ export default function WorkoutScreen() {
     () => contraindications(injuries.data ?? [], (results.data ?? []).map((e) => ({ id: e.id, category: e.category || null }))),
     [injuries.data, results.data],
   );
-  const { t, date } = useT();
 
   const active = slots.find((x) => x.id === current)
     ?? slots.find((x) => setsDone(x) < (x.rx?.target_sets ?? 1)) ?? slots[0] ?? null;
@@ -178,7 +180,7 @@ export default function WorkoutScreen() {
     const result = await isPersonalRecord(db, clientId, exercise.id, workoutId, loadGrams, r);
     if (result.e1rm || result.load) {
       tap('success');
-      setPr(`${exercise.name}: ${formatLoad(loadGrams, units)} × ${r}${result.load ? ' — heaviest ever' : ' — best estimated max'}`);
+      setPr(t(result.load ? 'floor.heaviest' : 'floor.bestMax', { lift: shipped(exercise.name), set: `${formatLoad(loadGrams, units)} × ${r}` }));
       setTimeout(() => setPr(null), 6000);
     }
   };
@@ -322,7 +324,7 @@ export default function WorkoutScreen() {
       icon: 'swap' as const, onPress: openSwap,
     }] : []),
     ...(active.swappedFrom ? [{
-      label: t('logger.swapBack', { exercise: active.swappedFrom.name }), icon: 'repeat' as const,
+      label: t('logger.swapBack', { exercise: shipped(active.swappedFrom.name) }), icon: 'repeat' as const,
       onPress: () => { void swapTo(active.swappedFrom!.id, active.swappedFrom!.name); },
     }] : []),
     { label: t(active.note ? 'logger.editNote' : 'logger.addNote'), icon: 'note', onPress: () => { stay(); setNoting(true); } },
@@ -334,7 +336,7 @@ export default function WorkoutScreen() {
         title: clientName,
         headerRight: () => (
           <Pressable accessibilityRole="button" onPress={() => setConfirmFinish(true)} hitSlop={8}>
-            <T variant="headline" tone="tint">Finish</T>
+            <T variant="headline" tone="tint">{t('floor.finish')}</T>
           </Pressable>
         ),
       }} />
@@ -343,19 +345,19 @@ export default function WorkoutScreen() {
         <View style={{ paddingHorizontal: space.lg }}>
           <HStack justify="space-between">
             <VStack gap={0}>
-              <T variant="title2">{plan.data ? plan.data.day.name : 'Workout'}</T>
+              <T variant="title2">{plan.data ? plan.data.day.name : t('titles.workout')}</T>
               <T variant="subhead" tone="label2">
-                {plan.data ? `${plan.data.program.name} · Week ${plan.data.week}` : 'Free session'}
+                {plan.data ? t('floor.planLine', { program: plan.data.program.name, week: plan.data.week }) : t('floor.free')}
               </T>
             </VStack>
             <HStack gap={space.lg}>
-              <VStack gap={0} align="center"><T variant="headline">{doneSets.length}</T><T variant="caption2" tone="label2">SETS</T></VStack>
-              <VStack gap={0} align="center"><T variant="headline">{Math.round(toUnits(volume, units)).toLocaleString()}</T><T variant="caption2" tone="label2">{units.toUpperCase()} MOVED</T></VStack>
+              <VStack gap={0} align="center"><T variant="headline">{number(doneSets.length)}</T><T variant="caption2" tone="label2">{t('floor.sets').toUpperCase()}</T></VStack>
+              <VStack gap={0} align="center"><T variant="headline">{number(Math.round(toUnits(volume, units)))}</T><T variant="caption2" tone="label2">{t('floor.moved', { unit: unitLabel(units) }).toUpperCase()}</T></VStack>
             </HStack>
           </HStack>
         </View>
 
-        {pr ? <Banner style={{ marginHorizontal: space.lg, marginTop: space.md }} tone="yellow" icon="trophy" title="New personal record" message={pr} /> : null}
+        {pr ? <Banner style={{ marginHorizontal: space.lg, marginTop: space.md }} tone="yellow" icon="trophy" title={t('floor.newRecord')} message={pr} /> : null}
 
         {/* Exercise strip */}
         <View style={{ marginTop: space.lg }}>
@@ -373,14 +375,14 @@ export default function WorkoutScreen() {
                   {x.swappedFrom ? <Icon name="swap" size={14} color={on ? '#FFF' : c.label2} /> : null}
                   {warnings.data?.has(x.exerciseId) ? <Icon name="bandage" size={14} color={on ? '#FFF' : c.red} /> : null}
                   {x.label ? <T variant="caption" weight="700" style={on ? s.onText : { color: c.purple }}>{x.label}</T> : null}
-                  <T variant="subhead" weight="600" style={on ? s.onText : undefined} lines={1}>{x.name}</T>
+                  <T variant="subhead" weight="600" style={on ? s.onText : undefined} lines={1}>{shipped(x.name)}</T>
                   {target > 0 ? <T variant="caption" style={on ? s.onTextDim : undefined} tone={on ? undefined : 'label2'}>{done}/{target}</T> : null}
                 </Pressable>
               );
             })}
-            <Pressable accessibilityRole="button" accessibilityLabel="Add exercise" onPress={() => { setSwapping(false); setPicking(!picking); }} style={[s.chip, picking && s.chipOn]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('dayEditor.add')} onPress={() => { setSwapping(false); setPicking(!picking); }} style={[s.chip, picking && s.chipOn]}>
               <Icon name="plus" size={14} color={picking ? '#FFF' : c.tint} />
-              <T variant="subhead" weight="600" style={picking ? s.onText : { color: c.tint }}>Exercise</T>
+              <T variant="subhead" weight="600" style={picking ? s.onText : { color: c.tint }}>{t('floor.exercise')}</T>
             </Pressable>
           </Strip>
         </View>
@@ -389,10 +391,10 @@ export default function WorkoutScreen() {
           <Section plain>
             <Card padded={false}>
               <View style={{ padding: space.md }}>
-                <SearchField value={search} onChangeText={setSearch} placeholder="Bench, hinge, dumbbell…" />
+                <SearchField value={search} onChangeText={setSearch} placeholder={t('floor.searchHint')} />
               </View>
               {(results.data ?? []).map((e) => (
-                <ListRow key={e.id} title={e.name} subtitle={[e.category.replace(/_/g, ' '), e.equipment].filter(Boolean).join(' · ')}
+                <ListRow key={e.id} title={shipped(e.name)} subtitle={[PATTERN_LABEL[e.category] ?? e.category, e.equipment].filter(Boolean).map(shipped).join(' · ')}
                   onPress={() => pick(e.id, e.name)} accessory="none"
                   trailing={pickerWarnings.has(e.id) ? <Tag label={t('injuries.flagged')} hue="red" icon="bandage" /> : undefined} />
               ))}
@@ -402,7 +404,7 @@ export default function WorkoutScreen() {
 
         {!active ? (
           <Section plain>
-            <Card><EmptyState icon="strength" hue="orange" title="Pick a lift" message="Add an exercise to start logging sets." action="Add Exercise" onAction={() => setPicking(true)} /></Card>
+            <Card><EmptyState icon="strength" hue="orange" title={t('floor.pickTitle')} message={t('floor.pickBody')} action={t('dayEditor.add')} onAction={() => setPicking(true)} /></Card>
           </Section>
         ) : swapping ? (
           <Section plain>
@@ -412,30 +414,30 @@ export default function WorkoutScreen() {
         ) : (
           <Section plain>
             {warnings.data?.get(active.exerciseId) ? (
-              <InjuryWarning exercise={active.name} hits={warnings.data.get(active.exerciseId)!} style={{ marginBottom: space.md }}
+              <InjuryWarning exercise={shipped(active.name)} hits={warnings.data.get(active.exerciseId)!} style={{ marginBottom: space.md }}
                 onSwap={canSwap ? openSwap : undefined} />
             ) : null}
             <Card>
               <HStack justify="space-between" align="flex-start">
                 <VStack gap={2} style={{ flex: 1 }}>
-                  <T variant="title3" weight="700">{active.name}</T>
+                  <T variant="title3" weight="700">{shipped(active.name)}</T>
                   {active.swappedFrom ? (
-                    <T variant="footnote" tone="orange" weight="600">{t('logger.swappedFrom', { exercise: active.swappedFrom.name })}</T>
+                    <T variant="footnote" tone="orange" weight="600">{t('logger.swappedFrom', { exercise: shipped(active.swappedFrom.name) })}</T>
                   ) : null}
                   {active.rx ? (
                     <T variant="subhead" tone="label2">
                       {[
-                        `${active.rx.target_sets} × ${repRange(active.rx.target_reps_min, active.rx.target_reps_max)}`,
-                        active.rx.target_rpe_tenths ? `RPE ${formatRpe(active.rx.target_rpe_tenths)}` : null,
-                        active.rx.rest_seconds ? `rest ${formatRest(active.rx.rest_seconds)}` : null,
+                        by(active.rx.target_sets, repRange(active.rx.target_reps_min, active.rx.target_reps_max)),
+                        active.rx.target_rpe_tenths ? t('programs.rpe', { value: formatRpe(active.rx.target_rpe_tenths) }) : null,
+                        active.rx.rest_seconds ? t('programs.rest', { time: formatRest(active.rx.rest_seconds) }) : null,
                       ].filter(Boolean).join(' · ')}
                     </T>
                   ) : null}
-                  {active.rx?.notes ? <T variant="footnote" tone="indigo">“{active.rx.notes}”</T> : null}
+                  {active.rx?.notes ? <T variant="footnote" tone="indigo">{t('floor.quote', { text: active.rx.notes })}</T> : null}
                 </VStack>
                 <HStack gap={space.sm}>
-                  {(last.data ?? []).length > working.length ? <Button label="Repeat" icon="repeat" size="small" variant="tinted" onPress={() => { void clone(); }} /> : null}
-                  <IconButton icon="more" variant="gray" size={TOUCH} label={t('logger.optionsA11y', { exercise: active.name })} onPress={() => setMenu(true)} />
+                  {(last.data ?? []).length > working.length ? <Button label={t('floor.repeat')} icon="repeat" size="small" variant="tinted" onPress={() => { void clone(); }} /> : null}
+                  <IconButton icon="more" variant="gray" size={TOUCH} label={t('logger.optionsA11y', { exercise: shipped(active.name) })} onPress={() => setMenu(true)} />
                 </HStack>
               </HStack>
 
@@ -460,7 +462,7 @@ export default function WorkoutScreen() {
                   style={({ pressed }) => [s.tip, { backgroundColor: wash(c.orange, 0.12) }, pressed && { opacity: 0.6 }]}>
                   <Icon name="swap" size={16} color={c.orange} />
                   <VStack gap={0} style={{ flex: 1 }}>
-                    <T variant="subhead" weight="700">{t('logger.lastSwap', { exercise: offered.name })}</T>
+                    <T variant="subhead" weight="700">{t('logger.lastSwap', { exercise: shipped(offered.name) })}</T>
                     <T variant="footnote" tone="label2">{t('logger.lastSwapAction')}</T>
                   </VStack>
                 </Pressable>
@@ -468,7 +470,10 @@ export default function WorkoutScreen() {
 
               {(last.data ?? []).length > 0 ? (
                 <T variant="footnote" tone="label2" style={{ marginTop: space.sm }}>
-                  Last time: {(last.data ?? []).filter((x) => x.completed === 1).map((x) => `${formatLoad(x.loadGrams, units)} × ${x.reps ?? '—'}`).join(', ')}
+                  {t('floor.lastTime', {
+                    sets: (last.data ?? []).filter((x) => x.completed === 1)
+                      .map((x) => `${formatLoad(x.loadGrams, units)} × ${x.reps ?? '—'}`).join(t('common.listSeparator')),
+                  })}
                 </T>
               ) : null}
 
@@ -477,7 +482,7 @@ export default function WorkoutScreen() {
                   style={[s.tip, { backgroundColor: wash(tip.direction === 'up' ? c.green : c.tint, 0.12) }]}>
                   <Icon name={tip.direction === 'up' ? 'up' : 'target'} size={16} color={tip.direction === 'up' ? c.green : c.tint} />
                   <VStack gap={0} style={{ flex: 1 }}>
-                    <T variant="subhead" weight="700">Suggested {formatLoad(tip.loadGrams, units)}{tip.reps ? ` × ${tip.reps}` : ''}</T>
+                    <T variant="subhead" weight="700">{t('floor.suggested', { set: `${formatLoad(tip.loadGrams, units)}${tip.reps ? ` × ${tip.reps}` : ''}` })}</T>
                     <T variant="footnote" tone="label2">{tip.reason}</T>
                   </VStack>
                 </Pressable>
@@ -486,9 +491,9 @@ export default function WorkoutScreen() {
               {/* Set table */}
               <View style={{ marginTop: space.md }}>
                 <HStack gap={0} style={s.tableHead}>
-                  <T variant="caption2" tone="label2" weight="700" style={{ width: 36 }}>SET</T>
-                  <T variant="caption2" tone="label2" weight="700" style={{ flex: 1 }}>{units.toUpperCase()}</T>
-                  <T variant="caption2" tone="label2" weight="700" style={{ flex: 1 }}>REPS</T>
+                  <T variant="caption2" tone="label2" weight="700" style={{ width: 36 }}>{t('floor.set').toUpperCase()}</T>
+                  <T variant="caption2" tone="label2" weight="700" style={{ flex: 1 }}>{unitLabel(units).toUpperCase()}</T>
+                  <T variant="caption2" tone="label2" weight="700" style={{ flex: 1 }}>{t('floor.reps').toUpperCase()}</T>
                   <T variant="caption2" tone="label2" weight="700" style={{ width: 44 }}>RPE</T>
                   <View style={{ width: TOUCH_FLOOR }} />
                 </HStack>
@@ -496,7 +501,7 @@ export default function WorkoutScreen() {
                   <React.Fragment key={set.id}>
                     {/* Sets done before a swap stay under the exercise they were done with. */}
                     {(mixed && set.exerciseId !== mine[i - 1]?.exerciseId) ? (
-                      <T variant="footnote" tone="label2" weight="600" style={s.group}>{set.exerciseName}</T>
+                      <T variant="footnote" tone="label2" weight="600" style={s.group}>{shipped(set.exerciseName)}</T>
                     ) : null}
                     <SetRow
                       set={set} units={units} position={set.isWarmup === 1 ? null : working.indexOf(set) + 1}
@@ -512,14 +517,14 @@ export default function WorkoutScreen() {
                   </React.Fragment>
                 ))}
                 {mixed && planned > 0 && !mine.some((x) => x.exerciseId === active.exerciseId)
-                  ? <T variant="footnote" tone="label2" weight="600" style={s.group}>{active.name}</T> : null}
+                  ? <T variant="footnote" tone="label2" weight="600" style={s.group}>{shipped(active.name)}</T> : null}
                 {Array.from({ length: planned }).map((_, i) => (
                   <View key={`plan-${i}`} style={s.setRow}>
                     <T variant="headline" tone="label3" style={{ width: 36 }}>{working.length + i + 1}</T>
                     <T variant="headline" tone="label3" style={{ flex: 1 }}>{loadValue ? String(loadValue) : '—'}</T>
                     <T variant="headline" tone="label3" style={{ flex: 1 }}>{reps}</T>
                     <T variant="subhead" tone="label3" style={{ width: 44 }}>{rpe ?? '—'}</T>
-                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: false }} accessibilityLabel={`Log planned set ${working.length + i + 1}`}
+                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: false }} accessibilityLabel={t('floor.logPlanned', { number: working.length + i + 1 })}
                       onPress={() => { void logNew(nextIndex + i); }} style={s.tickArea}>
                       <View style={[s.tick, { backgroundColor: c.fill2 }]}><Icon name="check" size={16} color={c.label3} /></View>
                     </Pressable>
@@ -534,9 +539,9 @@ export default function WorkoutScreen() {
 
               <Spacer size={space.lg} />
               <HStack gap={space.md}>
-                <Stepper label="Load" unit={units} value={loadValue} step={step} onChange={setLoadValue}
+                <Stepper label={t('floor.load')} unit={unitLabel(units)} value={loadValue} step={step} onChange={setLoadValue}
                   format={(v) => stepLoad(v, units)} />
-                <Stepper label="Reps" value={reps} step={1} min={0} onChange={setReps} />
+                <Stepper label={t('floor.reps')} value={reps} step={1} min={0} onChange={setReps} />
               </HStack>
               <Spacer size={space.md} />
               <HStack gap={6}>
@@ -550,28 +555,28 @@ export default function WorkoutScreen() {
                 ))}
               </HStack>
               <Spacer size={space.lg} />
-              <Button label={`Log Set ${working.length + 1}`} icon="check" variant="filled" full onPress={() => { void logNew(); }} />
+              <Button label={t('floor.logSet', { number: working.length + 1 })} icon="check" variant="filled" full onPress={() => { void logNew(); }} />
 
               <HStack gap={space.sm} style={{ marginTop: space.md }}>
-                <Button label="Plates" icon="plates" size="small" variant="gray" onPress={() => setShowPlates(!showPlates)} />
+                <Button label={t('floor.plates')} icon="plates" size="small" variant="gray" onPress={() => setShowPlates(!showPlates)} />
                 {warmups(fromUnits(loadValue, units), units).length > 0 && working.length === 0 ? (
-                  <Button label="Warm-ups" icon="flame" size="small" variant="gray" onPress={() => { void addWarmups(); }} />
+                  <Button label={t('floor.warmups')} icon="flame" size="small" variant="gray" onPress={() => { void addWarmups(); }} />
                 ) : null}
-                <Button label="Rest" icon="timer" size="small" variant="gray" onPress={startRest} />
+                <Button label={t('floor.rest')} icon="timer" size="small" variant="gray" onPress={startRest} />
               </HStack>
 
               {showPlates ? (
                 <View style={s.plates}>
-                  <T variant="footnote" tone="label2">Each side of a {formatLoad(plateLoad.barGrams, units)} bar</T>
+                  <T variant="footnote" tone="label2">{t('floor.eachSide', { load: formatLoad(plateLoad.barGrams, units) })}</T>
                   <HStack gap={6} wrap style={{ marginTop: space.sm }}>
-                    {plateLoad.perSide.length === 0 ? <T variant="subhead">Just the bar</T> : plateLoad.perSide.map((p, i) => (
+                    {plateLoad.perSide.length === 0 ? <T variant="subhead">{t('floor.justBar')}</T> : plateLoad.perSide.map((p, i) => (
                       <View key={i} style={[s.plate, { backgroundColor: plateColour(p, units, c) }]}>
                         <T variant="footnote" weight="700" style={{ color: '#FFF' }}>{p}</T>
                       </View>
                     ))}
                   </HStack>
                   {plateLoad.remainderGrams > 0 ? (
-                    <T variant="footnote" tone="orange" style={{ marginTop: 6 }}>{formatLoad(plateLoad.remainderGrams, units)} can&apos;t be made with standard plates</T>
+                    <T variant="footnote" tone="orange" style={{ marginTop: 6 }}>{t('floor.remainder', { load: formatLoad(plateLoad.remainderGrams, units) })}</T>
                   ) : null}
                 </View>
               ) : null}
@@ -582,13 +587,13 @@ export default function WorkoutScreen() {
               const nextSlot = slots[i + 1];
               return nextSlot ? (
                 <Pressable accessibilityRole="button" onPress={() => { tap(); setCurrent(nextSlot.id); }} style={({ pressed }) => [s.next, pressed && { opacity: 0.6 }]}>
-                  <T variant="subhead" tone="label2">Next</T>
-                  <T variant="subhead" weight="600" style={{ flex: 1 }} lines={1}>{nextSlot.name}</T>
+                  <T variant="subhead" tone="label2">{t('floor.next')}</T>
+                  <T variant="subhead" weight="600" style={{ flex: 1 }} lines={1}>{shipped(nextSlot.name)}</T>
                   <Icon name="chevronRight" size={14} color={c.label3} weight="bold" />
                 </Pressable>
               ) : (
                 <View style={{ marginTop: space.lg }}>
-                  <Button label="Finish Workout" icon="checkCircle" variant="tinted" hue="green" full onPress={() => setConfirmFinish(true)} />
+                  <Button label={t('floor.finishWorkout')} icon="checkCircle" variant="tinted" hue="green" full onPress={() => setConfirmFinish(true)} />
                 </View>
               );
             })()}
@@ -605,16 +610,16 @@ export default function WorkoutScreen() {
         />
       ) : null}
 
-      <ActionSheet visible={menu} title={active?.name} onClose={() => setMenu(false)} actions={menuActions} />
+      <ActionSheet visible={menu} title={active ? shipped(active.name) : undefined} onClose={() => setMenu(false)} actions={menuActions} />
 
       <ActionSheet
         visible={confirmFinish}
-        title="Finish this workout?"
-        message={`${doneSets.length} working set${doneSets.length === 1 ? '' : 's'} logged. Sets not ticked are left out.`}
+        title={t('floor.finishTitle')}
+        message={t('floor.finishBody', { count: doneSets.length })}
         onClose={() => setConfirmFinish(false)}
         actions={[
-          { label: 'Finish Workout', icon: 'checkCircle', hue: 'green', onPress: () => { void finish(); } },
-          { label: 'Leave Open for Later', icon: 'clock', onPress: () => router.back() },
+          { label: t('floor.finishWorkout'), icon: 'checkCircle', hue: 'green', onPress: () => { void finish(); } },
+          { label: t('floor.leaveOpen'), icon: 'clock', onPress: () => router.back() },
         ]}
       />
     </>
@@ -654,14 +659,14 @@ const useStyles = makeStyles((c) => ({
   onText: { color: '#FFFFFF' },
   onTextDim: { color: 'rgba(255,255,255,0.8)' },
   tip: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, borderRadius: radius.md, marginTop: space.md },
-  tableHead: { paddingLeft: space.sm, paddingBottom: 6 },
+  tableHead: { paddingStart: space.sm, paddingBottom: 6 },
   group: { paddingHorizontal: space.sm, paddingTop: space.sm, paddingBottom: 4 },
   note: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: TOUCH, padding: space.md, marginTop: space.md,
     borderRadius: radius.md, backgroundColor: c.surface2,
   },
   setRow: {
-    flexDirection: 'row', alignItems: 'center', paddingLeft: space.sm, height: TOUCH_FLOOR, borderRadius: radius.sm,
+    flexDirection: 'row', alignItems: 'center', paddingStart: space.sm, height: TOUCH_FLOOR, borderRadius: radius.sm,
   },
   tickArea: { width: TOUCH_FLOOR, height: TOUCH_FLOOR, alignItems: 'center', justifyContent: 'center' },
   tick: { width: 40, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },

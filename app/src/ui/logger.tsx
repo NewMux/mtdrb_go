@@ -16,11 +16,12 @@ import type { SetInput } from '@/features/actions';
 import type { LoggedSet } from '@/features/queries';
 import { fromUnits, toUnits } from '@/features/training';
 import { useT } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { useQuery } from '@/state/app';
 import {
   Button, Card, EmptyState, Field, HStack, ListRow, SearchField, Spacer, Stepper, T, Tag, tap, VStack,
 } from './components';
-import { load as formatLoad, rpe as formatRpe } from './format';
+import { load as formatLoad, rpe as formatRpe, unitLabel } from './format';
 import { Icon } from './icon';
 import { makeStyles, radius, space, TOUCH_FLOOR, useTheme, wash } from './theme';
 
@@ -64,7 +65,7 @@ export function SetRow({ set, position, units, open, onEdit, onToggle }: {
           <T variant="headline" style={{ flex: 1 }} tone={done ? 'label' : 'label3'}>{set.reps ?? '—'}</T>
           <T variant="subhead" style={{ width: 44 }} tone="label2">{set.rpeTenths ? formatRpe(set.rpeTenths) : '—'}</T>
         </HStack>
-        {annotation ? <T variant="footnote" tone="label2" lines={2} style={{ marginLeft: 36 }}>{annotation}</T> : null}
+        {annotation ? <T variant="footnote" tone="label2" lines={2} style={{ marginStart: 36 }}>{annotation}</T> : null}
       </Pressable>
       <Pressable
         accessibilityRole="checkbox" accessibilityState={{ checked: done }}
@@ -116,7 +117,7 @@ export function SetEditor({ set, units, step, onSave, onDelete, onCancel }: {
   return (
     <View style={s.editor}>
       <HStack gap={space.sm}>
-        <Stepper label={t('logger.load')} unit={units} value={load ?? toUnits(set.loadGrams ?? 0, units)} step={step}
+        <Stepper label={t('logger.load')} unit={unitLabel(units)} value={load ?? toUnits(set.loadGrams ?? 0, units)} step={step}
           onChange={setLoad} format={(v) => stepLoad(v, units)} />
         <Stepper label={t('workout.reps')} value={reps ?? set.reps ?? 0} step={1} min={0} onChange={setReps} />
       </HStack>
@@ -194,7 +195,7 @@ export function SwapPicker({ slot, clientId, exclude, onPick, onCancel }: {
     <Card padded={false}>
       <HStack justify="space-between" style={{ paddingHorizontal: space.lg, paddingTop: space.md }}>
         <VStack gap={0} style={{ flex: 1 }}>
-          <T variant="headline">{t('logger.swapTitle', { exercise: slot.name })}</T>
+          <T variant="headline">{t('logger.swapTitle', { exercise: shipped(slot.name) })}</T>
           <T variant="footnote" tone="label2">{slot.rx ? t('logger.swapHint') : t('logger.replaceHint')}</T>
         </VStack>
         <Button label={t('common.cancel')} size="medium" variant="plain" onPress={onCancel} />
@@ -204,9 +205,9 @@ export function SwapPicker({ slot, clientId, exclude, onPick, onCancel }: {
       </View>
       {list.map((e) => (
         <ListRow
-          key={e.id} title={e.name} accessory="none"
-          subtitle={[PATTERN_LABEL[e.category] ?? null, e.equipment, e.timesDone > 0 ? t('logger.doneBefore', { count: e.timesDone }) : null].filter(Boolean).join(' · ')}
-          accessibilityLabel={e.warnings.length ? `${e.name}, ${t('injuries.flagged')}` : e.name}
+          key={e.id} title={shipped(e.name)} accessory="none"
+          subtitle={[shipped(PATTERN_LABEL[e.category] ?? ''), shipped(e.equipment), e.timesDone > 0 ? t('logger.doneBefore', { count: e.timesDone }) : null].filter(Boolean).join(' · ')}
+          accessibilityLabel={e.warnings.length ? `${shipped(e.name)}, ${t('injuries.flagged')}` : shipped(e.name)}
           trailing={e.warnings.length ? <Tag label={t('injuries.flagged')} hue="red" icon="bandage" /> : undefined}
           onPress={() => onPick(e.id, e.name)}
         />
@@ -223,7 +224,7 @@ export function SwapPicker({ slot, clientId, exclude, onPick, onCancel }: {
 }
 
 const useStyles = makeStyles((c) => ({
-  setRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.sm, minHeight: TOUCH_FLOOR, borderRadius: radius.sm, marginBottom: 2 },
+  setRow: { flexDirection: 'row', alignItems: 'center', paddingStart: space.sm, minHeight: TOUCH_FLOOR, borderRadius: radius.sm, marginBottom: 2 },
   setTap: { flex: 1, minHeight: TOUCH_FLOOR, justifyContent: 'center', paddingVertical: 6 },
   tickArea: { width: TOUCH_FLOOR, minHeight: TOUCH_FLOOR, alignItems: 'center', justifyContent: 'center' },
   tick: { width: 40, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },

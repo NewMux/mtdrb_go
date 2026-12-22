@@ -14,9 +14,10 @@ import { slotRecords } from '@/features/logger';
 import { workoutSets } from '@/features/queries';
 import { workoutRecords } from '@/features/shares';
 import { useT } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
 import { Body, Button, Card, HStack, IconBubble, ListRow, Section, T, VStack } from '@/ui/components';
-import { load as formatLoad } from '@/ui/format';
+import { load as formatLoad, unitLabel } from '@/ui/format';
 import { space } from '@/ui/theme';
 
 export default function SummaryScreen() {
@@ -26,7 +27,7 @@ export default function SummaryScreen() {
   const insets = useSafeAreaInsets();
   const units = prefs.units;
 
-  const { t } = useT();
+  const { t, number } = useT();
   const sets = useQuery((d) => workoutSets(d, id), [id]);
   const slots = useQuery((d) => slotRecords(d, id), [id]);
   const client = useQuery((d) => d.selectOne<{ client_id: string }>(`SELECT client_id FROM workout_sessions WHERE id = ?`, [id]), [id]);
@@ -51,15 +52,15 @@ export default function SummaryScreen() {
     <Body contentStyle={{ paddingTop: insets.top + space.xl }}>
       <VStack align="center" gap={space.sm} style={{ paddingHorizontal: space.xl }}>
         <IconBubble icon={prs.length ? 'trophy' : 'checkCircle'} hue={prs.length ? 'yellow' : 'green'} size={80} />
-        <T variant="largeTitle" align="center">Workout Done</T>
-        <T variant="body" tone="label2" align="center">{name ?? 'Client'}{minutes ? ` · ${minutes} min` : ''}</T>
+        <T variant="largeTitle" align="center">{t('workoutDone.title')}</T>
+        <T variant="body" tone="label2" align="center">{name ?? t('client.title')}{minutes ? ` · ${t('counts.minutes', { count: Number(minutes) })}` : ''}</T>
       </VStack>
 
       <View style={{ flexDirection: 'row', gap: space.md, marginHorizontal: space.lg, marginTop: space.xl }}>
         {[
-          { k: String(done.length), v: 'sets' },
-          { k: Math.round(volume / (units === 'kg' ? 1000 : 453.59237)).toLocaleString(), v: `${units} moved` },
-          { k: String(prs.length), v: prs.length === 1 ? 'record' : 'records' },
+          { k: number(done.length), v: t('workoutDone.sets', { count: done.length }) },
+          { k: number(Math.round(volume / (units === 'kg' ? 1000 : 453.59237))), v: t('workoutDone.moved', { unit: unitLabel(units) }) },
+          { k: number(prs.length), v: t('workoutDone.records', { count: prs.length }) },
         ].map((m) => (
           <Card key={m.v} style={{ flex: 1, alignItems: 'center' }}>
             <T variant="metricSmall">{m.k}</T>
@@ -69,18 +70,18 @@ export default function SummaryScreen() {
       </View>
 
       {prs.length ? (
-        <Section title="Personal Records">
-          {prs.map((p, i) => <ListRow key={i} first={i === 0} icon="trophy" hue="yellow" title={p.exercise} subtitle="Best estimated max ever" accessory="none" />)}
+        <Section title={t('workoutDone.recordsTitle')}>
+          {prs.map((p, i) => <ListRow key={i} first={i === 0} icon="trophy" hue="yellow" title={shipped(p.exercise)} subtitle={t('workoutDone.best')} accessory="none" />)}
         </Section>
       ) : null}
 
-      <Section title="Exercises">
+      <Section title={t('titles.exercises')}>
         {[...lifts].map(([exerciseId, l], i) => (
-          <ListRow key={exerciseId} first={i === 0} icon="strength" hue="orange" title={l.name}
-            subtitle={[`${l.sets} set${l.sets === 1 ? '' : 's'}`, insteadOf.has(exerciseId) ? t('logger.insteadOf', { exercise: insteadOf.get(exerciseId)! }) : null].filter(Boolean).join(' · ')}
+          <ListRow key={exerciseId} first={i === 0} icon="strength" hue="orange" title={shipped(l.name)}
+            subtitle={[t('counts.sets', { count: l.sets }), insteadOf.has(exerciseId) ? t('logger.insteadOf', { exercise: shipped(insteadOf.get(exerciseId)!) }) : null].filter(Boolean).join(' · ')}
             value={l.top ? `${formatLoad(l.top.load, units)} × ${l.top.reps}` : undefined} accessory="none" />
         ))}
-        {lifts.size === 0 ? <ListRow first title="No working sets were ticked" titleTone="label2" accessory="none" /> : null}
+        {lifts.size === 0 ? <ListRow first title={t('workoutDone.noSets')} titleTone="label2" accessory="none" /> : null}
       </Section>
 
       {notes.length ? (
@@ -89,7 +90,7 @@ export default function SummaryScreen() {
             <VStack gap={space.md}>
               {notes.map((n) => (
                 <VStack key={n.slotId} gap={2}>
-                  <T variant="footnote" tone="label2" weight="600">{n.exerciseName}</T>
+                  <T variant="footnote" tone="label2" weight="600">{shipped(n.exerciseName)}</T>
                   <T variant="body">{n.notes}</T>
                 </VStack>
               ))}
@@ -110,7 +111,7 @@ export default function SummaryScreen() {
       <HStack gap={space.sm} style={{ paddingHorizontal: space.lg, marginTop: space.md }}>
         <Button label={t('shares.sendToClient')} icon="share" variant="tinted" style={{ flex: 1 }} full disabled={done.length === 0}
           onPress={() => router.push({ pathname: '/workout/share', params: { id, ...(minutes ? { minutes } : {}) } })} />
-        <Button label="Done" variant="filled" style={{ flex: 1 }} full onPress={() => router.back()} />
+        <Button label={t('common.done')} variant="filled" style={{ flex: 1 }} full onPress={() => router.back()} />
       </HStack>
     </Body>
   );

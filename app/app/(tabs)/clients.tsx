@@ -18,7 +18,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { parseTagIds } from '@/features/actions';
 import { listTags, tagHue } from '@/features/notes';
 import { rosterOverview, type RosterClient } from '@/features/queries';
-import { useT } from '@/i18n';
+import { ltr, useT, type I18n } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import {
   Avatar, Card, ChipBar, EmptyState, IconButton, ListRow, Page, SearchField, Section, Spacer, T, Tag,
@@ -65,29 +65,29 @@ export default function ClientsScreen() {
 
   return (
     <Page
-      title="Clients"
-      eyebrow={`${all.length} on the roster`}
+      title={t('nav.clients')}
+      eyebrow={t('roster.onRoster', { count: all.length })}
       keyboard
       trailing={
         <>
           <SyncBadge />
           <IconButton icon="tag" label={t('tags.manageTitle')} onPress={() => router.push('/client/tags')} />
-          <IconButton icon="personAdd" label="Add client" onPress={() => router.push('/client/new')} />
+          <IconButton icon="personAdd" label={t('nav.addClient')} onPress={() => router.push('/client/new')} />
         </>
       }
     >
       <View style={{ paddingHorizontal: space.lg }}>
-        <SearchField value={search} onChangeText={setSearch} placeholder="Name, email or phone" />
+        <SearchField value={search} onChangeText={setSearch} placeholder={t('roster.searchHint')} />
       </View>
       <Spacer size={space.md} />
       <ChipBar
         value={filter}
         onChange={setFilter}
         options={[
-          { value: 'all', label: 'All', count: all.length },
-          { value: 'low', label: 'Running low', count: counts.low },
-          { value: 'quiet', label: 'Gone quiet', count: counts.quiet },
-          { value: 'noplan', label: 'No program', count: counts.noplan },
+          { value: 'all', label: t('roster.all'), count: all.length },
+          { value: 'low', label: t('roster.low'), count: counts.low },
+          { value: 'quiet', label: t('roster.quiet'), count: counts.quiet },
+          { value: 'noplan', label: t('roster.noProgram'), count: counts.noplan },
           ...(archived.length > 0 || filter === 'archived'
             ? [{ value: 'archived' as const, label: t('editClient.statuses.archived'), count: archived.length }]
             : []),
@@ -115,12 +115,12 @@ export default function ClientsScreen() {
           <Card>
             <EmptyState
               icon={search ? 'search' : 'clients'}
-              title={search ? 'Nobody matches' : activeTag !== 'any' ? t('tags.nobodyTitle') : filter === 'all' ? 'No clients yet' : 'Nobody here'}
-              message={search ? 'Try a different name, email or phone.'
+              title={search ? t('roster.nobodyMatches') : activeTag !== 'any' ? t('tags.nobodyTitle') : filter === 'all' ? t('roster.emptyTitle') : t('roster.nobodyHere')}
+              message={search ? t('roster.nobodyMatchesBody')
                 : activeTag !== 'any' ? t('tags.nobodyBody', { name: tagById.get(activeTag)?.name ?? '' })
-                : filter === 'all' ? 'Add the first person you train. It works with or without signal.'
-                : 'Good news — nobody fits this filter right now.'}
-              action={filter === 'all' && activeTag === 'any' && !search ? 'Add Client' : undefined}
+                : filter === 'all' ? t('roster.emptyBody')
+                : t('roster.nobodyHereBody')}
+              action={filter === 'all' && activeTag === 'any' && !search ? t('roster.add') : undefined}
               onAction={() => router.push('/client/new')}
             />
           </Card>
@@ -133,7 +133,7 @@ export default function ClientsScreen() {
               first={i === 0}
               leading={<Avatar name={client.fullName} size={40} />}
               title={client.fullName}
-              subtitle={client.status === 'paused' ? `${t('editClient.statuses.paused')} · ${describe(client)}` : describe(client)}
+              subtitle={client.status === 'paused' ? `${t('editClient.statuses.paused')} · ${describe(client, t)}` : describe(client, t)}
               trailing={client.status === 'archived' ? undefined : (
                 <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
                   {parseTagIds(client.tagIds).map((id) => tagById.get(id)).filter((x) => x !== undefined).slice(0, 2).map((x) => (
@@ -150,7 +150,7 @@ export default function ClientsScreen() {
 
       {sync.offline ? (
         <T variant="footnote" tone="label2" align="center" style={{ marginTop: space.lg, paddingHorizontal: space.xxl }}>
-          Showing the copy on this device. It refreshes when there is signal.
+          {t('roster.offline')}
         </T>
       ) : null}
     </Page>
@@ -165,17 +165,17 @@ function isQuiet(c: RosterClient) {
   return (Date.now() - new Date(c.lastTrained).getTime()) / 86_400_000 >= QUIET_DAYS;
 }
 
-function describe(c: RosterClient): string {
+function describe(c: RosterClient, t: I18n['t']): string {
   const parts: string[] = [];
   if (c.programName) parts.push(c.programName);
-  if (c.nextSession) parts.push(`Next ${shortDate(c.nextSession)}`);
-  else if (c.lastTrained) parts.push(`Last trained ${shortDate(c.lastTrained)}`);
-  return parts.join(' · ') || c.email || c.phone || 'New client';
+  if (c.nextSession) parts.push(t('roster.next', { date: shortDate(c.nextSession) }));
+  else if (c.lastTrained) parts.push(t('roster.lastTrained', { date: shortDate(c.lastTrained) }));
+  return parts.join(' · ') || c.email || ltr(c.phone ?? '') || t('roster.newClient');
 }
 
 /** A negative balance is a real state — an overdrawn client — and is shown as one. */
 function CreditTag({ credits, low }: { credits: number; low: number }) {
-  if (credits < 0) return <Tag label={`${credits}`} hue="red" />;
+  if (credits < 0) return <Tag label={ltr(String(credits))} hue="red" />;
   if (credits === 0) return <Tag label="0" hue="red" />;
   if (credits <= low) return <Tag label={String(credits)} hue="orange" />;
   return <Tag label={String(credits)} hue="gray" />;

@@ -130,15 +130,15 @@ export function DateSlider({ labels, pair, onChange }: {
   onChange: (pair: [number, number]) => void;
 }) {
   const { c } = useTheme();
-  const { t } = useT();
+  const { t, isRTL } = useT();
   const [width, setWidth] = useState(0);
   const stops = labels.length;
   const usable = Math.max(1, width - THUMB);
   const x = (stop: number) => (stops > 1 ? (stop / (stops - 1)) * usable : 0);
 
   // The responder is made once and reads what is current through a ref.
-  const live = useRef({ pair, usable, stops, onChange });
-  live.current = { pair, usable, stops, onChange };
+  const live = useRef({ pair, usable, stops, onChange, isRTL });
+  live.current = { pair, usable, stops, onChange, isRTL };
   const held = useRef<{ end: 0 | 1; from: number }>({ end: 0, from: 0 });
 
   const slide = (end: 0 | 1, stop: number) => {
@@ -154,16 +154,18 @@ export function DateSlider({ labels, pair, onChange }: {
     // A finger on the track is moving the track, not the page under it.
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: (e) => {
-      const { pair: at, usable: along, stops: n } = live.current;
-      const fraction = (e.nativeEvent.locationX - THUMB / 2) / along;
+      const { pair: at, usable: along, stops: n, isRTL: mirrored } = live.current;
+      // A touch is measured from the left whichever way the track runs.
+      const fromLeft = (e.nativeEvent.locationX - THUMB / 2) / along;
+      const fraction = mirrored ? 1 - fromLeft : fromLeft;
       const place = (i: 0 | 1) => at[i] / Math.max(1, n - 1);
       const end = Math.abs(fraction - place(0)) <= Math.abs(fraction - place(1)) ? 0 : 1;
       held.current = { end, from: fraction };
       slide(end, nearestStop(fraction, n));
     },
     onPanResponderMove: (_e, g) => {
-      const { usable: along, stops: n } = live.current;
-      slide(held.current.end, nearestStop(held.current.from + g.dx / along, n));
+      const { usable: along, stops: n, isRTL: mirrored } = live.current;
+      slide(held.current.end, nearestStop(held.current.from + (mirrored ? -g.dx : g.dx) / along, n));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
@@ -176,7 +178,7 @@ export function DateSlider({ labels, pair, onChange }: {
       accessibilityValue={{ text: labels[pair[which]] }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) => slide(which, pair[which] + (e.nativeEvent.actionName === 'increment' ? 1 : -1))}
-      style={{ position: 'absolute', left: x(pair[which]), width: THUMB, height: THUMB, borderRadius: THUMB / 2, backgroundColor: c.tint, borderWidth: 3, borderColor: c.surface }}
+      style={{ position: 'absolute', start: x(pair[which]), width: THUMB, height: THUMB, borderRadius: THUMB / 2, backgroundColor: c.tint, borderWidth: 3, borderColor: c.surface }}
     />
   );
 
@@ -184,14 +186,14 @@ export function DateSlider({ labels, pair, onChange }: {
     <View accessibilityLabel={t('photos.slider')} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       style={{ height: TOUCH, justifyContent: 'center' }}>
       <View style={{ marginHorizontal: THUMB / 2, height: 4, borderRadius: 2, backgroundColor: c.fill }} />
-      <View style={{ position: 'absolute', left: x(pair[0]) + THUMB / 2, width: x(pair[1]) - x(pair[0]), height: 4, backgroundColor: c.tint }} />
+      <View style={{ position: 'absolute', start: x(pair[0]) + THUMB / 2, width: x(pair[1]) - x(pair[0]), height: 4, backgroundColor: c.tint }} />
       {labels.map((label, i) => (
-        <View key={`${label}-${i}`} style={{ position: 'absolute', left: x(i) + THUMB / 2 - 3, width: 6, height: 6, borderRadius: 3, backgroundColor: i >= pair[0] && i <= pair[1] ? c.tint : c.label3 }} />
+        <View key={`${label}-${i}`} style={{ position: 'absolute', start: x(i) + THUMB / 2 - 3, width: 6, height: 6, borderRadius: 3, backgroundColor: i >= pair[0] && i <= pair[1] ? c.tint : c.label3 }} />
       ))}
       {end(0)}
       {end(1)}
       {/* Above the rest, so a touch's position is measured along the track and not within a thumb. */}
-      <View {...pan.panHandlers} importantForAccessibility="no" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} />
+      <View {...pan.panHandlers} importantForAccessibility="no" style={{ position: 'absolute', start: 0, end: 0, top: 0, bottom: 0 }} />
     </View>
   );
 }

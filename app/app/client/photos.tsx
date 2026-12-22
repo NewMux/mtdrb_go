@@ -23,6 +23,7 @@ import { DEMO, useApp, useQuery } from '@/state/app';
 import { Banner, Body, Button, Card, EmptyState, HStack, Section, Segmented, Spacer, T, Tag, tap, VStack } from '@/ui/components';
 import { DateRow } from '@/ui/date-picker';
 import { DateSlider, PhotoView } from '@/ui/photo';
+import { withSign } from '@/ui/format';
 import { space } from '@/ui/theme';
 
 export default function PhotosScreen() {
@@ -87,7 +88,7 @@ export default function PhotosScreen() {
     const label = ch.metric === 'circumference' ? siteLabel(ch.site!, t) : t(`goals.metrics.${ch.metric}`);
     const by = ch.to - ch.from;
     const amount = formatValue(ch.metric, Math.abs(by), { units: prefs.units });
-    return `${label} ${by > 0 ? '+' : by < 0 ? '−' : ''}${amount}`;
+    return `${label} ${withSign(by, amount)}`;
   };
 
   return (
@@ -146,7 +147,7 @@ export default function PhotosScreen() {
         <Section title={t('photos.all', { pose: poseName })} plain>
           <HStack gap={space.sm} wrap align="flex-start">
             {[...shown].reverse().map((p) => (
-              <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={[named(p.takenOn), p.state === 'stored' ? null : t(`photos.${p.state}`)].filter(Boolean).join(', ')}
+              <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={[named(p.takenOn), p.state === 'stored' ? null : t(`photos.${p.state}`)].filter(Boolean).join(t('common.listSeparator'))}
                 onPress={() => router.push({ pathname: '/client/photo', params: { id: p.id } })}
                 style={({ pressed }) => ({ width: '31%', opacity: pressed ? 0.7 : 1, gap: space.xs })}>
                 <PhotoView photo={p} label={named(p.takenOn)} />

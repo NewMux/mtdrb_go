@@ -7,6 +7,7 @@
 
 import React, { createContext, useContext } from 'react';
 
+import { activeLanguage, setActiveLanguage } from './active';
 import { ar } from './ar';
 import { en, type EnglishMessages } from './en';
 import {
@@ -15,6 +16,7 @@ import {
 import { isRTL, type Locale } from './plural';
 import { createTranslator, type MessageKey, type Params } from './translate';
 
+export { ltr } from './active';
 export type { Locale } from './plural';
 export type { Digits } from './format';
 export type TKey = MessageKey<EnglishMessages>;
@@ -79,7 +81,20 @@ export function useT(): I18n {
   return useContext(I18nContext);
 }
 
+/**
+ * The language in use, for code that is not a component: a query, a message
+ * template, an error raised by a write. Read when the words are made, never
+ * kept (i18n/active.ts).
+ */
+export function currentI18n(): I18n {
+  const { locale, digits } = activeLanguage();
+  return i18nFor(locale, digits);
+}
+
 export function I18nProvider({ value, children }: { value: I18n; children: React.ReactNode }) {
+  // During the render and not in an effect: the children formatting prices in
+  // this same pass must already be in the new language.
+  setActiveLanguage(value.locale, value.digits);
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 

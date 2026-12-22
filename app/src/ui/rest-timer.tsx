@@ -10,6 +10,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ltr, useT } from '@/i18n';
 import { Glass } from './glass';
 import { Icon } from './icon';
 import { ProgressBar, T, tap } from './components';
@@ -24,14 +25,15 @@ export function RestTimer({
   onSkip: () => void;
 }) {
   const { c } = useTheme();
+  const { t } = useT();
   const insets = useSafeAreaInsets();
   const [now, setNow] = useState(Date.now());
   const buzzed = useRef(false);
 
   useEffect(() => {
     buzzed.current = false;
-    const t = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
   }, [endsAt]);
 
   const left = Math.max(0, Math.ceil((endsAt - now) / 1000));
@@ -52,18 +54,18 @@ export function RestTimer({
         <View style={styles.row}>
           <Icon name="timer" size={20} color={done ? '#FFF' : c.tint} />
           <View style={{ flex: 1 }}>
-            <T variant="metricSmall" style={done ? { color: '#FFF' } : undefined}>{done ? 'Go' : `${mm}:${ss}`}</T>
+            <T variant="metricSmall" style={done ? { color: '#FFF' } : undefined}>{done ? t('restTimer.go') : `${mm}:${ss}`}</T>
             {!done ? <ProgressBar value={1 - left / Math.max(1, total)} height={4} /> : (
-              <T variant="caption" style={{ color: '#FFF' }}>Rest over — next set</T>
+              <T variant="caption" style={{ color: '#FFF' }}>{t('restTimer.over')}</T>
             )}
           </View>
           {!done ? (
             <>
-              <Chip label="−15" onPress={() => onAdjust(-15)} />
-              <Chip label="+15" onPress={() => onAdjust(15)} />
+              <Chip label="−15" hint={t('restTimer.less')} onPress={() => onAdjust(-15)} />
+              <Chip label="+15" hint={t('restTimer.more')} onPress={() => onAdjust(15)} />
             </>
           ) : null}
-          <Pressable accessibilityRole="button" accessibilityLabel={done ? 'Dismiss timer' : 'Skip rest'} onPress={() => { tap(); onSkip(); }} hitSlop={8}
+          <Pressable accessibilityRole="button" accessibilityLabel={done ? t('restTimer.dismiss') : t('restTimer.skip')} onPress={() => { tap(); onSkip(); }} hitSlop={8}
             style={[styles.skip, { backgroundColor: done ? 'rgba(255,255,255,0.25)' : c.fill2 }]}>
             <Icon name={done ? 'close' : 'chevronRight'} size={16} color={done ? '#FFF' : c.label} />
           </Pressable>
@@ -73,18 +75,18 @@ export function RestTimer({
   );
 }
 
-function Chip({ label, onPress }: { label: string; onPress: () => void }) {
+function Chip({ label, hint, onPress }: { label: string; hint: string; onPress: () => void }) {
   const { c } = useTheme();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${label} seconds`} onPress={() => { tap('select'); onPress(); }}
+    <Pressable accessibilityRole="button" accessibilityLabel={hint} onPress={() => { tap('select'); onPress(); }}
       style={({ pressed }) => [styles.chip, { backgroundColor: c.fill2, opacity: pressed ? 0.6 : 1 }]}>
-      <T variant="subhead" weight="600">{label}</T>
+      <T variant="subhead" weight="600">{ltr(label)}</T>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: 'absolute', left: space.lg, right: space.lg, alignItems: 'center' },
+  wrap: { position: 'absolute', start: space.lg, end: space.lg, alignItems: 'center' },
   capsule: {
     width: '100%', maxWidth: 520, borderRadius: radius.pill, paddingVertical: 10, paddingHorizontal: 18,
     shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 20, shadowOffset: { width: 0, height: 8 },

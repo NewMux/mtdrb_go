@@ -161,7 +161,7 @@ export function SignaturePad({ strokes, onChange, height = 160 }: {
           </Svg>
         ) : null}
         {!drawn ? (
-          <View pointerEvents="none" style={{ position: 'absolute', left: space.lg, right: space.lg, bottom: space.lg, borderTopWidth: 1, borderTopColor: c.separator, paddingTop: 4 }}>
+          <View pointerEvents="none" style={{ position: 'absolute', start: space.lg, end: space.lg, bottom: space.lg, borderTopWidth: 1, borderTopColor: c.separator, paddingTop: 4 }}>
             <T variant="caption" tone="label3">{t('intake.waiver.draw')}</T>
           </View>
         ) : null}

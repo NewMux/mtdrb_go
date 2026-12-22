@@ -14,6 +14,8 @@ import { SymbolView, type SymbolWeight } from 'expo-symbols';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { SFSymbol } from 'sf-symbols-typescript';
 
+import { useT } from '@/i18n';
+
 type IonName = React.ComponentProps<typeof Ionicons>['name'];
 
 const ICONS = {
@@ -27,6 +29,7 @@ const ICONS = {
   chevronRight: ['chevron.right', 'chevron-forward'],
   chevronLeft: ['chevron.left', 'chevron-back'],
   chevronDown: ['chevron.down', 'chevron-down'],
+  chevronUp: ['chevron.up', 'chevron-up'],
   check: ['checkmark', 'checkmark'],
   checkCircle: ['checkmark.circle.fill', 'checkmark-circle'],
   circle: ['circle', 'ellipse-outline'],
@@ -106,6 +109,14 @@ const ICONS = {
 
 export type IconName = keyof typeof ICONS;
 
+/**
+ * The glyphs that point along the line of reading, and so point the other way
+ * in Arabic. Screens go on naming them left and right as English reads:
+ * chevronRight is "onward". The rest (a clock, a tick, an arrow up) are the
+ * same in both, as on iOS.
+ */
+const DIRECTIONAL: ReadonlySet<IconName> = new Set(['chevronLeft', 'chevronRight', 'signOut']);
+
 export function Icon({
   name, size = 20, color, weight = 'semibold', style,
 }: {
@@ -116,7 +127,9 @@ export function Icon({
   style?: StyleProp<ViewStyle>;
 }) {
   const [sf, ion] = ICONS[name];
-  const fallback = <Ionicons name={ion} size={size} color={color} />;
+  const { isRTL } = useT();
+  const flip = isRTL && DIRECTIONAL.has(name) ? { transform: [{ scaleX: -1 }] } : null;
+  const fallback = <Ionicons name={ion} size={size} color={color} style={flip} />;
   if (Platform.OS !== 'ios') return fallback;
   return (
     <SymbolView
@@ -127,7 +140,7 @@ export function Icon({
       type="monochrome"
       resizeMode="scaleAspectFit"
       fallback={fallback}
-      style={[{ width: size, height: size }, style]}
+      style={[{ width: size, height: size }, flip, style]}
     />
   );
 }

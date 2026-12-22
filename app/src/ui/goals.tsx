@@ -16,9 +16,10 @@ import {
 } from '@/features/goals';
 import { bodyReadings, sitesOf } from '@/features/measurements';
 import { useT, type TKey } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { addLocalDays, localDay, parseDay } from '@/lib/day';
 import { useQuery } from '@/state/app';
-import { distance as formatDistance, parseNumber } from '@/ui/format';
+import { distance as formatDistance, parseNumber, unitLabel } from '@/ui/format';
 import {
   ChipBar, FieldRow, HStack, IconBubble, IconTile, ProgressBar, Section, T, Tag, tap, toneColor, VStack,
 } from './components';
@@ -74,9 +75,9 @@ export function KindGrid({ value, onChange, kinds }: {
 function unitSuffix(metric: GoalMetric, units: Units, customUnit: string): string | undefined {
   switch (metric) {
     case 'body_weight':
-    case 'lift_1rm': return units;
+    case 'lift_1rm': return unitLabel(units);
     case 'body_fat': return '%';
-    case 'circumference': return 'cm';
+    case 'circumference': return unitLabel('cm');
     case 'distance_time': return 'mm:ss';
     case 'custom': return customUnit.trim() || undefined;
     default: return undefined;
@@ -165,7 +166,7 @@ export function GoalFields({ form, onChange, units, clientId }: {
             <T variant="subhead" tone="label2" style={{ marginHorizontal: space.xl }}>{t('goals.hints.noLifts')}</T>
           ) : (
             <ChipBar
-              options={(lifts.data ?? []).map((l) => ({ value: l.id, label: l.name }))}
+              options={(lifts.data ?? []).map((l) => ({ value: l.id, label: shipped(l.name) }))}
               value={form.exerciseId ?? ''}
               onChange={(id) => set({ exerciseId: id, exerciseName: (lifts.data ?? []).find((l) => l.id === id)?.name ?? null })}
             />
@@ -189,7 +190,7 @@ export function GoalFields({ form, onChange, units, clientId }: {
       <Section footer={fieldHint(form.metric, t)}>
         {form.metric === 'distance_time' ? (
           <FieldRow first label={t('goals.fields.distance')} value={form.distanceText} onChangeText={(distanceText) => set({ distanceText })}
-            keyboardType="decimal-pad" placeholder="5" suffix="km" />
+            keyboardType="decimal-pad" placeholder="5" suffix={unitLabel('km')} />
         ) : null}
         {form.metric === 'custom' ? (
           <FieldRow first label={t('goals.fields.unit')} value={form.customUnit} onChangeText={(customUnit) => set({ customUnit })}
@@ -314,7 +315,7 @@ export function GoalCard({ goal, units, onPress }: {
     }
   }
   const detail = [
-    goal.metric === 'lift_1rm' && goal.exerciseName ? goal.exerciseName : null,
+    goal.metric === 'lift_1rm' && goal.exerciseName ? shipped(goal.exerciseName) : null,
     goal.metric === 'distance_time' && goal.distanceMetres ? formatDistance(goal.distanceMetres) : null,
     goal.metric === 'circumference' && goal.site ? siteLabel(goal.site, t) : null,
   ].filter(Boolean).join(' · ');
@@ -339,7 +340,7 @@ export function GoalCard({ goal, units, onPress }: {
             <View
               accessibilityElementsHidden
               importantForAccessibility="no-hide-descendants"
-              style={{ position: 'absolute', left: `${p.expected * 100}%`, top: -3, width: 2, height: 14, borderRadius: 1, backgroundColor: c.label3 }}
+              style={{ position: 'absolute', start: `${p.expected * 100}%`, top: -3, width: 2, height: 14, borderRadius: 1, backgroundColor: c.label3 }}
             />
           ) : null}
         </View>

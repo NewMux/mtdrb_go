@@ -28,6 +28,8 @@ export interface SyncReport {
   /** True when the device is offline; not an error, just a fact. */
   offline: boolean;
   error?: string;
+  /** What was thrown, for the app to put into the trainer's language. */
+  cause?: unknown;
 }
 
 const syncTableSet = new Set<string>(SYNC_TABLES);
@@ -301,6 +303,7 @@ export async function synchronise(db: Database, api: ApiClient): Promise<SyncRep
       return report;
     }
     report.error = error instanceof Error ? error.message : String(error);
+    report.cause = error;
   }
   return report;
 }

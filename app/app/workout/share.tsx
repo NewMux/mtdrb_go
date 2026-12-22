@@ -15,6 +15,7 @@ import {
   firstName, MAX_MESSAGE, recapText, setText, shareRecap, volumeText, workoutRecap, type RecapOptions,
 } from '@/features/shares';
 import { useT } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
 import { Body, EmptyState, Field, ListRow, Section, T, ToggleRow } from '@/ui/components';
 import { RecordRows, ShareActions } from '@/ui/shares';
@@ -86,8 +87,8 @@ export default function ShareWorkoutScreen() {
             // Not a ListRow: those cut their second line short, and a note must
             // be read here in full before it is sent.
             <View key={i} style={[{ padding: space.lg, gap: 2 }, i > 0 && { borderTopWidth: 0.5, borderTopColor: c.separator }]}>
-              <T variant="body">{e.name}</T>
-              <T variant="subhead" tone="label2">{e.sets.map((s) => setText(s, recap.units, i18n)).join(', ')}</T>
+              <T variant="body">{shipped(e.name)}</T>
+              <T variant="subhead" tone="label2">{e.sets.map((s) => setText(s, recap.units, i18n)).join(t('common.listSeparator'))}</T>
               {[e.note, ...e.sets.map((s) => s.note)].filter(Boolean).map((note, n) => (
                 <T key={n} variant="subhead" tone="label2">{note}</T>
               ))}

@@ -9,14 +9,14 @@
  * for "do this, then come back".
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { routeFor } from '@/features/onboarding';
-import { I18nProvider, i18nFor } from '@/i18n';
+import { I18nProvider, i18nFor, useT } from '@/i18n';
 import { AppProvider, useApp } from '@/state/app';
 import { EmptyState, IconButton } from '@/ui/components';
 import { ThemeProvider, useTheme } from '@/ui/theme';
@@ -58,29 +58,31 @@ function AuthGate() {
  * back, or an X to dismiss a sheet. On iOS the system supplies both, so these
  * exist only where the platform would otherwise show a bare arrow.
  */
-function GlassBack({ icon, label }: { icon: 'chevronLeft' | 'close'; label: string }) {
+function GlassBack({ icon }: { icon: 'chevronLeft' | 'close' }) {
   const router = useRouter();
+  const { t } = useT();
   return (
     <View style={{ marginHorizontal: 8 }}>
-      <IconButton icon={icon} label={label} size={36} onPress={() => router.back()} />
+      <IconButton icon={icon} label={t(icon === 'close' ? 'common.close' : 'common.back')} size={36} onPress={() => router.back()} />
     </View>
   );
 }
 const backButton = Platform.OS === 'ios'
   ? {}
-  : { headerLeft: ({ canGoBack }: { canGoBack?: boolean }) => (canGoBack ? <GlassBack icon="chevronLeft" label="Back" /> : null) };
+  : { headerLeft: ({ canGoBack }: { canGoBack?: boolean }) => (canGoBack ? <GlassBack icon="chevronLeft" /> : null) };
 
 /** A sheet: grabber, rounded top, the content behind dimmed and pushed back. */
 const sheet = {
   presentation: Platform.OS === 'ios' ? 'formSheet' : 'modal',
   sheetGrabberVisible: true,
   sheetCornerRadius: 28,
-  ...(Platform.OS === 'ios' ? {} : { headerLeft: () => <GlassBack icon="close" label="Close" /> }),
+  ...(Platform.OS === 'ios' ? {} : { headerLeft: () => <GlassBack icon="close" /> }),
 } as const;
 
 function Shell() {
   const { ready, fatal } = useApp();
   const { c, scheme } = useTheme();
+  const { t } = useT();
 
   // No local database means no app: every screen reads from it. Saying so
   // beats a spinner that never stops.
@@ -90,8 +92,8 @@ function Shell() {
         <EmptyState
           icon="warning"
           hue="red"
-          title="Can't open storage"
-          message={`CoachPulse keeps everything on the device, and this browser will not let it.\n\n${fatal}`}
+          title={t('shell.storageTitle')}
+          message={`${t('shell.storageBody')}\n\n${fatal}`}
         />
       </View>
     );
@@ -130,60 +132,61 @@ function Shell() {
         <Stack.Screen name="forgot-password" options={{ headerShown: false }} />
         <Stack.Screen name="reset-password" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
+        <Stack.Screen name="+not-found" options={{ title: '' }} />
         <Stack.Screen name="client/[id]" options={{ title: '' }} />
-        <Stack.Screen name="client/new" options={{ title: 'New Client', ...sheet }} />
-        <Stack.Screen name="client/pick" options={{ title: 'Choose Client', ...sheet }} />
-        <Stack.Screen name="client/goal" options={{ title: 'Goal', ...sheet }} />
-        <Stack.Screen name="client/edit" options={{ title: 'Edit Client', ...sheet }} />
-        <Stack.Screen name="client/parq" options={{ title: 'PAR-Q', ...sheet }} />
-        <Stack.Screen name="client/waiver" options={{ title: 'Waiver', ...sheet }} />
-        <Stack.Screen name="client/note" options={{ title: 'Note', ...sheet }} />
-        <Stack.Screen name="client/injury" options={{ title: 'Injury', ...sheet }} />
-        <Stack.Screen name="client/tags" options={{ title: 'Tags', ...sheet }} />
-        <Stack.Screen name="client/measure" options={{ title: 'Measure', ...sheet }} />
-        <Stack.Screen name="client/photos" options={{ title: 'Progress Photos' }} />
-        <Stack.Screen name="client/photo" options={{ title: 'Photo', ...sheet }} />
-        <Stack.Screen name="client/erase" options={{ title: 'Erase Client', ...sheet }} />
-        <Stack.Screen name="client/report" options={{ title: 'Monthly Report', ...sheet }} />
-        <Stack.Screen name="client/links" options={{ title: 'Shared Links', ...sheet }} />
-        <Stack.Screen name="workout/[id]" options={{ title: 'Workout' }} />
-        <Stack.Screen name="workout/share" options={{ title: 'Workout Recap', ...sheet }} />
-        <Stack.Screen name="workout/summary" options={{ title: 'Summary', ...sheet, headerShown: false }} />
-        <Stack.Screen name="sell-package" options={{ title: 'Sell a Package', ...sheet }} />
-        <Stack.Screen name="payment" options={{ title: 'Record Payment', ...sheet }} />
-        <Stack.Screen name="invoice/[id]" options={{ title: 'Invoice' }} />
-        <Stack.Screen name="expense/new" options={{ title: 'Add Expense', ...sheet }} />
-        <Stack.Screen name="expense/[id]" options={{ title: 'Expense' }} />
-        <Stack.Screen name="reports" options={{ title: 'Reports' }} />
-        <Stack.Screen name="session/new" options={{ title: 'Book Session', ...sheet }} />
-        <Stack.Screen name="session/[id]" options={{ title: 'Session', ...sheet }} />
+        <Stack.Screen name="client/new" options={{ title: t('titles.newClient'), ...sheet }} />
+        <Stack.Screen name="client/pick" options={{ title: t('titles.pickClient'), ...sheet }} />
+        <Stack.Screen name="client/goal" options={{ title: t('titles.goal'), ...sheet }} />
+        <Stack.Screen name="client/edit" options={{ title: t('titles.editClient'), ...sheet }} />
+        <Stack.Screen name="client/parq" options={{ title: t('titles.parq'), ...sheet }} />
+        <Stack.Screen name="client/waiver" options={{ title: t('titles.waiver'), ...sheet }} />
+        <Stack.Screen name="client/note" options={{ title: t('titles.note'), ...sheet }} />
+        <Stack.Screen name="client/injury" options={{ title: t('titles.injury'), ...sheet }} />
+        <Stack.Screen name="client/tags" options={{ title: t('titles.tags'), ...sheet }} />
+        <Stack.Screen name="client/measure" options={{ title: t('titles.measure'), ...sheet }} />
+        <Stack.Screen name="client/photos" options={{ title: t('titles.photos') }} />
+        <Stack.Screen name="client/photo" options={{ title: t('titles.photo'), ...sheet }} />
+        <Stack.Screen name="client/erase" options={{ title: t('titles.eraseClient'), ...sheet }} />
+        <Stack.Screen name="client/report" options={{ title: t('titles.report'), ...sheet }} />
+        <Stack.Screen name="client/links" options={{ title: t('titles.links'), ...sheet }} />
+        <Stack.Screen name="workout/[id]" options={{ title: t('titles.workout') }} />
+        <Stack.Screen name="workout/share" options={{ title: t('titles.recap'), ...sheet }} />
+        <Stack.Screen name="workout/summary" options={{ title: t('titles.summary'), ...sheet, headerShown: false }} />
+        <Stack.Screen name="sell-package" options={{ title: t('titles.sell'), ...sheet }} />
+        <Stack.Screen name="payment" options={{ title: t('titles.payment'), ...sheet }} />
+        <Stack.Screen name="invoice/[id]" options={{ title: t('titles.invoice') }} />
+        <Stack.Screen name="expense/new" options={{ title: t('titles.newExpense'), ...sheet }} />
+        <Stack.Screen name="expense/[id]" options={{ title: t('titles.expense') }} />
+        <Stack.Screen name="reports" options={{ title: t('titles.reports') }} />
+        <Stack.Screen name="session/new" options={{ title: t('titles.book'), ...sheet }} />
+        <Stack.Screen name="session/[id]" options={{ title: t('titles.session'), ...sheet }} />
         <Stack.Screen name="program/[id]" options={{ title: '' }} />
-        <Stack.Screen name="program/day" options={{ title: 'Training Day' }} />
-        <Stack.Screen name="program/assign" options={{ title: 'Assign Program', ...sheet }} />
-        <Stack.Screen name="exercises" options={{ title: 'Exercises', ...sheet }} />
+        <Stack.Screen name="program/day" options={{ title: t('titles.day') }} />
+        <Stack.Screen name="program/assign" options={{ title: t('titles.assign'), ...sheet }} />
+        <Stack.Screen name="exercises" options={{ title: t('titles.exercises'), ...sheet }} />
         <Stack.Screen name="quick" options={{
-          title: 'Create', ...sheet, headerShown: false,
+          title: t('titles.create'), ...sheet, headerShown: false,
           ...(Platform.OS === 'ios' ? { sheetAllowedDetents: [0.65, 0.95] } : {}),
         }} />
         <Stack.Screen name="settings/index" options={{
-          title: 'Settings',
+          title: t('titles.settings'),
           ...(Platform.OS === 'ios' ? { headerLargeTitle: true, headerLargeTitleShadowVisible: false, headerLargeStyle: { backgroundColor: c.bg } } : {}),
         }} />
-        <Stack.Screen name="settings/profile" options={{ title: 'Profile' }} />
-        <Stack.Screen name="settings/practice" options={{ title: 'Practice Profile' }} />
-        <Stack.Screen name="settings/timezone" options={{ title: 'Time Zone', ...sheet }} />
-        <Stack.Screen name="settings/payments" options={{ title: 'Payment Details' }} />
-        <Stack.Screen name="settings/payment-method" options={{ title: 'Way to Pay', ...sheet }} />
-        <Stack.Screen name="settings/price-list" options={{ title: 'Price List' }} />
-        <Stack.Screen name="settings/offer" options={{ title: 'Package', ...sheet }} />
-        <Stack.Screen name="settings/session-types" options={{ title: 'Session Types' }} />
-        <Stack.Screen name="settings/session-type" options={{ title: 'Session Type', ...sheet }} />
-        <Stack.Screen name="settings/schedule" options={{ title: 'Working Hours' }} />
-        <Stack.Screen name="settings/policies" options={{ title: 'Policies' }} />
-        <Stack.Screen name="settings/preferences" options={{ title: 'Appearance and Units' }} />
-        <Stack.Screen name="settings/security" options={{ title: 'Security' }} />
-        <Stack.Screen name="settings/delete-account" options={{ title: 'Delete Account' }} />
-        <Stack.Screen name="sync" options={{ title: 'Sync', ...sheet }} />
+        <Stack.Screen name="settings/profile" options={{ title: t('titles.profile') }} />
+        <Stack.Screen name="settings/practice" options={{ title: t('titles.practice') }} />
+        <Stack.Screen name="settings/timezone" options={{ title: t('titles.timezone'), ...sheet }} />
+        <Stack.Screen name="settings/payments" options={{ title: t('titles.payments') }} />
+        <Stack.Screen name="settings/payment-method" options={{ title: t('titles.paymentMethod'), ...sheet }} />
+        <Stack.Screen name="settings/price-list" options={{ title: t('titles.priceList') }} />
+        <Stack.Screen name="settings/offer" options={{ title: t('titles.offer'), ...sheet }} />
+        <Stack.Screen name="settings/session-types" options={{ title: t('titles.sessionTypes') }} />
+        <Stack.Screen name="settings/session-type" options={{ title: t('titles.sessionType'), ...sheet }} />
+        <Stack.Screen name="settings/schedule" options={{ title: t('titles.schedule') }} />
+        <Stack.Screen name="settings/policies" options={{ title: t('titles.policies') }} />
+        <Stack.Screen name="settings/preferences" options={{ title: t('titles.preferences') }} />
+        <Stack.Screen name="settings/security" options={{ title: t('titles.security') }} />
+        <Stack.Screen name="settings/delete-account" options={{ title: t('titles.deleteAccount') }} />
+        <Stack.Screen name="sync" options={{ title: t('titles.sync'), ...sheet }} />
       </Stack>
     </>
   );
@@ -195,25 +198,49 @@ function Themed({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * The language screens speak, through `useT()`.
+ * The language screens speak, through `useT()`, and the way they are laid out.
  *
- * English with Latin digits for now: the screens are moving onto the
- * dictionary one by one, and a screen half in Arabic would be worse than one
- * wholly in English. The language setting and right-to-left layout come with
- * the Arabic pass (STATUS.md, "Arabic and right to left").
+ * A browser takes its direction from the document, and react-native-web takes
+ * the direction of `start` and `end` styles from the nearest view with a
+ * language on it, so both are set. On a phone the layout was settled as the
+ * app started (src/lib/direction).
+ *
+ * Arabic is written with 0–9: that is how prices, phone numbers and bank
+ * references are written in Gulf business, and what the trainer's invoices
+ * show. Fields accept ٠–٩ as well (ui/format.ts).
  */
-const ENGLISH = i18nFor('en', 'latn');
+function Language({ children }: { children: React.ReactNode }) {
+  const { locale } = useApp();
+  const i18n = i18nFor(locale, 'latn');
+  const page = useRef<View>(null);
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') return;
+    // The pages are exported in English, and React leaves the attributes of
+    // exported markup as it finds them, so the view's own are set here too.
+    for (const element of [document.documentElement, page.current as unknown as HTMLElement | null]) {
+      element?.setAttribute('lang', locale);
+      element?.setAttribute('dir', i18n.dir);
+    }
+  }, [locale, i18n.dir]);
+  return (
+    <I18nProvider value={i18n}>
+      {Platform.OS === 'web'
+        ? <View ref={page} {...({ lang: locale, dir: i18n.dir } as object)} style={{ flex: 1 }}>{children}</View>
+        : children}
+    </I18nProvider>
+  );
+}
 
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <I18nProvider value={ENGLISH}>
-        <AppProvider>
+      <AppProvider>
+        <Language>
           <Themed>
             <Shell />
           </Themed>
-        </AppProvider>
-      </I18nProvider>
+        </Language>
+      </AppProvider>
     </SafeAreaProvider>
   );
 }

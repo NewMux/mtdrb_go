@@ -179,8 +179,11 @@ redacted the same way.
 
 The app has what both stores refuse an app without: *Delete account*
 (Settings → Delete account), links to the privacy policy and terms (at sign-up
-and in Settings), and *Forgot password*. Arabic is not in the redesign yet, so
-list the app in English only; [STATUS.md](STATUS.md) tracks it.
+and in Settings), and *Forgot password*. The app is in English and
+Arabic, so list it in both: write the Arabic store text, and have a
+native-speaking coach read the app through first. Check the change of language
+on an iPhone and an Android phone: it restarts the app to turn the layout
+round, which the web build cannot show.
 
 ### Build
 

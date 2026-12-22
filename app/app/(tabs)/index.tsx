@@ -36,16 +36,16 @@ import { Icon } from '@/ui/icon';
 import { InjuryFlags, PrepDetails, TagChips } from '@/ui/notes';
 import { ActionSheet } from '@/ui/sheet';
 import { SyncBadge } from '@/ui/sync-badge';
-import { clockTime } from '@/ui/format';
+import { clockTime, dateText, unitLabel } from '@/ui/format';
 import type { IconName } from '@/ui/icon';
 import { useLowBalance } from '@/ui/settings';
 import { makeStyles, radius, space, useTheme, type Hue } from '@/ui/theme';
 
-const OUTCOMES: { status: AttendanceStatus; label: string; icon: IconName; hue: Hue }[] = [
-  { status: 'completed', label: 'Attended', icon: 'checkCircle', hue: 'green' },
-  { status: 'no_show', label: 'No-show', icon: 'closeCircle', hue: 'red' },
-  { status: 'late_cancel', label: 'Late cancel', icon: 'clock', hue: 'orange' },
-  { status: 'early_cancel', label: 'Cancelled', icon: 'calendar', hue: 'gray' },
+const OUTCOMES: { status: Exclude<AttendanceStatus, 'scheduled'>; icon: IconName; hue: Hue }[] = [
+  { status: 'completed', icon: 'checkCircle', hue: 'green' },
+  { status: 'no_show', icon: 'closeCircle', hue: 'red' },
+  { status: 'late_cancel', icon: 'clock', hue: 'orange' },
+  { status: 'early_cancel', icon: 'calendar', hue: 'gray' },
 ];
 
 interface Entry extends RosterEntry {
@@ -57,7 +57,7 @@ export default function TodayScreen() {
   const { db, account, touch, syncNow, sync } = useApp();
   const router = useRouter();
   const s = useStyles();
-  const { t, time } = useT();
+  const { t, time, number } = useT();
   const [open, setOpen] = useState<string | null>(null);
   const [allTips, setAllTips] = useState(false);
   /** The client being marked attended with nothing left on their pack. */
@@ -67,7 +67,7 @@ export default function TodayScreen() {
     const rows = await todaysRoster(database);
     return Promise.all(rows.map(async (r) => {
       const next = await nextSession(database, r.clientId);
-      return { ...r, plan: next ? `${next.day.name} · Week ${next.week}` : null, prep: await sessionPrep(database, r.clientId) };
+      return { ...r, plan: next ? t('home.plan', { day: next.day.name, week: next.week }) : null, prep: await sessionPrep(database, r.clientId) };
     }));
   }, []);
   const lowBalance = useLowBalance();
@@ -121,21 +121,21 @@ export default function TodayScreen() {
   const entries = roster.data ?? [];
   const marked = entries.filter((e) => e.status !== 'scheduled').length;
   const next = entries.find((e) => e.status === 'scheduled' && new Date(e.endsAt) > new Date());
-  const firstName = (account?.display_name ?? '').split(' ')[0] || 'Coach';
-  const today = new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const firstName = (account?.display_name ?? '').split(' ')[0] || t('home.coach');
+  const today = dateText(new Date(), { weekday: 'short', day: 'numeric', month: 'short' });
 
   return (
     <Page
-      title="Today"
+      title={t('nav.today')}
       eyebrow={today}
       refreshing={sync.running}
       onRefresh={() => { void syncNow(); }}
       trailing={
         <>
           <SyncBadge />
-          <IconButton icon="plus" label="Create" onPress={() => router.push('/quick')} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={() => { tap(); router.push('/settings'); }}>
-            <Avatar name={account?.display_name ?? 'Coach'} size={40} />
+          <IconButton icon="plus" label={t('titles.create')} onPress={() => router.push('/quick')} />
+          <Pressable accessibilityRole="button" accessibilityLabel={t('nav.settings')} onPress={() => { tap(); router.push('/settings'); }}>
+            <Avatar name={account?.display_name ?? t('home.coach')} size={40} />
           </Pressable>
         </>
       }
@@ -148,13 +148,13 @@ export default function TodayScreen() {
           </Ring>
           <VStack gap={2} style={{ flex: 1 }}>
             <T variant="title3" weight="700">
-              {entries.length === 0 ? `A clear day, ${firstName}` :
-                marked === entries.length ? 'All sessions marked' : `${entries.length - marked} to go`}
+              {entries.length === 0 ? t('home.clearDay', { name: firstName }) :
+                marked === entries.length ? t('home.allMarked') : t('home.toGo', { count: entries.length - marked })}
             </T>
             <T variant="subhead" tone="label2">
               {next
-                ? `Next: ${next.clientName} at ${clockTime(next.startsAt)}`
-                : entries.length === 0 ? 'Nothing booked today.' : 'Nothing left on the schedule.'}
+                ? t('home.next', { name: next.clientName, time: clockTime(next.startsAt) })
+                : entries.length === 0 ? t('home.nothingToday') : t('home.nothingLeft')}
             </T>
           </VStack>
         </HStack>
@@ -183,7 +183,7 @@ export default function TodayScreen() {
               : <T variant="subhead" tone="label2">{t('prep.nothing')}</T>}
             <Spacer size={space.md} />
             <HStack gap={space.sm}>
-              <Button label="Start Workout" icon="play" variant="filled" style={{ flex: 1 }} full onPress={() => { void train(next); }} />
+              <Button label={t('home.startWorkout')} icon="play" variant="filled" style={{ flex: 1 }} full onPress={() => { void train(next); }} />
               <Button label={t('prep.open')} icon="person" variant="gray"
                 onPress={() => router.push({ pathname: '/client/[id]', params: { id: next.clientId } })} />
             </HStack>
@@ -195,8 +195,8 @@ export default function TodayScreen() {
 
       {(tips.data ?? []).length > 0 ? (
         <Section
-          title="For You"
-          action={(tips.data ?? []).length > TIP_LIMIT ? (allTips ? 'Show Less' : `Show All ${(tips.data ?? []).length}`) : undefined}
+          title={t('home.forYou')}
+          action={(tips.data ?? []).length > TIP_LIMIT ? (allTips ? t('home.showLess') : t('home.showAll', { count: (tips.data ?? []).length })) : undefined}
           onAction={() => setAllTips(!allTips)}
         >
           {(tips.data ?? []).slice(0, allTips ? undefined : TIP_LIMIT).map((n, i) => (
@@ -213,14 +213,14 @@ export default function TodayScreen() {
         </Section>
       ) : null}
 
-      <Section title="Schedule" action="Calendar" onAction={() => router.push('/calendar')} plain>
+      <Section title={t('home.schedule')} action={t('nav.calendar')} onAction={() => router.push('/calendar')} plain>
         {entries.length === 0 ? (
           <Card>
             <EmptyState
               icon="calendar"
-              title="Nothing booked"
-              message={roster.loading ? 'Loading…' : 'Book a session and it shows up here.'}
-              action="Book a Session"
+              title={t('home.nothingBooked')}
+              message={roster.loading ? t('common.loading') : t('home.nothingBookedBody')}
+              action={t('home.book')}
               onAction={() => router.push('/session/new')}
             />
           </Card>
@@ -233,27 +233,27 @@ export default function TodayScreen() {
                 <Card key={entry.attendeeId} padded={false}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`${entry.clientName} at ${clockTime(entry.startsAt)}`}
+                    accessibilityLabel={t('home.clientAt', { name: entry.clientName, time: clockTime(entry.startsAt) })}
                     accessibilityState={{ expanded }}
                     onPress={() => { tap('select'); setOpen(expanded ? null : entry.attendeeId); }}
                     style={({ pressed }) => [s.session, pressed && { opacity: 0.7 }]}
                   >
                     <View style={s.time}>
                       <T variant="headline" tone={done ? 'label3' : 'label'}>{clockTime(entry.startsAt)}</T>
-                      <T variant="caption" tone="label3">{minutes(entry.startsAt, entry.endsAt)}</T>
+                      <T variant="caption" tone="label3">{length(entry.startsAt, entry.endsAt)}</T>
                     </View>
                     <View style={s.rail} />
                     <Avatar name={entry.clientName} size={42} />
                     <VStack gap={3} style={{ flex: 1 }}>
                       <T variant="headline" lines={1} tone={done ? 'label2' : 'label'}>{entry.clientName}</T>
                       <T variant="footnote" tone="label2" lines={1}>
-                        {entry.plan ?? ([entry.sessionTypeName, entry.location].filter(Boolean).join(' · ') || 'Session')}
+                        {entry.plan ?? ([entry.sessionTypeName, entry.location].filter(Boolean).join(' · ') || t('common.session'))}
                       </T>
                       <HStack gap={6} wrap>
                         <StatusTag status={entry.status} />
                         <InjuryFlags injuries={entry.prep.injuries} />
                         <Tag
-                          label={entry.creditsRemaining <= 0 ? (entry.creditsRemaining < 0 ? `${entry.creditsRemaining} owed` : 'No sessions left') : `${entry.creditsRemaining} left`}
+                          label={entry.creditsRemaining <= 0 ? (entry.creditsRemaining < 0 ? t('home.owed', { count: -entry.creditsRemaining }) : t('home.noneLeft')) : t('counts.left', { count: entry.creditsRemaining })}
                           hue={entry.creditsRemaining <= 0 ? 'red' : entry.creditsRemaining <= lowBalance ? 'orange' : 'gray'}
                         />
                       </HStack>
@@ -268,6 +268,7 @@ export default function TodayScreen() {
                           <Outcome
                             key={o.status}
                             {...o}
+                            label={t(`outcomes.${o.status}`)}
                             active={entry.status === o.status}
                             onPress={() => {
                               if (o.status === 'completed') attended(entry);
@@ -277,9 +278,9 @@ export default function TodayScreen() {
                         ))}
                       </View>
                       <HStack gap={space.sm}>
-                        <Button label="Start Workout" icon="play" variant="filled" style={{ flex: 1 }} full onPress={() => { void train(entry); }} />
+                        <Button label={t('home.startWorkout')} icon="play" variant="filled" style={{ flex: 1 }} full onPress={() => { void train(entry); }} />
                         <Button
-                          label="Profile"
+                          label={t('home.profile')}
                           icon="person"
                           variant="gray"
                           onPress={() => router.push({ pathname: '/client/[id]', params: { id: entry.clientId } })}
@@ -294,38 +295,38 @@ export default function TodayScreen() {
         )}
       </Section>
 
-      <Section title="This Week" plain>
+      <Section title={t('home.week')} plain>
         <StatGrid>
-          <Stat icon="calendar" hue="tint" label="Booked" value={String(week.data?.booked ?? 0)} footnote={`${week.data?.remaining ?? 0} still to come`} />
-          <Stat icon="checkCircle" hue="green" label="Attended" value={String(week.data?.completed ?? 0)} />
+          <Stat icon="calendar" hue="tint" label={t('home.booked')} value={number(week.data?.booked ?? 0)} footnote={t('home.stillToCome', { count: week.data?.remaining ?? 0 })} />
+          <Stat icon="checkCircle" hue="green" label={t('home.attended')} value={number(week.data?.completed ?? 0)} />
           <Stat
-            icon="heartPulse" hue="pink" label="Attendance"
+            icon="heartPulse" hue="pink" label={t('home.attendance')}
             value={week.data?.attendanceRate == null ? '—' : `${Math.round(week.data.attendanceRate * 100)}`}
             unit={week.data?.attendanceRate == null ? undefined : '%'}
-            footnote="last 30 days"
+            footnote={t('home.last30')}
           />
-          <Stat icon="strength" hue="orange" label="Workouts" value={String(week.data?.workoutsLogged ?? 0)} footnote="logged this week" />
+          <Stat icon="strength" hue="orange" label={t('home.workouts')} value={number(week.data?.workoutsLogged ?? 0)} footnote={t('home.loggedThisWeek')} />
         </StatGrid>
       </Section>
 
       {sync.pending > 0 ? (
         <T variant="footnote" tone="label2" align="center" style={{ marginTop: space.xl, paddingHorizontal: space.xxl }}>
-          {sync.pending} change{sync.pending === 1 ? '' : 's'} saved on this device, waiting to send.
+          {t('home.pending', { count: sync.pending })}
         </T>
       ) : null}
       <Spacer size={space.lg} />
 
       <ActionSheet
         visible={!!noCredit}
-        title={noCredit ? `${noCredit.clientName} has no sessions left` : undefined}
-        message="Renew their package now, or record this session as an overdraft to settle later."
+        title={noCredit ? t('home.noCredit', { name: noCredit.clientName }) : undefined}
+        message={t('home.noCreditBody')}
         onClose={() => setNoCredit(null)}
         actions={noCredit ? [
           {
-            label: 'Renew Package', icon: 'cart', hue: 'tint',
+            label: t('home.renew'), icon: 'cart', hue: 'tint',
             onPress: () => router.push({ pathname: '/sell-package', params: { client: noCredit.clientId, name: noCredit.clientName } }),
           },
-          { label: 'Record as Overdraft', icon: 'invoice', hue: 'orange', onPress: () => { void mark(noCredit, 'completed', true); } },
+          { label: t('home.recordOverdraft'), icon: 'invoice', hue: 'orange', onPress: () => { void mark(noCredit, 'completed', true); } },
         ] : []}
       />
     </Page>
@@ -408,18 +409,21 @@ const NUDGE_HUE: Record<Nudge['kind'], Hue> = {
   goal_reached: 'green', goal_behind: 'orange',
 };
 
-function minutes(start: string, end: string): string {
+/** "60m", narrow enough to sit under the start time. */
+function length(start: string, end: string): string {
   const m = Math.round((new Date(end).getTime() - new Date(start).getTime()) / 60_000);
-  return Number.isFinite(m) && m > 0 ? `${m} min` : '';
+  return Number.isFinite(m) && m > 0 ? `${m} ${unitLabel('min')}` : '';
 }
 
 function StatusTag({ status }: { status: AttendanceStatus }) {
+  const { t } = useT();
+  const label = t(`outcomes.${status}`);
   switch (status) {
-    case 'completed': return <Tag label="Attended" hue="green" icon="check" />;
-    case 'no_show': return <Tag label="No-show" hue="red" />;
-    case 'late_cancel': return <Tag label="Late cancel" hue="orange" />;
-    case 'early_cancel': return <Tag label="Cancelled" hue="gray" />;
-    default: return <Tag label="Booked" hue="tint" />;
+    case 'completed': return <Tag label={label} hue="green" icon="check" />;
+    case 'no_show': return <Tag label={label} hue="red" />;
+    case 'late_cancel': return <Tag label={label} hue="orange" />;
+    case 'early_cancel': return <Tag label={label} hue="gray" />;
+    default: return <Tag label={label} hue="tint" />;
   }
 }
 

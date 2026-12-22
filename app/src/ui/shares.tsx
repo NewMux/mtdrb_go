@@ -7,10 +7,11 @@ import { useRouter } from 'expo-router';
 import type { ApiClient } from '@/api/client';
 import { NetworkError } from '@/api/client';
 import { describeError } from '@/api/describe';
-import { sendMessage } from '@/features/messages';
+import { sendMessage } from '@/lib/send-message';
 import { heldBack, type NewShareLink, type PersonalRecord } from '@/features/shares';
 import type { Units } from '@/features/goals';
 import { useT } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { DEMO, useApp } from '@/state/app';
 import { Banner, Button, ListRow, Section, tap } from './components';
 import { load } from './format';
@@ -112,7 +113,7 @@ export function RecordRows({ records, units }: { records: PersonalRecord[]; unit
   return (
     <Section title={t('shares.records')}>
       {records.map((r, i) => (
-        <ListRow key={i} first={i === 0} icon="trophy" hue="yellow" title={r.exercise} lines={2}
+        <ListRow key={i} first={i === 0} icon="trophy" hue="yellow" title={shipped(r.exercise)} lines={2}
           subtitle={t('shares.recordLine', { now: load(r.e1rm_grams, units), before: load(r.previous_e1rm_grams, units) })}
           value={`${load(r.load_grams, units)} × ${r.reps}`} />
       ))}

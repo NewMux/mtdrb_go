@@ -23,6 +23,7 @@ import {
 import { searchExercises } from '@/features/queries';
 import { addLocalDays, localDay } from '@/lib/day';
 import { useT, type TKey } from '@/i18n';
+import { shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
 import {
   Banner, Body, Button, ChipBar, Field, ListRow, SearchField, Section, Segmented, T, tap,
@@ -196,12 +197,12 @@ export default function InjuryScreen() {
               first={i === 0}
               icon="strength"
               hue="red"
-              title={e.name}
+              title={shipped(e.name)}
               accessory="none"
               trailing={(
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={t('injuries.removeExercise', { name: e.name })}
+                  accessibilityLabel={t('injuries.removeExercise', { name: shipped(e.name) })}
                   onPress={() => set({ avoidExerciseIds: draft.avoidExerciseIds.filter((x) => x !== e.id) })}
                   style={{ width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' }}
                 >
@@ -222,7 +223,7 @@ export default function InjuryScreen() {
             .map((e) => (
               <ListRow
                 key={e.id}
-                title={e.name}
+                title={shipped(e.name)}
                 subtitle={(MOVEMENT_PATTERNS as readonly string[]).includes(e.category) ? text.pattern(e.category) : undefined}
                 accessory="none"
                 onPress={() => { tap('select'); set({ avoidExerciseIds: [...draft.avoidExerciseIds, e.id] }); }}

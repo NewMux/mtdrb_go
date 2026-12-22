@@ -8,6 +8,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { listClients } from '@/features/queries';
 import { openOrStartWorkout } from '@/features/workflow';
+import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import { Avatar, Body, EmptyState, ListRow, SearchField, Section, Tag } from '@/ui/components';
 import { space } from '@/ui/theme';
@@ -16,6 +17,7 @@ export default function PickClientScreen() {
   const { next } = useLocalSearchParams<{ next: 'workout' | 'sell' }>();
   const { db, touch } = useApp();
   const router = useRouter();
+  const { t } = useT();
   const [search, setSearch] = useState('');
   const clients = useQuery((database) => listClients(database, search), [search]);
 
@@ -32,13 +34,13 @@ export default function PickClientScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: next === 'workout' ? 'Start Workout' : 'Sell a Package' }} />
+      <Stack.Screen options={{ title: next === 'workout' ? t('home.startWorkout') : t('titles.sell') }} />
       <Body keyboard>
         <View style={{ paddingHorizontal: space.lg }}>
-          <SearchField value={search} onChangeText={setSearch} placeholder="Find a client" />
+          <SearchField value={search} onChangeText={setSearch} placeholder={t('roster.find')} />
         </View>
         {(clients.data ?? []).length === 0 ? (
-          <EmptyState icon="clients" title="No clients found" />
+          <EmptyState icon="clients" title={t('roster.noneFound')} />
         ) : (
           <Section>
             {(clients.data ?? []).map((c, i) => (
@@ -47,7 +49,7 @@ export default function PickClientScreen() {
                 first={i === 0}
                 leading={<Avatar name={c.fullName} size={36} />}
                 title={c.fullName}
-                trailing={<Tag label={`${c.creditsRemaining} left`} hue={c.creditsRemaining <= 0 ? 'red' : 'gray'} />}
+                trailing={<Tag label={t('counts.left', { count: c.creditsRemaining })} hue={c.creditsRemaining <= 0 ? 'red' : 'gray'} />}
                 onPress={() => { void choose(c.id, c.fullName); }}
               />
             ))}

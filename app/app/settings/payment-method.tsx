@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
+import { describeError } from '@/api/describe';
 import { formatIban, validIban } from '@/features/onboarding';
 import {
   archivePaymentMethod, PAYMENT_KINDS, paymentMethods, savePaymentMethod, type PaymentKind, type PaymentMethodRow,
@@ -20,7 +21,8 @@ export default function PaymentMethodScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const methods = useQuery((db) => paymentMethods(db), []);
   const canEdit = useIsOwner();
-  const { t } = useT();
+  const i18n = useT();
+  const { t } = i18n;
   if (!methods.data) return <Body><View /></Body>;
   if (!canEdit) return <Body><Banner message={t('settings.readOnly')} tone="gray" icon="lock" style={{ marginHorizontal: space.lg }} /></Body>;
   return <MethodForm method={methods.data.find((m) => m.id === id)} only={methods.data.length === 0} />;
@@ -28,7 +30,8 @@ export default function PaymentMethodScreen() {
 
 function MethodForm({ method, only }: { method?: PaymentMethodRow; only: boolean }) {
   const { db, account, touch, syncNow } = useApp();
-  const { t } = useT();
+  const i18n = useT();
+  const { t } = i18n;
   const router = useRouter();
 
   const [kind, setKind] = useState<PaymentKind>(method?.kind ?? 'bank_transfer');
@@ -69,7 +72,7 @@ function MethodForm({ method, only }: { method?: PaymentMethodRow; only: boolean
       void syncNow();
       router.back();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('common.somethingWrong'));
+      setError(describeError(cause, i18n));
       setBusy(false);
     }
   };
@@ -94,7 +97,7 @@ function MethodForm({ method, only }: { method?: PaymentMethodRow; only: boolean
           {kind === 'bank_transfer' ? (
             <>
               <FieldRow label={t('paymentMethods.bank')} value={d.bank_name ?? ''} onChangeText={(bank_name) => set({ bank_name })} autoCapitalize="words" placeholder={optional} />
-              <FieldRow label={t('paymentMethods.iban')} compact value={d.iban ?? ''} onChangeText={(iban) => set({ iban: formatIban(iban) })} autoCapitalize="none" />
+              <FieldRow label={t('paymentMethods.iban')} compact value={d.iban ?? ''} onChangeText={(iban) => set({ iban: formatIban(iban) })} figures autoCapitalize="none" />
               <FieldRow label={t('paymentMethods.swift')} value={d.swift_bic ?? ''} onChangeText={(v) => set({ swift_bic: v.toUpperCase() })} autoCapitalize="none" placeholder={optional} />
               <FieldRow label={t('paymentMethods.account')} value={d.account_number ?? ''} onChangeText={(account_number) => set({ account_number: latinDigits(account_number) })} autoCapitalize="none" placeholder={optional} />
               <FieldRow label={t('paymentMethods.routing')} value={d.routing_number ?? ''} onChangeText={(routing_number) => set({ routing_number: latinDigits(routing_number) })} autoCapitalize="none" placeholder={optional} />

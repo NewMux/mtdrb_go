@@ -7,6 +7,7 @@
  * arithmetic inline.
  */
 
+import { activeLanguage, deviceLanguage, intlTag, ltr } from '@/i18n/active';
 import { parseDay } from '@/lib/day';
 
 /**
@@ -37,9 +38,9 @@ export function currencyExponent(currency: string): number {
  *
  * The currency code is typed by the trainer at sign-up, so one Intl refuses
  * ("EURO", "xx") falls back to the plain "500.00 EURO" rather than throwing
- * into a render.
+ * into a render. In Arabic it is "‏25.500 د.ب.‏", whatever the device.
  */
-export function money(minor: number, currency: string, locale?: string): string {
+export function money(minor: number, currency: string, locale: string | undefined = moneyTag()): string {
   const code = currency.trim().toUpperCase();
   const exponent = currencyExponent(code);
   try {
@@ -49,6 +50,27 @@ export function money(minor: number, currency: string, locale?: string): string 
   } catch {
     return `${moneyInput(minor, code)} ${code}`.trim();
   }
+}
+
+/**
+ * Arabic pins its locale; English keeps the device's, currency habits and all
+ * ("500,00 €" in Paris), except on a phone set to Arabic, where the device's
+ * would put Arabic on an English screen.
+ */
+function moneyTag(): string | undefined {
+  if (activeLanguage().locale === 'ar') return intlTag();
+  return deviceLanguage() === 'ar' ? 'en-GB' : undefined;
+}
+
+/** A figure and its unit: "82.5 kg", "82.5 كغ". */
+const UNITS = {
+  en: { kg: 'kg', lb: 'lb', cm: 'cm', km: 'km', m: 'm', s: 's', min: 'm' },
+  ar: { kg: 'كغ', lb: 'رطل', cm: 'سم', km: 'كم', m: 'م', s: 'ث', min: 'د' },
+} as const;
+
+/** The word for a unit in the language on screen: the "kg" beside a field. */
+export function unitLabel(unit: keyof typeof UNITS.en): string {
+  return UNITS[activeLanguage().locale][unit];
 }
 
 /**
@@ -78,9 +100,9 @@ export function load(grams: number | null | undefined, unit: 'kg' | 'lb' = 'kg')
   if (grams === null || grams === undefined) return '—';
   if (unit === 'lb') {
     const pounds = grams / 453.59237;
-    return `${trimZeros(pounds.toFixed(1))} lb`;
+    return `${signed(trimZeros(pounds.toFixed(1)))} ${unitLabel('lb')}`;
   }
-  return `${trimZeros((grams / 1000).toFixed(2))} kg`;
+  return `${signed(trimZeros((grams / 1000).toFixed(2)))} ${unitLabel('kg')}`;
 }
 
 /** Renders RPE from tenths: 85 becomes "8.5". */
@@ -98,17 +120,17 @@ export function bodyFat(basisPoints: number | null | undefined): string {
 /** Renders a rest interval as "2:30" or "90s". */
 export function rest(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return '—';
-  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 60) return `${seconds}${gap()}${unitLabel('s')}`;
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
-  return remainder === 0 ? `${minutes}m` : `${minutes}:${String(remainder).padStart(2, '0')}`;
+  return remainder === 0 ? `${minutes}${gap()}${unitLabel('min')}` : `${minutes}:${String(remainder).padStart(2, '0')}`;
 }
 
 /** A prescribed rep range: "6–8", or "8" when both bounds match. */
 export function repRange(min?: number | null, max?: number | null): string {
   if (min === null || min === undefined) return max ? `${max}` : '—';
   if (max === null || max === undefined || max === min) return `${min}`;
-  return `${min}–${max}`;
+  return ltr(`${min}–${max}`);
 }
 
 /** A time of day, as "09:00". */
@@ -119,17 +141,26 @@ export function clockTime(iso: string): string {
 
 /** A date a person reads: "Fri 1 May". */
 export function shortDate(iso: string): string {
-  const d = parseDay(iso);
-  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  return dateText(parseDay(iso), { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
-/** "3 days overdue", "due today", "due in 5 days". */
-export function dueLabel(dueDate: string | null | undefined, today = new Date()): string {
-  if (!dueDate) return '';
-  const days = Math.round((startOfDay(parseDay(dueDate)).getTime() - startOfDay(today).getTime()) / 86_400_000);
-  if (days < 0) return `${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} overdue`;
-  if (days === 0) return 'due today';
-  return `due in ${days} day${days === 1 ? '' : 's'}`;
+/**
+ * A date in the language on screen. Every date the app shows goes through
+ * here or `useT().date`: `toLocaleDateString(undefined, …)` speaks the phone's
+ * language, which is not always the app's.
+ */
+export function dateText(date: Date, style: Intl.DateTimeFormatOptions): string {
+  return date.toLocaleDateString(intlTag(), style);
+}
+
+/** The first and last times of a slot: "09:00–10:00", in that order in Arabic too. */
+export function timeRange(from: string, to: string): string {
+  return ltr(`${from}–${to}`);
+}
+
+/** Sets by reps, "3 × 10", which Arabic would otherwise turn round. */
+export function by(sets: string | number, reps: string | number): string {
+  return ltr(`${sets} × ${reps}`);
 }
 
 /**
@@ -227,7 +258,7 @@ export function latinDigits(text: string): string {
 /** Renders a circumference from millimetres: 825 becomes "82.5 cm". */
 export function centimetres(mm: number | null | undefined): string {
   if (mm === null || mm === undefined) return '—';
-  return `${trimZeros((mm / 10).toFixed(1))} cm`;
+  return `${trimZeros((mm / 10).toFixed(1))} ${unitLabel('cm')}`;
 }
 
 /** "82.5" cm becomes 825 millimetres. */
@@ -240,8 +271,8 @@ export function parseCentimetres(text: string): number | null {
 /** Renders a distance in metres: 5000 becomes "5 km", 400 becomes "400 m". */
 export function distance(metres: number | null | undefined): string {
   if (metres === null || metres === undefined) return '—';
-  if (metres >= 1000) return `${trimZeros((metres / 1000).toFixed(2))} km`;
-  return `${metres} m`;
+  if (metres >= 1000) return `${trimZeros((metres / 1000).toFixed(2))} ${unitLabel('km')}`;
+  return `${metres} ${unitLabel('m')}`;
 }
 
 /** "5" or "21.1" km becomes metres. */
@@ -297,8 +328,23 @@ export function parseNumber(text: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-function startOfDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+/** A negative figure keeps its minus in front in Arabic. */
+function signed(text: string): string {
+  return text.startsWith('-') ? ltr(text) : text;
+}
+
+/**
+ * A change with its sign: "+1.5 cm", "−3 cm". Only the figure is held
+ * together, so the unit still comes after it in Arabic.
+ */
+export function withSign(change: number, amount: string): string {
+  if (change === 0) return amount;
+  return amount.replace(/^[\d.,]+%?/, (figure) => ltr(`${change > 0 ? '+' : '−'}${figure}`));
+}
+
+/** "90s" is written closed up in English; an Arabic letter needs the space. */
+function gap(): string {
+  return activeLanguage().locale === 'ar' ? ' ' : '';
 }
 
 function trimZeros(s: string): string {

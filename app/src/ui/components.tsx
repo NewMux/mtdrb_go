@@ -20,10 +20,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 
+import { useT } from '@/i18n';
+import { activeLanguage, rightToLeft } from '@/i18n/active';
 import { Glass } from './glass';
 import { Icon, type IconName } from './icon';
 import {
-  makeStyles, radius, space, TAB_BAR_CLEARANCE, TOUCH, TOUCH_FLOOR, type as typography,
+  inputEnd, inputStart, makeStyles, radius, space, TAB_BAR_CLEARANCE, textEnd, TOUCH, TOUCH_FLOOR, type as typography,
   useTheme, wash, type Hue, type Palette, type TypeStyle,
 } from './theme';
 
@@ -65,6 +67,7 @@ export function T({
   selectable?: boolean;
 }) {
   const { c } = useTheme();
+  const { isRTL } = useT();
   return (
     <Text
       numberOfLines={lines}
@@ -72,15 +75,48 @@ export function T({
       style={[
         typography[variant],
         { color: toneColor(c, tone) },
+        isRTL ? arabicText : null,
         weight ? { fontWeight: weight } : null,
         align ? { textAlign: align } : null,
         style,
+        isRTL ? joinedLetters : null,
       ]}
     >
-      {children}
+      {isRTL ? arabicOrder(children) : children}
     </Text>
   );
 }
+
+/**
+ * A browser gives an empty field no direction, and sets the full stop of an
+ * Arabic placeholder at the wrong end. Once something is typed, that decides.
+ */
+export function emptyDirection(value: string): { dir?: 'rtl' } {
+  return Platform.OS === 'web' && value === '' && activeLanguage().locale === 'ar' ? { dir: 'rtl' } : {};
+}
+
+/** Words in a line, or a line in pieces, in the order an Arabic sentence runs. */
+function arabicOrder(children: React.ReactNode): React.ReactNode {
+  if (typeof children === 'string') return rightToLeft(children);
+  if (!Array.isArray(children)) return children;
+  const pieces = children.filter((x) => x !== null && x !== undefined && typeof x !== 'boolean');
+  if (!pieces.every((x) => typeof x === 'string' || typeof x === 'number')) return children;
+  return rightToLeft(pieces.join(''));
+}
+
+/**
+ * Arabic letters join, and spacing between them pulls the joins apart, so the
+ * tracking Apple sets for Latin does not apply.
+ */
+export const joinedLetters: TextStyle = { letterSpacing: 0 };
+
+/**
+ * Text with no alignment takes its side from its own first letter or from the
+ * phone's language, so a Latin name would sit at the wrong edge of an Arabic
+ * list. On a phone "left" is the start of the line, because React Native turns
+ * it round; a browser takes it at its word.
+ */
+const arabicText: TextStyle = { textAlign: Platform.OS === 'web' ? 'right' : 'left' };
 
 /* ────────────────────────────── layout ────────────────────────────── */
 
@@ -187,7 +223,7 @@ const usePageStyles = makeStyles((c) => ({
     paddingHorizontal: space.xl, paddingBottom: space.md, gap: space.md,
   },
   eyebrow: { marginBottom: 2, letterSpacing: 0.4 },
-  bar: { position: 'absolute', top: 0, left: 0, right: 0 },
+  bar: { position: 'absolute', top: 0, start: 0, end: 0 },
   barInner: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 }));
 
@@ -370,7 +406,7 @@ export function ListRow({
   const content = (pressed: boolean) => (
     <View style={[s.row, pressed && { backgroundColor: c.fill2 }]}>
       {lead ? <View style={s.lead}>{lead}</View> : null}
-      <View style={[s.main, !first && s.separator, !first && { marginLeft: 0 }]}>
+      <View style={[s.main, !first && s.separator, !first && { marginStart: 0 }]}>
         <View style={{ flex: 1, paddingVertical: subtitle ? 10 : 0 }}>
           <T variant="body" tone={destructive ? 'red' : titleTone ?? 'label'} lines={lines}>{title}</T>
           {subtitle ? <T variant="subhead" tone="label2" lines={2}>{subtitle}</T> : null}
@@ -396,14 +432,14 @@ export function ListRow({
 }
 
 const useRowStyles = makeStyles((c) => ({
-  row: { flexDirection: 'row', alignItems: 'stretch', paddingLeft: space.lg, minHeight: TOUCH + 4 },
-  lead: { justifyContent: 'center', marginRight: space.md },
+  row: { flexDirection: 'row', alignItems: 'stretch', paddingStart: space.lg, minHeight: TOUCH + 4 },
+  lead: { justifyContent: 'center', marginEnd: space.md },
   main: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm,
-    paddingRight: space.lg, minHeight: TOUCH + 4,
+    paddingEnd: space.lg, minHeight: TOUCH + 4,
   },
   separator: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.separator },
-  value: { maxWidth: '55%', textAlign: 'right' },
+  value: { maxWidth: '55%', textAlign: textEnd },
 }));
 
 /** A row holding a switch. */
@@ -484,7 +520,7 @@ export function Button({
     : (
       <HStack gap={6} justify="center">
         {icon ? <Icon name={icon} size={size === 'small' ? 14 : 17} color={fg} /> : null}
-        <Text style={[typography[text], { color: fg }]} numberOfLines={1}>{label}</Text>
+        <T variant={text} style={{ color: fg }} lines={1}>{label}</T>
       </HStack>
     );
 
@@ -548,7 +584,7 @@ export function IconButton({
         )}
       {badge ? (
         <View style={{
-          position: 'absolute', top: -2, right: -2, minWidth: 18, height: 18, borderRadius: 9,
+          position: 'absolute', top: -2, end: -2, minWidth: 18, height: 18, borderRadius: 9,
           backgroundColor: c.red, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4,
         }}>
           <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '700' }}>{badge > 99 ? '99+' : badge}</Text>
@@ -569,7 +605,7 @@ export function Tag({ label, hue = 'gray', icon, solid }: { label: string; hue?:
       backgroundColor: solid ? color : wash(color, 0.15),
     }}>
       {icon ? <Icon name={icon} size={11} color={solid ? '#FFF' : color} /> : null}
-      <Text style={[typography.caption, { color: solid ? '#FFF' : color, fontWeight: '600' }]}>{label}</Text>
+      <T variant="caption" weight="600" style={{ color: solid ? '#FFF' : color }}>{label}</T>
     </View>
   );
 }
@@ -579,7 +615,9 @@ const AVATAR_HUES: Hue[] = ['tint', 'indigo', 'purple', 'pink', 'orange', 'teal'
 /** Initials on a colour picked from the name, so a person keeps theirs. */
 export function Avatar({ name, size = 40 }: { name: string; size?: number }) {
   const { c } = useTheme();
-  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('') || '?';
+  // A zero-width non-joiner between them, or two Arabic letters run together
+  // into a word (ل and ا become لا). Latin letters do not notice it.
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('\u200C') || '?';
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
   const color = toneColor(c, AVATAR_HUES[Math.abs(hash) % AVATAR_HUES.length]!);
@@ -661,9 +699,9 @@ export function ChipBar<V extends string>({
               backgroundColor: on ? c.label : c.surface, opacity: pressed ? 0.7 : 1,
             })}
           >
-            <Text style={[typography.subhead, { color: on ? c.bg : c.label, fontWeight: '600' }]}>{o.label}</Text>
+            <T variant="subhead" weight="600" style={{ color: on ? c.bg : c.label }}>{o.label}</T>
             {o.count !== undefined ? (
-              <Text style={[typography.footnote, { color: on ? c.bg : c.label2, opacity: 0.8 }]}>{o.count}</Text>
+              <T variant="footnote" style={{ color: on ? c.bg : c.label2, opacity: 0.8 }}>{o.count}</T>
             ) : null}
           </Pressable>
         );
@@ -706,6 +744,7 @@ export function Field({
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
+        {...emptyDirection(value)}
         placeholderTextColor={c.label3}
         keyboardType={keyboardType}
         secureTextEntry={secure}
@@ -721,7 +760,7 @@ export function Field({
 
 /** A field inside a grouped list: label on the left, input filling the row. */
 export function FieldRow({
-  label, value, onChangeText, placeholder, keyboardType, autoCapitalize, first, secure, suffix, compact,
+  label, value, onChangeText, placeholder, keyboardType, autoCapitalize, first, secure, figures, suffix, compact,
 }: {
   label: string;
   value: string;
@@ -731,6 +770,12 @@ export function FieldRow({
   autoCapitalize?: 'none' | 'words' | 'sentences';
   first?: boolean;
   secure?: boolean;
+  /**
+   * A phone number, an IBAN: groups of figures that keep their order in
+   * Arabic. Android already does this for a phone keypad; iOS and a browser
+   * would set "+973 3300 0000" back to front.
+   */
+  figures?: boolean;
   suffix?: string;
   /** A label only as wide as its words: two fields side by side, or a long value. */
   compact?: boolean;
@@ -738,6 +783,7 @@ export function FieldRow({
   const s = useRowStyles();
   const f = useFieldStyles();
   const { c } = useTheme();
+  const { locale } = useT();
   return (
     <View style={s.row}>
       <View style={[s.main, !first && s.separator]}>
@@ -748,10 +794,11 @@ export function FieldRow({
         <T variant="body" style={[f.inlineLabel, compact && { minWidth: 0 }]}>{label}</T>
         <TextInput
           accessibilityLabel={label}
-          style={f.inline}
+          style={[f.inline, figures && { writingDirection: 'ltr', textAlign: locale === 'ar' ? 'left' : 'right' }]}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
+          {...emptyDirection(value)}
           placeholderTextColor={c.label3}
           keyboardType={keyboardType}
           autoCapitalize={autoCapitalize ?? 'sentences'}
@@ -798,19 +845,21 @@ export function NumberField({
 
 /** A search field in the iOS shape. */
 export function SearchField({
-  value, onChangeText, placeholder = 'Search', style,
+  value, onChangeText, placeholder, style,
 }: { value: string; onChangeText: (t: string) => void; placeholder?: string; style?: StyleProp<ViewStyle> }) {
   const { c } = useTheme();
+  const { t } = useT();
   const s = useFieldStyles();
+  const hint = placeholder ?? t('common.search');
   return (
     <View style={[s.search, style]}>
       <Icon name="search" size={16} color={c.label2} />
       <TextInput
-        accessibilityLabel={placeholder}
+        accessibilityLabel={hint}
         style={s.searchInput}
         value={value}
         onChangeText={onChangeText}
-        placeholder={placeholder}
+        placeholder={hint}
         placeholderTextColor={c.label2}
         autoCapitalize="none"
         autoCorrect={false}
@@ -818,7 +867,7 @@ export function SearchField({
         clearButtonMode="while-editing"
       />
       {value && Platform.OS !== 'ios' ? (
-        <Pressable accessibilityLabel="Clear search" onPress={() => onChangeText('')} hitSlop={8}>
+        <Pressable accessibilityLabel={t('common.clearSearch')} onPress={() => onChangeText('')} hitSlop={8}>
           <Icon name="closeCircle" size={16} color={c.label3} />
         </Pressable>
       ) : null}
@@ -844,6 +893,7 @@ export function Stepper({
   unit?: string;
 }) {
   const { c } = useTheme();
+  const { t } = useT();
   const s = useStepperStyles();
   const text = format ? format(value) : String(value);
   // Two of these share a phone's width, and "102.5" at full size does not fit
@@ -859,13 +909,13 @@ export function Stepper({
         {(unit ? `${label} · ${unit}` : label).toUpperCase()}
       </T>
       <HStack gap={0} justify="space-between" style={{ marginTop: 6 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Decrease ${label}`} onPress={() => set(value - step)} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('common.decrease', { label })} onPress={() => set(value - step)} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
           <Icon name="minus" size={18} color={c.label} />
         </Pressable>
         <View style={{ flex: 1 }} onLayout={(e) => setRoom(e.nativeEvent.layout.width)}>
           <T variant="metric" align="center" style={{ fontSize: size }} lines={1}>{text}</T>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Increase ${label}`} onPress={() => set(value + step)} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('common.increase', { label })} onPress={() => set(value + step)} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
           <Icon name="plus" size={18} color={c.label} />
         </Pressable>
       </HStack>
@@ -879,15 +929,15 @@ const useStepperStyles = makeStyles((c) => ({
 }));
 
 const useFieldStyles = makeStyles((c) => ({
-  label: { marginBottom: 6, marginLeft: 4 },
-  hint: { marginTop: 6, marginLeft: 4 },
+  label: { marginBottom: 6, marginStart: 4 },
+  hint: { marginTop: 6, marginStart: 4 },
   input: {
     minHeight: 50, borderRadius: radius.md, backgroundColor: c.surface,
-    color: c.label, paddingHorizontal: space.lg, ...typography.body,
+    color: c.label, paddingHorizontal: space.lg, ...typography.body, textAlign: inputStart,
   },
   multiline: { minHeight: 100, paddingTop: 14, textAlignVertical: 'top' },
   inlineLabel: { minWidth: 110, maxWidth: '60%', flexShrink: 0 },
-  inline: { flex: 1, minWidth: 0, color: c.label, ...typography.body, minHeight: TOUCH, textAlign: 'right' },
+  inline: { flex: 1, minWidth: 0, color: c.label, ...typography.body, minHeight: TOUCH, textAlign: inputEnd },
   number: {
     minHeight: TOUCH_FLOOR + 8, borderRadius: radius.md, backgroundColor: c.surface2,
     color: c.label, textAlign: 'center', ...typography.metric,
@@ -979,7 +1029,7 @@ export function ProgressBar({ value, hue = 'tint', height = 6 }: { value: number
 /** A hairline, inset like a list separator. */
 export function Divider({ inset = space.lg }: { inset?: number }) {
   const { c } = useTheme();
-  return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.separator, marginLeft: inset }} />;
+  return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.separator, marginStart: inset }} />;
 }
 
 /**

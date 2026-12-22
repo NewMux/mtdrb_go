@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import { useT } from '@/i18n';
 import { useApp } from '@/state/app';
 import { Body, Section, Segmented } from '@/ui/components';
+import { LanguageSection } from '@/ui/language';
 import { space } from '@/ui/theme';
 
 export default function PreferencesScreen() {
@@ -13,6 +14,7 @@ export default function PreferencesScreen() {
   const { t } = useT();
   return (
     <Body>
+      <LanguageSection />
       <Section title={t('syncScreen.theme')} footer={t('settings.deviceOnly')}>
         <View style={{ padding: space.lg }}>
           <Segmented

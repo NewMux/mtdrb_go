@@ -130,7 +130,7 @@ export default function EditClientScreen() {
     <Body keyboard>
       <Section title={t('editClient.details')}>
         <FieldRow first label={t('intake.contact.name')} value={form.fullName} onChangeText={(fullName) => set({ fullName })} autoCapitalize="words" placeholder={t('intake.contact.required')} />
-        <FieldRow label={t('intake.contact.phone')} value={form.phone} onChangeText={(phone) => set({ phone })} keyboardType="phone-pad" placeholder={t('intake.contact.phoneHint')} />
+        <FieldRow label={t('intake.contact.phone')} value={form.phone} onChangeText={(phone) => set({ phone })} keyboardType="phone-pad" figures placeholder={t('intake.contact.phoneHint')} />
         <FieldRow label={t('intake.contact.email')} value={form.email} onChangeText={(email) => set({ email })} keyboardType="email-address" autoCapitalize="none" placeholder={t('intake.contact.emailHint')} />
         <FieldRow label={t('intake.contact.birth')} value={form.birth} onChangeText={(b) => set({ birth: b })} keyboardType="numbers-and-punctuation" autoCapitalize="none" placeholder={t('intake.contact.birthHint')} />
       </Section>
@@ -139,7 +139,7 @@ export default function EditClientScreen() {
 
       <Section title={t('intake.contact.emergency')} footer={t('intake.contact.emergencyFooter')}>
         <FieldRow first label={t('intake.contact.emergencyName')} value={form.emergencyName} onChangeText={(emergencyName) => set({ emergencyName })} autoCapitalize="words" />
-        <FieldRow label={t('intake.contact.emergencyPhone')} value={form.emergencyPhone} onChangeText={(emergencyPhone) => set({ emergencyPhone })} keyboardType="phone-pad" />
+        <FieldRow label={t('intake.contact.emergencyPhone')} value={form.emergencyPhone} onChangeText={(emergencyPhone) => set({ emergencyPhone })} keyboardType="phone-pad" figures />
       </Section>
 
       <Section title={t('editClient.status')} plain footer={t('editClient.statusFooter')}>
