@@ -6,7 +6,9 @@
 //
 //	DATABASE_URL=postgres://coachpulse_app:…@…/coachpulse go run ./cmd/worker
 //
-// Jobs today: package expiry, a quarter past each practice's local midnight.
+// Jobs today, each in the practice's own time: package expiry at a quarter past
+// midnight, housekeeping at three, repeating invoices at six, and the purge of
+// practices deleted long enough ago.
 package main
 
 import (

@@ -164,6 +164,12 @@ func Decimal(minor int64, currency string) string {
 	return fmt.Sprintf("%s%d.%0*d", sign, minor/scale, exp, minor%scale)
 }
 
+// Percent prints a rate held in basis points: "5", "7.5".
+func Percent(basisPoints int) string {
+	s := fmt.Sprintf("%d.%02d", basisPoints/100, basisPoints%100)
+	return strings.TrimRight(strings.TrimRight(s, "0"), ".")
+}
+
 type jsonMoney struct {
 	Minor    int64  `json:"minor"`
 	Currency string `json:"currency"`

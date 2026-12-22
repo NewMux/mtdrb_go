@@ -21,6 +21,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/pagelang"
 	"github.com/NewMux/mtdrb_go/internal/platform/sharetoken"
 	"github.com/NewMux/mtdrb_go/internal/reports"
 )
@@ -274,20 +275,25 @@ func (s *Service) Revoke(ctx context.Context, tx pgx.Tx, linkID ids.ID) error {
 // Whatever the reason it does not open, the answer is the same 404: telling
 // expired from revoked from forged would confirm to a guesser that a token
 // once existed.
-func (s *Service) Open(ctx context.Context, pool *db.Pool, kind Kind, token string, dst any) error {
+//
+// The language returned is the client's as it is now, not as it was when the
+// link was made, so choosing one puts right the links already sent.
+func (s *Service) Open(ctx context.Context, pool *db.Pool, kind Kind, token string, dst any) (pagelang.Lang, error) {
 	var linkID, tenantID ids.ID
 	err := pool.Raw().QueryRow(ctx,
 		`SELECT share_link_id, tenant_id FROM share_link_lookup($1, $2, $3)`,
 		sharetoken.Hash(token), kind, s.clock.Now()).Scan(&linkID, &tenantID)
 	if err != nil {
 		if db.IsNoRows(err) {
-			return errs.NotFound("shared page")
+			return pagelang.English, errs.NotFound("shared page")
 		}
-		return errs.Internal(err, "resolve share token")
+		return pagelang.English, errs.Internal(err, "resolve share token")
 	}
-	return pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+	lang := pagelang.English
+	err = pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var body []byte
-		if err := tx.QueryRow(ctx, `SELECT s.payload`+openLink+` AND s.id = $1`, linkID).Scan(&body); err != nil {
+		var clientID ids.ID
+		if err := tx.QueryRow(ctx, `SELECT s.payload, s.client_id`+openLink+` AND s.id = $1`, linkID).Scan(&body, &clientID); err != nil {
 			if db.IsNoRows(err) {
 				return errs.NotFound("shared page")
 			}
@@ -296,8 +302,11 @@ func (s *Service) Open(ctx context.Context, pool *db.Pool, kind Kind, token stri
 		if err := json.Unmarshal(body, dst); err != nil {
 			return errs.Internal(err, "decode shared page")
 		}
-		return nil
+		var err error
+		lang, err = pagelang.ForClient(ctx, tx, clientID)
+		return err
 	})
+	return lang, err
 }
 
 func clientExists(ctx context.Context, tx pgx.Tx, clientID ids.ID) error {

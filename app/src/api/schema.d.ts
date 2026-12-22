@@ -1473,6 +1473,100 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings/calendar-feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the calendar is being shared
+         * @description Owner only. The address itself is never given again.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The feed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CalendarFeed"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        put?: never;
+        /**
+         * Make a new calendar address
+         * @description Owner only. Answers with the address once, and closes the one before
+         *     it. Clients' first names are left out unless asked for, and so is the
+         *     place when it is a client's home.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @default false */
+                        include_client_names?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The feed, with its `url` */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CalendarFeed"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        /** Stop sharing the calendar */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The feed, off */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CalendarFeed"];
+                    };
+                };
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/onboarded": {
         parameters: {
             query?: never;
@@ -3873,6 +3967,300 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/recurring-invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invoices that repeat */
+        get: {
+            parameters: {
+                query?: {
+                    client_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Soonest first; those that have ended last */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            recurring_invoices: components["schemas"]["RecurringInvoice"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Set an invoice to repeat
+         * @description At six in the practice's morning on each date the worker writes the
+         *     draft, or issues it when `auto_issue` is on. One that starts today, or
+         *     up to a week ago, is made at once. An older start only sets the
+         *     pattern: nothing is billed for the dates gone by.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RecurringInvoiceInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecurringInvoice"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recurring-invoices/{recurringID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recurringID: string;
+            };
+            cookie?: never;
+        };
+        /** One repeating invoice */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    recurringID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The repeating invoice */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecurringInvoice"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        /**
+         * Create or replace a repeating invoice
+         * @description Whole, and the last write wins. The client cannot be changed. A day
+         *     already billed is never billed again.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    recurringID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RecurringInvoiceInput"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecurringInvoice"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        post?: never;
+        /**
+         * Stop it for good
+         * @description The invoices it made stay.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    recurringID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recurring-invoices/{recurringID}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recurringID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    recurringID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Paused */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecurringInvoice"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recurring-invoices/{recurringID}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recurringID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start it again
+         * @description From the next date on; those missed while paused are not billed.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    recurringID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Running */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RecurringInvoice"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/receivables": {
         parameters: {
             query?: never;
@@ -4516,7 +4904,9 @@ export interface paths {
         /**
          * Every invoice issued in a period
          * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
-         *     the practice's own calendar dates. Void invoices are included, so the numbering has no gaps; drafts are not. Amounts are given as
+         *     the practice's own calendar dates. Void invoices are included, so the numbering has no gaps; drafts are not. An invoice with VAT has its
+         *     net, rate, VAT and the VAT number printed on it; others leave those
+         *     cells empty. Amounts are given as
          *     a decimal in the currency's precision and again in minor units; a
          *     correction is its own negative row on the date of what it corrects.
          */
@@ -4685,6 +5075,61 @@ export interface paths {
                     };
                     content: {
                         "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who might be leaving, and how the practice is doing
+         * @description Everything is worked out when asked for and nothing is stored. Money is
+         *     the ledger's: a client's revenue is what was recognised on their own
+         *     journal entries, and the parts add up to the profit and loss total.
+         *
+         *     A client is at risk when they are active and have not trained for
+         *     `inactive_after_days` with nothing booked; or attended a third fewer
+         *     sessions or worse in the last four weeks than in the four before (three
+         *     or more); or hold a pack ending within 14 days; or are at or under the
+         *     practice's low-balance threshold having bought a pack before.
+         *
+         *     Retention is the share of clients who trained in one month and again in
+         *     the next, over the finished months of the period. "Trained" is a
+         *     session attended or a workout logged.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Calendar months */
+                    months?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The insights */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Insights"];
                     };
                 };
                 400: components["responses"]["BadRequest"];
@@ -5953,6 +6398,65 @@ export interface paths {
                     };
                 };
                 /** @description No such link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/calendar/{token}.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The practice's calendar, for a calendar app to subscribe to
+         * @description RFC 5545, one VEVENT per session from 30 days ago to 180 days ahead;
+         *     cancelled ones are kept as `STATUS:CANCELLED`. Read-only. Answers 304
+         *     to a matching `If-None-Match`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The calendar */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/calendar": string;
+                    };
+                };
+                /** @description Unchanged */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such address */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -7555,6 +8059,7 @@ export interface components {
             overdue_invoice?: boolean;
             inactive_client?: boolean;
             programme_ending?: boolean;
+            /** @description Days without training before a client counts as inactive; 0 means 21 */
             inactive_after_days?: number;
         };
         Settings: {
@@ -7764,10 +8269,15 @@ export interface components {
          *     takes `injury_id`, `status` and an optional `resolved_on` (default:
          *     the day of `queued_at`).
          *
+         *     recurring_invoice.save carries a whole repeating invoice
+         *     (`RecurringInvoiceInput`) with its device-minted `id`, as
+         *     PUT /v1/recurring-invoices/{recurringID}. recurring_invoice.pause
+         *     takes `id` and `paused`; recurring_invoice.delete takes `id`.
+         *
          *     client.create takes the device-minted `id`, `full_name` and any of
          *     `email`, `phone`, `date_of_birth`, `status`, `emergency_contact_name`,
          *     `emergency_contact_phone`, `allow_overdraft`, `default_rate_minor`,
-         *     `notes` and `tag_ids`. Medical notes never travel through sync
+         *     `notes`, `language` and `tag_ids`. Medical notes never travel through sync
          *     (ADR 0003). client.update takes `client_id` and only the fields that
          *     changed, as PATCH /v1/clients/{clientID} does: a field left out is left
          *     alone and `null` clears it, except that `null` for `full_name`,
@@ -7806,7 +8316,7 @@ export interface components {
          *     `client_id` and the whole set of `tag_ids`.
          * @enum {string}
          */
-        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.delete_set" | "workout.swap_exercise" | "workout.note_exercise" | "workout.complete" | "payment.record" | "payment.reverse" | "expense.record" | "expense.void" | "client.create" | "client.update" | "biometrics.record" | "biometrics.delete" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "session_type.save" | "session_type.archive" | "payment_method.save" | "payment_method.archive" | "program.save" | "program.assign";
+        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.delete_set" | "workout.swap_exercise" | "workout.note_exercise" | "workout.complete" | "payment.record" | "payment.reverse" | "expense.record" | "expense.void" | "recurring_invoice.save" | "recurring_invoice.pause" | "recurring_invoice.delete" | "client.create" | "client.update" | "biometrics.record" | "biometrics.delete" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "session_type.save" | "session_type.archive" | "payment_method.save" | "payment_method.archive" | "program.save" | "program.assign";
         PushResult: {
             applied?: number;
             /**
@@ -7833,6 +8343,12 @@ export interface components {
         };
         /** @enum {string} */
         ClientStatus: "lead" | "active" | "paused" | "archived";
+        /**
+         * @description What the client reads: the invoice, recap and report pages opened from
+         *     a link are in it. Null follows the practice.
+         * @enum {string|null}
+         */
+        ClientLanguage: "en" | "ar" | null;
         Client: {
             /** Format: uuid */
             id?: string;
@@ -7849,6 +8365,7 @@ export interface components {
             allow_overdraft?: boolean | null;
             default_rate_minor?: number | null;
             notes?: string;
+            language?: components["schemas"]["ClientLanguage"];
             tags?: components["schemas"]["Tag"][];
             /** Format: int64 */
             server_seq?: number;
@@ -7866,6 +8383,7 @@ export interface components {
             allow_overdraft?: boolean | null;
             default_rate_minor?: number | null;
             notes?: string;
+            language?: components["schemas"]["ClientLanguage"];
             tag_ids?: string[];
         };
         Tag: {
@@ -8293,6 +8811,186 @@ export interface components {
         };
         /** @enum {string} */
         InvoiceStatus: "draft" | "issued" | "partially_paid" | "settled" | "void";
+        /**
+         * Format: int64
+         * @description The amount without VAT. Present, with the VAT, only on an invoice
+         *     issued while the practice was registered for VAT. Prices include VAT,
+         *     so each line's VAT is its amount x rate / (1 + rate), rounded half up
+         *     to the minor unit, and the invoice's is the sum of its lines'.
+         */
+        InvoiceNet: number;
+        RecurringLine: {
+            /** @enum {string} */
+            kind: "package" | "service";
+            description: string;
+            quantity: number;
+            /** Format: int64 */
+            unit_price_minor: number;
+            package_credits?: number;
+            /** @description Counted from the day each invoice is made */
+            credits_expire_days?: number;
+        };
+        RecurringInvoiceInput: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            client_id: string;
+            lines: components["schemas"]["RecurringLine"][];
+            notes?: string;
+            /** @enum {string} */
+            cadence: "weekly" | "monthly";
+            /** @default 1 */
+            every: number;
+            /**
+             * Format: date
+             * @description The first date, which sets the day of every later one. The 31st is the last day of a shorter month.
+             */
+            starts_on: string;
+            /** Format: date */
+            ends_on?: string | null;
+            /**
+             * @description Issue it
+             * @default false
+             */
+            auto_issue: boolean;
+            /** @description Null is due when it is issued */
+            due_days?: number | null;
+            /** Format: uuid */
+            payment_method_id?: string | null;
+        };
+        RecurringInvoice: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            client_id: string;
+            currency: string;
+            lines: components["schemas"]["RecurringLine"][];
+            /** Format: int64 */
+            total_minor: number;
+            notes: string;
+            /** @enum {string} */
+            cadence: "weekly" | "monthly";
+            every: number;
+            /** Format: date */
+            starts_on: string;
+            /** Format: date */
+            ends_on: string | null;
+            /**
+             * Format: date
+             * @description Null when there are no more to come
+             */
+            next_run_on: string | null;
+            /** Format: date */
+            last_run_on: string | null;
+            auto_issue: boolean;
+            due_days: number | null;
+            /** Format: uuid */
+            payment_method_id: string | null;
+            /** Format: date-time */
+            paused_at: string | null;
+            /**
+             * @description Why the last date did not go as planned: the client was not active,
+             *     so it was paused; the practice's plan had lapsed, so it was not
+             *     billed; or it could not be issued, so the draft is waiting.
+             * @enum {string|null}
+             */
+            problem: "client_inactive" | "plan_lapsed" | "left_as_draft" | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: int64 */
+            server_seq: number;
+        };
+        CalendarFeed: {
+            active: boolean;
+            include_client_names: boolean;
+            /** Format: date-time */
+            created_at: string | null;
+            /**
+             * Format: uri
+             * @description Only in the answer to making it
+             */
+            url?: string;
+        };
+        AtRiskClient: {
+            /** Format: uuid */
+            client_id: string;
+            client_name: string;
+            reasons: {
+                /** @enum {string} */
+                kind: "inactive" | "falling_attendance" | "pack_expiring" | "low_credits";
+                /** @description Since they last trained, or until the pack ends */
+                days?: number;
+                credits?: number;
+                /** @description Sessions attended in the last four weeks */
+                recent?: number;
+                /** @description And in the four before them */
+                previous?: number;
+            }[];
+        };
+        Insights: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            currency: string;
+            inactive_after_days: number;
+            at_risk: components["schemas"]["AtRiskClient"][];
+            months: {
+                /** Format: date */
+                month: string;
+                /** @description Trained at least once in it */
+                clients: number;
+                /** @description Of those */
+                returned: number;
+                /** @description Trained the month before */
+                previous: number;
+            }[];
+            retention: {
+                /** @description 0 to 1 */
+                rate: number | null;
+                returned: number;
+                of: number;
+            };
+            /** @description First to last day trained. Clients still training count as far as they have got. */
+            lifetime: {
+                average_days: number | null;
+                clients: number;
+            };
+            attendance: {
+                completed: number;
+                no_shows: number;
+                late_cancels: number;
+                no_show_rate: number | null;
+                late_cancel_rate: number | null;
+            };
+            /** @description Busiest first, on the practice's own clock */
+            busiest_hours: {
+                /** @description 0 is Sunday */
+                weekday: number;
+                hour: number;
+                sessions: number;
+            }[];
+            revenue: {
+                /** Format: int64 */
+                total_minor: number;
+                /**
+                 * Format: int64
+                 * @description Revenue no client's record explains
+                 */
+                unattributed_minor: number;
+                /** Format: int64 */
+                per_client_minor: number | null;
+                clients: {
+                    /** Format: uuid */
+                    client_id: string;
+                    client_name: string;
+                    /** Format: int64 */
+                    revenue_minor: number;
+                }[];
+            };
+        };
         Invoice: {
             /** Format: uuid */
             id?: string;
@@ -8303,8 +9001,26 @@ export interface components {
             number?: string | null;
             status?: components["schemas"]["InvoiceStatus"];
             currency?: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description What the client pays
+             */
             total_minor?: number;
+            net_minor?: components["schemas"]["InvoiceNet"];
+            /**
+             * Format: int64
+             * @description Held for the tax authority; never counted as revenue
+             */
+            vat_minor?: number;
+            /** @description The rate in basis points as it stood at issue */
+            vat_rate_bp?: number;
+            /** @description The practice's VAT number as it stood at issue */
+            vat_number?: string;
+            /**
+             * Format: uuid
+             * @description The repeating invoice that made it
+             */
+            recurring_invoice_id?: string;
             /** Format: int64 */
             paid_minor?: number;
             /** Format: int64 */
@@ -8361,6 +9077,9 @@ export interface components {
             unit_price_minor?: number;
             /** Format: int64 */
             amount_minor?: number;
+            net_minor?: components["schemas"]["InvoiceNet"];
+            /** Format: int64 */
+            vat_minor?: number;
             package_credits?: number | null;
             /** Format: date */
             credits_expire_on?: string | null;
@@ -8687,6 +9406,11 @@ export interface components {
             currency?: string;
             /** Format: int64 */
             total_minor?: number;
+            net_minor?: components["schemas"]["InvoiceNet"];
+            /** Format: int64 */
+            vat_minor?: number;
+            vat_rate_bp?: number;
+            vat_number?: string;
             /** Format: int64 */
             paid_minor?: number;
             /** Format: int64 */
@@ -8704,6 +9428,9 @@ export interface components {
                 unit_price_minor?: number;
                 /** Format: int64 */
                 amount_minor?: number;
+                net_minor?: components["schemas"]["InvoiceNet"];
+                /** Format: int64 */
+                vat_minor?: number;
             }[];
             payment_instructions?: {
                 /** @description The invoice number */

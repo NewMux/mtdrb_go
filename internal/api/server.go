@@ -20,6 +20,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/expenses"
 	"github.com/NewMux/mtdrb_go/internal/exports"
 	"github.com/NewMux/mtdrb_go/internal/httpx"
+	"github.com/NewMux/mtdrb_go/internal/insights"
 	"github.com/NewMux/mtdrb_go/internal/legal"
 	"github.com/NewMux/mtdrb_go/internal/media"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
@@ -57,6 +58,7 @@ type Deps struct {
 	Settings     *settings.Handler
 	Catalog      *catalog.Handler
 	Subscription *subscription.Handler
+	Insights     *insights.Handler
 	Shares       *shares.Handler
 	Erasure      *erasure.Handler
 	// TokenIssuer is used by the authentication middleware.
@@ -110,6 +112,7 @@ func (s *Server) routes(deps Deps) chi.Router {
 		public.Use(httpx.RateLimit(ratelimit.New(20, 3*time.Second, nil)))
 		public.Mount("/invoices", deps.Billing.PublicRoutes())
 		deps.Shares.RegisterPublic(public)
+		deps.Scheduling.RegisterPublicFeed(public)
 	})
 
 	// The privacy policy and terms, at the stable URLs the store listings
@@ -136,6 +139,9 @@ func (s *Server) routes(deps Deps) chi.Router {
 				trainer.Use(httpx.RequireTrainer)
 				trainer.Mount("/settings", deps.Settings.Routes())
 				trainer.Mount("/subscription", deps.Subscription.Routes())
+				// Read by a calendar, and closed by whoever wants it closed: both
+				// must outlast a plan.
+				deps.Scheduling.RegisterFeed(trainer)
 				deps.Shares.RegisterRevoke(trainer)
 				deps.Media.RegisterLogo(trainer)
 				deps.Erasure.Register(trainer)
@@ -175,6 +181,7 @@ func (s *Server) routes(deps Deps) chi.Router {
 					trainer.Group(func(m chi.Router) {
 						m.Use(httpx.Idempotent(s.pool))
 						m.Mount("/invoices", deps.Billing.InvoiceRoutes())
+						m.Mount("/recurring-invoices", deps.Billing.RecurringRoutes())
 						m.Mount("/payment-methods", deps.Billing.PaymentMethodRoutes())
 						m.Mount("/locations", deps.Catalog.LocationRoutes())
 						m.Mount("/package-offers", deps.Catalog.OfferRoutes())
@@ -193,6 +200,7 @@ func (s *Server) routes(deps Deps) chi.Router {
 					// Trainer-only: it carries revenue and receivables, which a
 					// portal client must never see.
 					trainer.Mount("/dashboard", deps.Dashboard.Routes())
+					trainer.Mount("/insights", deps.Insights.Routes())
 				})
 
 				// Reachable by portal clients too: logging your own sets is the

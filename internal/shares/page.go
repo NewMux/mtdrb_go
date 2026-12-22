@@ -15,6 +15,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/logger"
+	"github.com/NewMux/mtdrb_go/internal/platform/pagelang"
 )
 
 // These are the pages a client opens from a WhatsApp message: on a phone, with
@@ -25,29 +26,24 @@ import (
 // Like the invoice, the layout lives in HTML so that a PDF, when that ships,
 // is rendered from the same source (ADR 0006).
 
+// printer puts figures into a page's language.
+type printer struct{ pagelang.Lang }
+
 // load prints grams in the page's units, as the app does.
-func load(grams int64, u Units) string {
+func (p printer) load(grams int64, u Units) string {
 	if u == Pounds {
-		return trimZeros(strconv.FormatFloat(float64(grams)/453.59237, 'f', 1, 64)) + " lb"
+		return trimZeros(strconv.FormatFloat(float64(grams)/453.59237, 'f', 1, 64)) + " " + p.Unit("lb")
 	}
-	return trimZeros(strconv.FormatFloat(float64(grams)/1000, 'f', 2, 64)) + " kg"
+	return trimZeros(strconv.FormatFloat(float64(grams)/1000, 'f', 2, 64)) + " " + p.Unit("kg")
 }
 
 // volume prints a total to the whole unit: nobody compares tonnes by the gram.
-func volume(grams int64, u Units) string {
+func (p printer) volume(grams int64, u Units) string {
 	per := 1000.0
 	if u == Pounds {
 		per = 453.59237
 	}
-	return thousands(int64(math.Round(float64(grams)/per))) + " " + string(u)
-}
-
-func thousands(n int64) string {
-	s := strconv.FormatInt(n, 10)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	return s
+	return p.Thousands(int64(math.Round(float64(grams)/per))) + " " + p.Unit(string(u))
 }
 
 func trimZeros(s string) string {
@@ -61,8 +57,15 @@ func percentOf(basisPoints float64) string {
 	return trimZeros(strconv.FormatFloat(basisPoints/100, 'f', 1, 64)) + "%"
 }
 
-func centimetres(mm float64) string {
-	return trimZeros(strconv.FormatFloat(mm/10, 'f', 1, 64)) + " cm"
+func (p printer) centimetres(mm float64) string {
+	return trimZeros(strconv.FormatFloat(mm/10, 'f', 1, 64)) + " " + p.Unit("cm")
+}
+
+func (p printer) distance(metres int32) string {
+	if metres >= 1000 {
+		return trimZeros(strconv.FormatFloat(float64(metres)/1000, 'f', 2, 64)) + " " + p.Unit("km")
+	}
+	return strconv.Itoa(int(metres)) + " " + p.Unit("m")
 }
 
 func duration(seconds float64) string {
@@ -73,29 +76,22 @@ func duration(seconds float64) string {
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
-func count(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return thousands(int64(n)) + " " + many
-}
-
 // value prints a goal's number in its own measure.
-func (g ReportGoal) value(v *float64, u Units) string {
+func (p printer) value(g ReportGoal, v *float64, u Units) string {
 	if v == nil {
 		return ""
 	}
 	switch g.Metric {
 	case "body_weight", "lift_1rm":
-		return load(int64(*v), u)
+		return p.load(int64(*v), u)
 	case "body_fat":
 		return percentOf(*v)
 	case "circumference":
-		return centimetres(*v)
+		return p.centimetres(*v)
 	case "distance_time":
 		return duration(*v)
 	case "sessions_per_week":
-		return trimZeros(strconv.FormatFloat(*v, 'f', 1, 64)) + " a week"
+		return p.T("%s a week", trimZeros(strconv.FormatFloat(*v, 'f', 1, 64)))
 	default:
 		s := strconv.FormatInt(int64(*v), 10)
 		if g.CustomUnit != "" {
@@ -105,31 +101,31 @@ func (g ReportGoal) value(v *float64, u Units) string {
 	}
 }
 
-func (m Measurement) print(v int32, u Units) string {
+func (p printer) measured(m Measurement, v int32, u Units) string {
 	switch m.Metric {
 	case "body_weight":
-		return load(int64(v), u)
+		return p.load(int64(v), u)
 	case "body_fat":
 		return percentOf(float64(v))
 	default:
-		return centimetres(float64(v))
+		return p.centimetres(float64(v))
 	}
 }
 
 // change is how far a measure moved, signed. It is not coloured good or bad:
 // the page does not know which way this client is trying to go.
-func (m Measurement) change(u Units) string {
+func (p printer) change(m Measurement, u Units) string {
 	if m.From == nil {
 		return ""
 	}
 	d := m.To - *m.From
 	switch {
 	case d > 0:
-		return "+" + m.print(d, u)
+		return p.Signed(true, p.measured(m, d, u))
 	case d < 0:
-		return "−" + m.print(-d, u)
+		return p.Signed(false, p.measured(m, -d, u))
 	default:
-		return "no change"
+		return p.T("no change")
 	}
 }
 
@@ -137,81 +133,67 @@ var siteNames = map[string]string{"waist": "Waist", "hips": "Hips", "chest": "Ch
 
 // siteName writes a trainer's own site as they named it. It is stored in lower
 // case, so it gets its capital back.
-func siteName(site string) string {
+func (p printer) siteName(site string) string {
 	if name, known := siteNames[site]; known {
-		return name
+		return p.T(name)
 	}
 	first, size := utf8.DecodeRuneInString(site)
 	return string(unicode.ToUpper(first)) + site[size:]
 }
 
-func (m Measurement) name() string {
+func (p printer) measureName(m Measurement) string {
 	switch {
 	case m.Metric == "body_weight":
-		return "Body weight"
+		return p.T("Body weight")
 	case m.Metric == "body_fat":
-		return "Body fat"
+		return p.T("Body fat")
 	case m.Site != nil:
-		return siteName(*m.Site)
+		return p.siteName(*m.Site)
 	default:
 		return ""
 	}
 }
 
-// print writes one working set, load first: lifters read "3 × 100 kg" as three
+// set writes one working set, load first: lifters read "3 × 100 kg" as three
 // sets.
-func (s RecapSet) print(u Units) string {
+func (p printer) set(s RecapSet, u Units) string {
 	switch {
 	case s.Reps == nil && s.LoadGrams == nil:
-		return "done"
+		return p.T("done")
 	case s.LoadGrams == nil || *s.LoadGrams == 0:
 		if s.Reps == nil {
-			return "done"
+			return p.T("done")
 		}
-		return count(int(*s.Reps), "rep", "reps")
+		return p.Count(int(*s.Reps), "reps")
 	case s.Reps == nil:
-		return load(int64(*s.LoadGrams), u)
+		return p.load(int64(*s.LoadGrams), u)
 	default:
-		return fmt.Sprintf("%s × %d", load(int64(*s.LoadGrams), u), *s.Reps)
+		return fmt.Sprintf("%s × %d", p.load(int64(*s.LoadGrams), u), *s.Reps)
 	}
 }
 
-func day(d any) string {
-	switch v := d.(type) {
-	case dates.Date:
-		return v.Time().Format("2 January 2006")
-	case *dates.Date:
-		if v != nil {
-			return v.Time().Format("2 January 2006")
-		}
+var pages = pagelang.Parse("pages", pageSource, func(l pagelang.Lang) template.FuncMap {
+	p := printer{l}
+	return template.FuncMap{
+		"load":        p.load,
+		"number":      func(i int) int { return i + 1 },
+		"volume":      p.volume,
+		"count":       p.Count,
+		"month":       func(d dates.Date) string { return p.Month(d.Time()) },
+		"goalTitle":   p.title,
+		"goalValue":   p.value,
+		"distance":    func(metres *int32) string { return p.distance(*metres) },
+		"shipped":     p.Shipped,
+		"siteName":    func(s *string) string { return p.siteName(*s) },
+		"measureName": p.measureName,
+		"measured":    p.measured,
+		"change":      p.change,
+		"full":        func(percent *int) bool { return *percent == 100 },
+		"set":         p.set,
 	}
-	return ""
-}
+})
 
-var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
-	"load":      load,
-	"number":    func(i int) int { return i + 1 },
-	"volume":    volume,
-	"count":     count,
-	"day":       day,
-	"month":     func(d dates.Date) string { return d.Time().Format("January 2006") },
-	"goalValue": func(g ReportGoal, v *float64, u Units) string { return g.value(v, u) },
-	"distance": func(metres *int32) string {
-		if metres == nil {
-			return ""
-		}
-		if *metres >= 1000 {
-			return trimZeros(strconv.FormatFloat(float64(*metres)/1000, 'f', 2, 64)) + " km"
-		}
-		return strconv.Itoa(int(*metres)) + " m"
-	},
-	"siteName":    func(s *string) string { return siteName(*s) },
-	"measureName": func(m Measurement) string { return m.name() },
-	"measured":    func(m Measurement, v int32, u Units) string { return m.print(v, u) },
-	"change":      func(m Measurement, u Units) string { return m.change(u) },
-	"full":        func(percent *int) bool { return *percent == 100 },
-	"set":         func(s RecapSet, u Units) string { return s.print(u) },
-}).Parse(`
+const pageSource = `
 {{define "head"}}<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Someone's training record must not end up in a search index or a cache. -->
@@ -226,6 +208,8 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
     :root { --bg:#0f1115; --card:#1a1d24; --ink:#e9ecf1; --muted:#a3acba; --line:#2b303b;
             --accent:#6cb0ff; --good:#5fd49a; --gold:#ffcf66; --track:#2b303b; }
   }
+  /* Arabic letters join; space between them breaks the words. */
+  :root[dir=rtl] * { letter-spacing:0; }
   * { box-sizing:border-box; }
   body { margin:0; padding:24px 16px 40px; background:var(--bg); color:var(--ink);
          font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
@@ -267,13 +251,13 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 
 {{define "records"}}{{if .Records}}
   <section>
-    <h2>New personal records</h2>
+    <h2>{{t "New personal records"}}</h2>
     <div class="card list">
       {{range .Records}}
       <div class="row pair">
         <div>
-          <h3 dir="auto">{{.Exercise}}</h3>
-          <p class="muted">Estimated max {{load .E1RMGrams $.Units}}, up from {{load .PreviousE1RMGrams $.Units}}</p>
+          <h3 dir="auto">{{shipped .Exercise}}</h3>
+          <p class="muted">{{t "Estimated max %s, up from %s" (load .E1RMGrams $.Units) (load .PreviousE1RMGrams $.Units)}}</p>
         </div>
         <span class="pr">{{load .LoadGrams $.Units}} × {{.Reps}}</span>
       </div>
@@ -287,39 +271,39 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 {{end}}{{end}}
 
 {{define "footer"}}
-  <footer class="muted">Questions? Reply to <bdi>{{.BusinessName}}</bdi> directly.</footer>
+  <footer class="muted">{{say "Questions? Reply to %s directly." .BusinessName}}</footer>
 {{end}}
 
 {{define "recap"}}<!DOCTYPE html>
-<html lang="en">
+<html lang="{{lang}}" dir="{{dir}}">
 <head>{{template "head"}}
 <!-- What a chat app previews: who it is from, never whose training it is. -->
-<title>Workout recap — {{.BusinessName}}</title>
-<meta property="og:title" content="Workout recap from {{.BusinessName}}">
+<title>{{t "Workout recap — %s" .BusinessName}}</title>
+<meta property="og:title" content="{{t "Workout recap from %s" .BusinessName}}">
 </head>
 <body>
 <main>
   <header>
     <p class="by" dir="auto">{{.BusinessName}}</p>
-    <h1>{{if .ClientFirstName}}Nice work, <bdi>{{.ClientFirstName}}</bdi>{{else}}Nice work{{end}}</h1>
-    <p class="muted">Workout on {{day .PerformedOn}}</p>
+    <h1>{{if .ClientFirstName}}{{say "Nice work, %s" .ClientFirstName}}{{else}}{{t "Nice work"}}{{end}}</h1>
+    <p class="muted">{{t "Workout on %s" (day .PerformedOn)}}</p>
   </header>
   {{template "message" .}}
   <div class="stats">
-    <div class="card"><b>{{.Sets}}</b><span class="muted">{{if eq .Sets 1}}set{{else}}sets{{end}}</span></div>
-    {{if .VolumeGrams}}<div class="card"><b>{{volume .VolumeGrams .Units}}</b><span class="muted">lifted</span></div>{{end}}
-    {{with .DurationMinutes}}<div class="card"><b>{{.}} min</b><span class="muted">training</span></div>{{end}}
+    <div class="card"><b>{{.Sets}}</b><span class="muted">{{if eq .Sets 1}}{{t "set"}}{{else}}{{t "sets"}}{{end}}</span></div>
+    {{if .VolumeGrams}}<div class="card"><b>{{volume .VolumeGrams .Units}}</b><span class="muted">{{t "lifted"}}</span></div>{{end}}
+    {{with .DurationMinutes}}<div class="card"><b>{{count . "minutes"}}</b><span class="muted">{{t "training"}}</span></div>{{end}}
   </div>
   {{template "records" .}}
   <section>
-    <h2>Exercises</h2>
+    <h2>{{t "Exercises"}}</h2>
     <div class="card list">
       {{range .Exercises}}
       <div class="row">
-        <h3 dir="auto">{{.Name}}</h3>
+        <h3 dir="auto">{{shipped .Name}}</h3>
         {{with .Note}}<p class="note words" dir="auto">{{.}}</p>{{end}}
         <ol>
-          {{range $i, $s := .Sets}}<li><span class="n">Set {{number $i}}</span>{{set $s $.Units}}
+          {{range $i, $s := .Sets}}<li><span class="n">{{t "Set %d" (number $i)}}</span>{{set $s $.Units}}
             {{with $s.Note}}<p class="note words" dir="auto">{{.}}</p>{{end}}</li>
           {{end}}
         </ol>
@@ -333,48 +317,48 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 </html>{{end}}
 
 {{define "report"}}<!DOCTYPE html>
-<html lang="en">
+<html lang="{{lang}}" dir="{{dir}}">
 <head>{{template "head"}}
-<title>Progress report — {{.BusinessName}}</title>
-<meta property="og:title" content="Progress report from {{.BusinessName}}">
+<title>{{t "Progress report — %s" .BusinessName}}</title>
+<meta property="og:title" content="{{t "Progress report from %s" .BusinessName}}">
 </head>
 <body>
 <main>
   <header>
     <p class="by" dir="auto">{{.BusinessName}}</p>
-    <h1>{{if .ClientFirstName}}<bdi>{{.ClientFirstName}}</bdi>’s {{end}}{{month .From}}</h1>
-    <p class="muted">{{if .Complete}}Your month in training{{else}}Your month so far, up to {{day .To}}{{end}}</p>
+    <h1>{{if .ClientFirstName}}{{say "%s’s %s" .ClientFirstName (month .From)}}{{else}}{{month .From}}{{end}}</h1>
+    <p class="muted">{{if .Complete}}{{t "Your month in training"}}{{else}}{{t "Your month so far, up to %s" (day .To)}}{{end}}</p>
   </header>
   {{template "message" .}}
   <div class="stats">
     {{if .Attendance.Counted}}
-    <div class="card"><b>{{.Attendance.Attended}} of {{.Attendance.Counted}}</b><span class="muted">sessions attended</span></div>
+    <div class="card"><b>{{t "%d of %d" .Attendance.Attended .Attendance.Counted}}</b><span class="muted">{{t "sessions attended"}}</span></div>
     {{end}}
-    <div class="card"><b>{{.Training.Workouts}}</b><span class="muted">{{if eq .Training.Workouts 1}}workout{{else}}workouts{{end}}</span></div>
+    <div class="card"><b>{{.Training.Workouts}}</b><span class="muted">{{if eq .Training.Workouts 1}}{{t "workout"}}{{else}}{{t "workouts"}}{{end}}</span></div>
     {{if .Training.VolumeGrams}}
-    <div class="card"><b>{{volume .Training.VolumeGrams .Units}}</b><span class="muted">lifted in {{count .Training.Sets "set" "sets"}}</span></div>
+    <div class="card"><b>{{volume .Training.VolumeGrams .Units}}</b><span class="muted">{{t "lifted in %s" (count .Training.Sets "sets")}}</span></div>
     {{end}}
   </div>
   {{template "records" .}}
   {{if .Goals}}
   <section>
-    <h2>Goals</h2>
+    <h2>{{t "Goals"}}</h2>
     <div class="card list">
       {{range .Goals}}
       <div class="row">
         <div class="pair">
-          <h3 dir="auto">{{.Title}}</h3>
-          {{if .AchievedOn}}<span class="up">Achieved</span>{{else if .Percent}}<span>{{.Percent}}%</span>{{end}}
+          <h3 dir="auto">{{goalTitle .}}</h3>
+          {{if .AchievedOn}}<span class="up">{{t "Achieved"}}</span>{{else if .Percent}}<span>{{.Percent}}%</span>{{end}}
         </div>
         {{with .Percent}}<div class="bar{{if full .}} done{{end}}" aria-hidden="true"><i style="width:{{.}}%"></i></div>{{end}}
         <p class="muted">
-          {{- with .Exercise}}<bdi>{{.}}</bdi>, estimated max · {{end -}}
+          {{- with .Exercise}}{{say "%s, estimated max" (shipped .)}} · {{end -}}
           {{- with .DistanceMetres}}{{distance .}} · {{end -}}
-          {{- with .Site}}{{siteName .}} · {{end -}}
-          {{- if .Current}}Now {{goalValue . .Current $.Units}}{{else}}Not measured yet{{end -}}
-          {{- if .Start}} · started at {{goalValue . .Start $.Units}}{{end -}}
-          {{- if .Target}} · target {{goalValue . .Target $.Units}}{{end -}}
-          {{- if .AchievedOn}} · achieved {{day .AchievedOn}}{{else if .TargetDate}} by {{day .TargetDate}}{{end -}}
+          {{- with .Site}}<bdi>{{siteName .}}</bdi> · {{end -}}
+          {{- if .Current}}{{t "Now %s" (goalValue . .Current $.Units)}}{{else}}{{t "Not measured yet"}}{{end -}}
+          {{- if .Start}} · {{t "started at %s" (goalValue . .Start $.Units)}}{{end -}}
+          {{- if .Target}} · {{t "target %s" (goalValue . .Target $.Units)}}{{end -}}
+          {{- if .AchievedOn}} · {{t "achieved %s" (day .AchievedOn)}}{{else if .TargetDate}} {{t "by %s" (day .TargetDate)}}{{end -}}
         </p>
       </div>
       {{end}}
@@ -383,13 +367,13 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
   {{end}}
   {{if .Measurements}}
   <section>
-    <h2>Measurements</h2>
+    <h2>{{t "Measurements"}}</h2>
     <div class="card list">
       {{range .Measurements}}
       <div class="row pair">
         <div>
-          <h3>{{measureName .}}</h3>
-          {{if .FromOn}}<p class="muted">{{measured . .From $.Units}} on {{day .FromOn}}</p>{{else}}<p class="muted">First reading</p>{{end}}
+          <h3 dir="auto">{{measureName .}}</h3>
+          {{if .FromOn}}<p class="muted">{{t "%s on %s" (measured . .From $.Units) (day .FromOn)}}</p>{{else}}<p class="muted">{{t "First reading"}}</p>{{end}}
         </div>
         <div>{{measured . .To $.Units}}{{with change . $.Units}}<br><span class="muted">{{.}}</span>{{end}}</div>
       </div>
@@ -403,18 +387,18 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 </html>{{end}}
 
 {{define "gone"}}<!DOCTYPE html>
-<html lang="en">
-<head>{{template "head"}}<title>This link has closed</title></head>
+<html lang="{{lang}}" dir="{{dir}}">
+<head>{{template "head"}}<title>{{t "This link has closed"}}</title></head>
 <body>
 <main>
   <header>
-    <h1>This link has closed</h1>
-    <p>Your trainer may have sent a newer one, or it has expired. Ask them to send it again.</p>
+    <h1>{{t "This link has closed"}}</h1>
+    <p>{{t "Your trainer may have sent a newer one, or it has expired. Ask them to send it again."}}</p>
   </header>
 </main>
 </body>
 </html>{{end}}
-`))
+`
 
 // privatePage sets the headers every shared page needs: the address is an
 // unguessable secret, so it must not be cached by a proxy, indexed, or leaked
@@ -423,15 +407,16 @@ func privatePage(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store, private")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	// The answer depends on who is asking, browser or app.
-	w.Header().Set("Vary", "Accept")
+	// The answer depends on who is asking, browser or app, and a closed link
+	// says so in the browser's language.
+	w.Header().Set("Vary", "Accept, Accept-Language")
 }
 
 // render builds the whole page before sending any of it, so a fault is an
 // error rather than half a page.
-func render(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
+func render(w http.ResponseWriter, r *http.Request, status int, lang pagelang.Lang, name string, data any) {
 	var page bytes.Buffer
-	if err := pages.ExecuteTemplate(&page, name, data); err != nil {
+	if err := pages.Execute(&page, lang, name, data); err != nil {
 		logger.From(r.Context()).ErrorContext(r.Context(), "rendering shared page failed", "page", name, "error", err)
 		httpx.Error(w, r, errs.Internal(err, "render shared page"))
 		return

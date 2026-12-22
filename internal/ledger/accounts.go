@@ -61,7 +61,10 @@ const (
 	SlugAccountsReceivable Slug = "accounts_receivable"
 	// SlugDeferredRevenue holds training that has been paid for but not yet
 	// delivered. It is the account that makes prepaid packs honest.
-	SlugDeferredRevenue   Slug = "deferred_revenue"
+	SlugDeferredRevenue Slug = "deferred_revenue"
+	// SlugVATPayable holds VAT charged to clients until it is paid on. It is a
+	// liability, so it never reaches revenue or profit.
+	SlugVATPayable        Slug = "vat_payable"
 	SlugOwnersEquity      Slug = "owners_equity"
 	SlugTrainingRevenue   Slug = "training_revenue"
 	SlugLateCancelRevenue Slug = "late_cancellation_revenue"
@@ -121,6 +124,22 @@ var systemChart = []systemAccount{
 	{"5400", "Travel and Mileage", TypeExpense, SlugExpenseTravel},
 	{"5500", "Insurance", TypeExpense, SlugExpenseInsurance},
 	{"5900", "Other Operating Expenses", TypeExpense, SlugExpenseOther},
+}
+
+// EnsureVATAccount gives a practice the account its VAT is held in.
+//
+// It is opened the first time VAT is charged rather than seeded with the
+// rest: most practices are not registered, and an account they never use has
+// no place in their books. Calling it again does nothing.
+func (s *Service) EnsureVATAccount(ctx context.Context, tx pgx.Tx, tenantID ids.ID) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO accounts (id, tenant_id, code, name, type, normal_balance, is_system, slug)
+		VALUES ($1, $2, '2200', 'VAT Payable', 'liability', 'credit', true, $3)
+		ON CONFLICT (tenant_id, slug) WHERE slug IS NOT NULL DO NOTHING`,
+		ids.New(), tenantID, string(SlugVATPayable)); err != nil {
+		return errs.Internal(err, "open the VAT account")
+	}
+	return nil
 }
 
 // NormalBalanceFor returns the side on which the given account type increases.

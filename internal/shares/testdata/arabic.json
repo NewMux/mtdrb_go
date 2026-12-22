@@ -1,0 +1,391 @@
+{
+  "about": "Figures, dates and goal titles in Arabic. The pages a client opens print them (internal/shares, internal/billing) and so does the app (app/src/__tests__/pages.test.ts); both are tested against this file, so a client and their trainer never read two different things.",
+  "money": [
+    {
+      "minor": 25500,
+      "currency": "BHD",
+      "want": "‏25.500 د.ب.‏"
+    },
+    {
+      "minor": 123456750,
+      "currency": "AED",
+      "want": "‏1,234,567.50 د.إ.‏"
+    },
+    {
+      "minor": 5,
+      "currency": "SAR",
+      "want": "‏0.05 ر.س.‏"
+    },
+    {
+      "minor": 0,
+      "currency": "KWD",
+      "want": "‏0.000 د.ك.‏"
+    },
+    {
+      "minor": 99900,
+      "currency": "QAR",
+      "want": "‏999.00 ر.ق.‏"
+    },
+    {
+      "minor": 1500,
+      "currency": "OMR",
+      "want": "‏1.500 ر.ع.‏"
+    },
+    {
+      "minor": 50000,
+      "currency": "EUR",
+      "want": "‏500.00 €"
+    },
+    {
+      "minor": 4999,
+      "currency": "USD",
+      "want": "‏49.99 US$"
+    },
+    {
+      "minor": 1200,
+      "currency": "GBP",
+      "want": "‏12.00 UK£"
+    },
+    {
+      "minor": 3000,
+      "currency": "JPY",
+      "want": "‏3,000 JP¥"
+    },
+    {
+      "minor": 100000,
+      "currency": "CHF",
+      "want": "‏1,000.00 CHF"
+    },
+    {
+      "minor": -1999,
+      "currency": "AED",
+      "want": "‏‎-19.99 د.إ.‏"
+    }
+  ],
+  "days": {
+    "2026-11-09": "9 نوفمبر 2026",
+    "2026-01-31": "31 يناير 2026",
+    "2027-08-01": "1 أغسطس 2027"
+  },
+  "months": {
+    "2026-01": "يناير 2026",
+    "2026-02": "فبراير 2026",
+    "2026-03": "مارس 2026",
+    "2026-04": "أبريل 2026",
+    "2026-05": "مايو 2026",
+    "2026-06": "يونيو 2026",
+    "2026-07": "يوليو 2026",
+    "2026-08": "أغسطس 2026",
+    "2026-09": "سبتمبر 2026",
+    "2026-10": "أكتوبر 2026",
+    "2026-11": "نوفمبر 2026",
+    "2026-12": "ديسمبر 2026"
+  },
+  "loads": [
+    {
+      "grams": 82500,
+      "units": "kg",
+      "want": "82.5 كغ"
+    },
+    {
+      "grams": 100000,
+      "units": "kg",
+      "want": "100 كغ"
+    },
+    {
+      "grams": 61235,
+      "units": "kg",
+      "want": "61.23 كغ"
+    },
+    {
+      "grams": 61235,
+      "units": "lb",
+      "want": "135 رطل"
+    }
+  ],
+  "volumes": [
+    {
+      "grams": 4670000,
+      "units": "kg",
+      "want": "4,670 كغ"
+    },
+    {
+      "grams": 999400,
+      "units": "kg",
+      "want": "999 كغ"
+    },
+    {
+      "grams": 3140000,
+      "units": "lb",
+      "want": "6,923 رطل"
+    }
+  ],
+  "sets": [
+    {
+      "reps": 5,
+      "load_grams": 105000,
+      "units": "kg",
+      "want": "105 كغ × 5"
+    },
+    {
+      "reps": 1,
+      "load_grams": 0,
+      "units": "kg",
+      "want": "تكرار واحد"
+    },
+    {
+      "reps": 2,
+      "load_grams": null,
+      "units": "kg",
+      "want": "تكراران"
+    },
+    {
+      "reps": 8,
+      "load_grams": null,
+      "units": "kg",
+      "want": "8 تكرارات"
+    },
+    {
+      "reps": 15,
+      "load_grams": null,
+      "units": "kg",
+      "want": "15 تكرارًا"
+    },
+    {
+      "reps": 100,
+      "load_grams": null,
+      "units": "kg",
+      "want": "100 تكرار"
+    },
+    {
+      "reps": null,
+      "load_grams": 60000,
+      "units": "lb",
+      "want": "132.3 رطل"
+    },
+    {
+      "reps": null,
+      "load_grams": null,
+      "units": "kg",
+      "want": "تمت"
+    }
+  ],
+  "changes": [
+    {
+      "metric": "body_weight",
+      "site": null,
+      "from": 88300,
+      "to": 87200,
+      "units": "kg",
+      "name": "وزن الجسم",
+      "want": "⁦−1.1⁩ كغ"
+    },
+    {
+      "metric": "body_weight",
+      "site": null,
+      "from": 80000,
+      "to": 82500,
+      "units": "lb",
+      "name": "وزن الجسم",
+      "want": "⁦+5.5⁩ رطل"
+    },
+    {
+      "metric": "body_fat",
+      "site": null,
+      "from": 2150,
+      "to": 1990,
+      "units": "kg",
+      "name": "نسبة الدهون",
+      "want": "⁦−1.6%⁩"
+    },
+    {
+      "metric": "circumference",
+      "site": "waist",
+      "from": 900,
+      "to": 900,
+      "units": "kg",
+      "name": "الخصر",
+      "want": "بلا تغيير"
+    },
+    {
+      "metric": "circumference",
+      "site": "calf",
+      "from": 380,
+      "to": 395,
+      "units": "kg",
+      "name": "Calf",
+      "want": "⁦+1.5⁩ سم"
+    }
+  ],
+  "goals": [
+    {
+      "kind": "lose_weight",
+      "metric": "body_weight",
+      "start": 90000,
+      "target": 82000,
+      "en": "Lose 8 kg",
+      "ar": "خسارة 8 كغ"
+    },
+    {
+      "kind": "gain_muscle",
+      "metric": "body_weight",
+      "start": 70000,
+      "target": 74500,
+      "en": "Gain 4.5 kg",
+      "ar": "زيادة 4.5 كغ"
+    },
+    {
+      "kind": "lose_weight",
+      "metric": "body_weight",
+      "start": null,
+      "target": 82000,
+      "en": "Reach 82 kg",
+      "ar": "الوصول إلى 82 كغ"
+    },
+    {
+      "kind": "lose_weight",
+      "metric": "body_fat",
+      "start": 2400,
+      "target": 1800,
+      "en": "Body fat to 18%",
+      "ar": "نسبة الدهون إلى 18%"
+    },
+    {
+      "kind": "get_stronger",
+      "metric": "lift_1rm",
+      "exercise": "Back Squat",
+      "start": 80000,
+      "target": 100000,
+      "en": "Back Squat 100 kg",
+      "ar": "سكوات خلفي 100 كغ"
+    },
+    {
+      "kind": "get_stronger",
+      "metric": "lift_1rm",
+      "exercise": "Sled Drag",
+      "start": null,
+      "target": 60000,
+      "en": "Sled Drag 60 kg",
+      "ar": "Sled Drag 60 كغ"
+    },
+    {
+      "kind": "general_health",
+      "metric": "sessions_per_week",
+      "target": 1,
+      "en": "Train once a week",
+      "ar": "التدريب مرة في الأسبوع"
+    },
+    {
+      "kind": "general_health",
+      "metric": "sessions_per_week",
+      "target": 2,
+      "en": "Train 2 times a week",
+      "ar": "التدريب مرتين في الأسبوع"
+    },
+    {
+      "kind": "general_health",
+      "metric": "sessions_per_week",
+      "target": 3,
+      "en": "Train 3 times a week",
+      "ar": "التدريب 3 مرات في الأسبوع"
+    },
+    {
+      "kind": "general_health",
+      "metric": "sessions_per_week",
+      "target": 12,
+      "en": "Train 12 times a week",
+      "ar": "التدريب 12 مرة في الأسبوع"
+    },
+    {
+      "kind": "lose_weight",
+      "metric": "circumference",
+      "site": "waist",
+      "start": 1000,
+      "target": 850,
+      "en": "Waist to 85 cm",
+      "ar": "الخصر إلى 85 سم"
+    },
+    {
+      "kind": "endurance",
+      "metric": "distance_time",
+      "distance_metres": 5000,
+      "start": 1980,
+      "target": 1650,
+      "en": "5 km under 27:30",
+      "ar": "5 كم في أقل من 27:30"
+    },
+    {
+      "kind": "endurance",
+      "metric": "distance_time",
+      "distance_metres": 400,
+      "target": 75,
+      "en": "400 m under 1:15",
+      "ar": "400 م في أقل من 1:15"
+    },
+    {
+      "kind": "sport_performance",
+      "metric": "custom",
+      "custom_unit": "reps",
+      "start": 6,
+      "target": 12,
+      "en": "Reach 12 reps",
+      "ar": "الوصول إلى 12 reps"
+    },
+    {
+      "kind": "mobility",
+      "metric": "custom",
+      "target": null,
+      "en": "Move better",
+      "ar": "حركة أفضل"
+    },
+    {
+      "kind": "lose_weight",
+      "metric": "body_weight",
+      "target": null,
+      "en": "Lose weight",
+      "ar": "خسارة الوزن"
+    },
+    {
+      "kind": "gain_muscle",
+      "metric": "body_weight",
+      "target": null,
+      "en": "Build muscle",
+      "ar": "بناء العضلات"
+    },
+    {
+      "kind": "get_stronger",
+      "metric": "lift_1rm",
+      "target": null,
+      "en": "Get stronger",
+      "ar": "زيادة القوة"
+    },
+    {
+      "kind": "endurance",
+      "metric": "distance_time",
+      "target": null,
+      "en": "Build endurance",
+      "ar": "بناء التحمّل"
+    },
+    {
+      "kind": "general_health",
+      "metric": "sessions_per_week",
+      "target": null,
+      "en": "Get healthier",
+      "ar": "صحة أفضل"
+    },
+    {
+      "kind": "sport_performance",
+      "metric": "custom",
+      "target": null,
+      "en": "Sport performance",
+      "ar": "الأداء الرياضي"
+    },
+    {
+      "kind": "custom",
+      "metric": "custom",
+      "target": null,
+      "en": "Something else",
+      "ar": "هدف آخر"
+    }
+  ]
+}

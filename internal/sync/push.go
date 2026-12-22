@@ -56,6 +56,13 @@ const (
 	// deleted (ADR 0001), and that correction is as offline as the mistake.
 	OpReversePayment OperationType = "payment.reverse"
 
+	// An invoice that repeats is an arrangement, not a posting: saved whole
+	// and last-write-wins, with stopping it kept apart so that an edit from a
+	// device that has not heard it was stopped cannot start it again.
+	OpSaveRecurring   OperationType = "recurring_invoice.save"
+	OpPauseRecurring  OperationType = "recurring_invoice.pause"
+	OpDeleteRecurring OperationType = "recurring_invoice.delete"
+
 	// Money out, with the same rules: a strict intent under the id the device
 	// minted, and a mistake is voided rather than edited.
 	OpRecordExpense OperationType = "expense.record"
@@ -530,6 +537,49 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 		out, err := deps.Expenses.Void(ctx, tx, in.ExpenseID, in.Reason, actor)
 		return encode(out, err)
 
+	case OpSaveRecurring:
+		var in billing.RecurringRequest
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == nil || *in.ID == ids.Nil {
+			return nil, errNeedsID("a repeating invoice")
+		}
+		if err := trainerOnly(ctx); err != nil {
+			return nil, err
+		}
+		out, err := deps.Billing.SaveRecurring(ctx, tx, tenantID, actor, in.Input())
+		return encode(out, err)
+
+	case OpPauseRecurring:
+		var in struct {
+			ID     ids.ID `json:"id"`
+			Paused bool   `json:"paused"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if err := trainerOnly(ctx); err != nil {
+			return nil, err
+		}
+		out, err := deps.Billing.PauseRecurring(ctx, tx, tenantID, in.ID, in.Paused)
+		return encode(out, err)
+
+	case OpDeleteRecurring:
+		var in struct {
+			ID ids.ID `json:"id"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if err := trainerOnly(ctx); err != nil {
+			return nil, err
+		}
+		if err := deps.Billing.DeleteRecurring(ctx, tx, in.ID); err != nil {
+			return nil, err
+		}
+		return encode(map[string]any{"id": in.ID, "deleted": true}, nil)
+
 	case OpCreateClient:
 		var in struct {
 			ID                    *ids.ID     `json:"id"`
@@ -542,6 +592,7 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 			EmergencyContactPhone *string     `json:"emergency_contact_phone"`
 			AllowOverdraft        *bool       `json:"allow_overdraft"`
 			DefaultRateMinor      *int64      `json:"default_rate_minor"`
+			Language              *string     `json:"language"`
 			Notes                 string      `json:"notes"`
 			TagIDs                []ids.ID    `json:"tag_ids"`
 		}
@@ -552,7 +603,7 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 			ID: in.ID, FullName: in.FullName, Email: in.Email, Phone: in.Phone,
 			DateOfBirth: in.DateOfBirth.TimePtr(), Status: in.Status,
 			EmergencyContactName: in.EmergencyContactName, EmergencyContactPhone: in.EmergencyContactPhone,
-			AllowOverdraft: in.AllowOverdraft, DefaultRateMinor: in.DefaultRateMinor,
+			AllowOverdraft: in.AllowOverdraft, DefaultRateMinor: in.DefaultRateMinor, Language: in.Language,
 			Notes: in.Notes, TagIDs: in.TagIDs,
 		})
 		return encode(out, err)

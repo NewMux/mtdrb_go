@@ -47,12 +47,13 @@ type collection struct {
 // them (internal/erasure).
 var collections = []collection{
 	// The practice's own row: what the device needs to draw the week, bound
-	// a booking and know whether it may send. Targets and automations stay on
-	// the server; nothing offline reads them.
+	// a booking and know whether it may send. Targets and the rest of the
+	// automations stay on the server; nothing offline reads them.
 	{"settings", "tenants", `id, name AS business_name, default_currency AS currency, timezone,
 		country, language, document_language, digits, week_start, working_hours,
 		session_timeout_days, buffer_minutes, allow_overdraft, no_show_is_billable,
-		low_balance_threshold, plan, plan_status, trial_ends_at, plan_renews_on,
+		low_balance_threshold,
+		coalesce((automations->>'inactive_after_days')::int, 0) AS inactive_after_days, plan, plan_status, trial_ends_at, plan_renews_on,
 		cancel_at_period_end, vat_registered, trn, vat_rate_bp, prices_include_vat,
 		onboarded_at, invoice_due_days, invoice_note, cancellation_policy, logo_media_id, updated_at`},
 
@@ -67,7 +68,7 @@ var collections = []collection{
 	// A client's tags ride on the client row: changing them touches it.
 	{"clients", "clients", `id, full_name, email, phone, date_of_birth, status::text AS status,
 		emergency_contact_name, emergency_contact_phone, allow_overdraft,
-		default_rate_minor, notes, created_at, updated_at, deleted_at, erased_at,
+		default_rate_minor, notes, language, created_at, updated_at, deleted_at, erased_at,
 		(SELECT coalesce(jsonb_agg(ct.tag_id ORDER BY ct.tag_id), '[]'::jsonb)
 		   FROM client_tags ct WHERE ct.client_id = clients.id) AS tag_ids`},
 
@@ -140,8 +141,12 @@ var collections = []collection{
 	// share_token_hash is absent: it is the secret behind a public link and
 	// has no business on a device.
 	{"invoices", "invoices", `id, client_id, number, status::text AS status, currency,
-		total_minor, issue_date, due_date, notes, payment_instructions_snapshot,
+		total_minor, net_minor, vat_minor, vat_rate_bp, vat_number, issue_date, due_date, notes, payment_instructions_snapshot, recurring_invoice_id,
 		issued_at, settled_at, voided_at, created_at, updated_at, deleted_at`},
+
+	{"recurring_invoices", "recurring_invoices", `id, client_id, currency, lines, notes, cadence, every,
+		starts_on, ends_on, next_run_on, last_run_on, auto_issue, due_days, payment_method_id,
+		paused_at, problem, created_at, updated_at, deleted_at`},
 
 	{"payments", "payments", `id, invoice_id, client_id, amount_minor, currency,
 		instrument::text AS instrument, received_on, reference, notes,

@@ -360,6 +360,12 @@ func (h *Handler) publicInvoice(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
 
 	invoiceID, tenantID, err := h.svc.ResolveShareToken(r.Context(), h.pool, token)
+	if errs.KindOf(err) == errs.KindNotFound && !wantsJSON(r) {
+		// Whoever tapped this is a client, not a developer. There is nobody
+		// left to say which language they read, so their browser does.
+		renderClosedPage(w, r)
+		return
+	}
 	if err != nil {
 		httpx.Error(w, r, err)
 		return

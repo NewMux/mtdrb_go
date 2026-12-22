@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
 )
 
 func TestLocationsHaveOnePrimaryAndCarryTheirNameOntoSessions(t *testing.T) {

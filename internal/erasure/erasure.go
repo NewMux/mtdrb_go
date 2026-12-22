@@ -196,6 +196,8 @@ func (s *Service) Erase(ctx context.Context, tx pgx.Tx, clientID ids.ID, fullNam
 
 		// The books. Every number stays. The words beside them, which can name
 		// anyone, and the links that open an invoice without signing in, go.
+		// Before the drafts it made, so that it cannot make another.
+		{nil, "delete repeating invoices", `DELETE FROM recurring_invoices WHERE client_id = $1`},
 		{&out.Removed.Drafts, "delete drafts", `
 			UPDATE invoices SET deleted_at = now() WHERE client_id = $1 AND status = 'draft' AND deleted_at IS NULL`},
 		{nil, "clear invoice words", `
@@ -215,7 +217,7 @@ func (s *Service) Erase(ctx context.Context, tx pgx.Tx, clientID ids.ID, fullNam
 	if _, err := tx.Exec(ctx, `
 		UPDATE clients SET full_name = $2, email = NULL, phone = NULL, date_of_birth = NULL,
 		       emergency_contact_name = NULL, emergency_contact_phone = NULL, medical_notes_encrypted = NULL,
-		       allow_overdraft = NULL, default_rate_minor = NULL, notes = '', status = 'archived',
+		       allow_overdraft = NULL, default_rate_minor = NULL, language = NULL, notes = '', status = 'archived',
 		       deleted_at = coalesce(deleted_at, $3), erased_at = $3
 		 WHERE id = $1`, clientID, Name, out.ErasedAt); err != nil {
 		return Result{}, errs.Internal(err, "erase client")

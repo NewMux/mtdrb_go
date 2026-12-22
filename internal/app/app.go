@@ -20,6 +20,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/erasure"
 	"github.com/NewMux/mtdrb_go/internal/expenses"
 	"github.com/NewMux/mtdrb_go/internal/exports"
+	"github.com/NewMux/mtdrb_go/internal/insights"
 	"github.com/NewMux/mtdrb_go/internal/jobs"
 	"github.com/NewMux/mtdrb_go/internal/ledger"
 	"github.com/NewMux/mtdrb_go/internal/mail"
@@ -91,6 +92,7 @@ type Services struct {
 	Scheduling  *scheduling.Service
 	Sync        *sync.Service
 	Dashboard   *dashboard.Service
+	Insights    *insights.Service
 	Shares      *shares.Service
 
 	publicBaseURL string
@@ -143,6 +145,7 @@ func New(o Options) *Services {
 	}
 	s.Sync = sync.NewService(wall)
 	s.Dashboard = dashboard.NewService(s.Billing, s.Ledger, wall)
+	s.Insights = insights.NewService(s.Ledger, wall)
 	s.Shares = shares.NewService(wall)
 	return s
 }
@@ -152,6 +155,7 @@ func New(o Options) *Services {
 func (s *Services) Jobs() []jobs.Job {
 	return []jobs.Job{
 		jobs.PackageExpiry(s.Billing),
+		jobs.RecurringInvoices(s.Billing, s.enforcePlans),
 		jobs.Housekeeping(),
 		jobs.AccountPurge(s.purgeAfter, s.storage),
 	}
@@ -168,7 +172,7 @@ func (s *Services) Handlers() api.Deps {
 		Clock:           s.Clock,
 		PlanEnforcement: s.enforcePlans,
 		CRM:             crm.NewHandler(s.CRM, pool),
-		Scheduling:      scheduling.NewHandler(s.Scheduling, s.Billing, pool),
+		Scheduling:      scheduling.NewHandler(s.Scheduling, s.Billing, pool, s.publicBaseURL),
 		Billing:         billing.NewHandler(s.Billing, pool, s.publicBaseURL),
 		Expenses:        expenses.NewHandler(s.Expenses, pool),
 		Reports:         reports.NewHandler(s.Reports, pool),
@@ -182,6 +186,7 @@ func (s *Services) Handlers() api.Deps {
 			Programming: s.Programming,
 		}),
 		Dashboard:   dashboard.NewHandler(s.Dashboard, pool),
+		Insights:    insights.NewHandler(s.Insights, pool),
 		Shares:      shares.NewHandler(s.Shares, pool, s.publicBaseURL),
 		TokenIssuer: s.Issuer,
 	}

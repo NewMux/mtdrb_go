@@ -10,6 +10,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/db"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/pagelang"
 	"github.com/NewMux/mtdrb_go/internal/platform/sharetoken"
 )
 
@@ -101,19 +102,28 @@ type PublicInvoice struct {
 	BusinessName string `json:"business_name"`
 	// LogoURL opens the practice's logo for a few minutes: long enough to
 	// load the page it is on.
-	LogoURL      string               `json:"logo_url,omitempty"`
-	ClientName   string               `json:"client_name"`
-	Status       InvoiceStatus        `json:"status"`
-	Currency     string               `json:"currency"`
-	TotalMinor   int64                `json:"total_minor"`
-	PaidMinor    int64                `json:"paid_minor"`
-	BalanceMinor int64                `json:"balance_minor"`
+	LogoURL      string        `json:"logo_url,omitempty"`
+	ClientName   string        `json:"client_name"`
+	Status       InvoiceStatus `json:"status"`
+	Currency     string        `json:"currency"`
+	TotalMinor   int64         `json:"total_minor"`
+	PaidMinor    int64         `json:"paid_minor"`
+	BalanceMinor int64         `json:"balance_minor"`
+	// What the total is made of, on an invoice from a practice registered
+	// for VAT, as it was frozen at issue.
+	NetMinor     *int64               `json:"net_minor,omitempty"`
+	VATMinor     *int64               `json:"vat_minor,omitempty"`
+	VATRateBP    *int                 `json:"vat_rate_bp,omitempty"`
+	VATNumber    *string              `json:"vat_number,omitempty"`
 	IssueDate    *time.Time           `json:"issue_date,omitempty"`
 	DueDate      *time.Time           `json:"due_date,omitempty"`
 	IsOverdue    bool                 `json:"is_overdue"`
 	Notes        string               `json:"notes"`
 	Lines        []PublicInvoiceLine  `json:"lines"`
 	Instructions *PaymentInstructions `json:"payment_instructions,omitempty"`
+
+	// lang is what the page is written in. The data is the same either way.
+	lang pagelang.Lang
 }
 
 // PublicInvoiceLine is one billed item as shown to the client.
@@ -122,6 +132,8 @@ type PublicInvoiceLine struct {
 	Quantity       int    `json:"quantity"`
 	UnitPriceMinor int64  `json:"unit_price_minor"`
 	AmountMinor    int64  `json:"amount_minor"`
+	NetMinor       *int64 `json:"net_minor,omitempty"`
+	VATMinor       *int64 `json:"vat_minor,omitempty"`
 }
 
 // ResolveShareToken finds the invoice and tenant a token belongs to.
@@ -166,7 +178,13 @@ func (s *Service) PublicView(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) (
 		return PublicInvoice{}, errs.Internal(err, "load business name")
 	}
 
+	lang, err := pagelang.ForClient(ctx, tx, invoice.ClientID)
+	if err != nil {
+		return PublicInvoice{}, err
+	}
+
 	public := PublicInvoice{
+		lang:         lang,
 		Number:       derefString(invoice.Number),
 		BusinessName: businessName,
 		ClientName:   invoice.ClientName,
@@ -175,6 +193,10 @@ func (s *Service) PublicView(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) (
 		TotalMinor:   invoice.TotalMinor,
 		PaidMinor:    invoice.PaidMinor,
 		BalanceMinor: invoice.BalanceMinor,
+		NetMinor:     invoice.NetMinor,
+		VATMinor:     invoice.VATMinor,
+		VATRateBP:    invoice.VATRateBP,
+		VATNumber:    invoice.VATNumber,
 		IssueDate:    invoice.IssueDate,
 		DueDate:      invoice.DueDate,
 		IsOverdue:    invoice.IsOverdue,
@@ -194,6 +216,8 @@ func (s *Service) PublicView(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) (
 			Quantity:       l.Quantity,
 			UnitPriceMinor: l.UnitPriceMinor,
 			AmountMinor:    l.AmountMinor,
+			NetMinor:       l.NetMinor,
+			VATMinor:       l.VATMinor,
 		})
 	}
 	return public, nil

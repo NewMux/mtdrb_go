@@ -128,6 +128,7 @@ type clientRequest struct {
 	MedicalNotes          *string     `json:"medical_notes"`
 	AllowOverdraft        *bool       `json:"allow_overdraft"`
 	DefaultRateMinor      *int64      `json:"default_rate_minor"`
+	Language              *string     `json:"language"`
 	Notes                 string      `json:"notes"`
 	TagIDs                []ids.ID    `json:"tag_ids"`
 }
@@ -154,6 +155,7 @@ func (h *Handler) createClient(w http.ResponseWriter, r *http.Request) {
 			MedicalNotes:          req.MedicalNotes,
 			AllowOverdraft:        req.AllowOverdraft,
 			DefaultRateMinor:      req.DefaultRateMinor,
+			Language:              req.Language,
 			Notes:                 req.Notes,
 			TagIDs:                req.TagIDs,
 		})

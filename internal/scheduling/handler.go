@@ -22,11 +22,13 @@ type Handler struct {
 	svc     *Service
 	billing *billing.Service
 	pool    *db.Pool
+	// baseURL prefixes the calendar address handed to the trainer.
+	baseURL string
 }
 
 // NewHandler builds the scheduling handler.
-func NewHandler(svc *Service, b *billing.Service, pool *db.Pool) *Handler {
-	return &Handler{svc: svc, billing: b, pool: pool}
+func NewHandler(svc *Service, b *billing.Service, pool *db.Pool, baseURL string) *Handler {
+	return &Handler{svc: svc, billing: b, pool: pool, baseURL: baseURL}
 }
 
 // Routes returns the scheduling subtree.

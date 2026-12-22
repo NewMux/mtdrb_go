@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
+	"github.com/NewMux/mtdrb_go/internal/platform/money"
 	"github.com/NewMux/mtdrb_go/internal/reports"
 )
 
@@ -76,10 +77,14 @@ func journal(ctx context.Context, tx pgx.Tx, _ reports.Practice, p reports.Perio
 // no number and is not a document yet.
 func invoices(ctx context.Context, tx pgx.Tx, practice reports.Practice, p reports.Period) ([]byte, error) {
 	s := newSheet("number", "client", "issue_date", "due_date", "status", "currency",
-		"total", "paid", "balance", "total_minor", "paid_minor", "balance_minor", "voided_on")
+		"total", "paid", "balance", "total_minor", "paid_minor", "balance_minor", "voided_on",
+		// After the columns that were already there, so a spreadsheet built on
+		// the old ones still lines up. Empty where no VAT was recorded.
+		"net", "vat", "vat_rate_percent", "vat_number", "net_minor", "vat_minor")
 	return collect(ctx, tx, "invoices", s, `
 		SELECT coalesce(i.number, ''), c.full_name, i.issue_date, i.due_date, i.status::text, i.currency,
-		       i.total_minor, coalesce(paid.total, 0), i.voided_at
+		       i.total_minor, coalesce(paid.total, 0), i.voided_at,
+		       i.net_minor, i.vat_minor, i.vat_rate_bp, coalesce(i.vat_number, '')
 		  FROM invoices i
 		  JOIN clients c ON c.id = i.client_id
 		  LEFT JOIN LATERAL (
@@ -92,7 +97,11 @@ func invoices(ctx context.Context, tx pgx.Tx, practice reports.Practice, p repor
 			var number, client, status, currency string
 			var issued, due, voided *time.Time
 			var total, paid int64
-			if err := rows.Scan(&number, &client, &issued, &due, &status, &currency, &total, &paid, &voided); err != nil {
+			var net, vat *int64
+			var rate *int
+			var vatNumber string
+			if err := rows.Scan(&number, &client, &issued, &due, &status, &currency, &total, &paid, &voided,
+				&net, &vat, &rate, &vatNumber); err != nil {
 				return err
 			}
 			// A moment, not a date: the day it was in the practice's own zone.
@@ -103,9 +112,16 @@ func invoices(ctx context.Context, tx pgx.Tx, practice reports.Practice, p repor
 			if status == "void" {
 				balance = 0 // nobody owes a void invoice
 			}
+			netText, vatText, rateText, netWhole, vatWhole := "", "", "", "", ""
+			if net != nil && vat != nil && rate != nil {
+				netText, vatText = amount(*net, currency), amount(*vat, currency)
+				netWhole, vatWhole = whole(*net), whole(*vat)
+				rateText = money.Percent(*rate)
+			}
 			s.row(text(number), text(client), date(issued), date(due), status, currency,
 				amount(total, currency), amount(paid, currency), amount(balance, currency),
-				whole(total), whole(paid), whole(balance), date(voided))
+				whole(total), whole(paid), whole(balance), date(voided),
+				netText, vatText, rateText, text(vatNumber), netWhole, vatWhole)
 			return nil
 		})
 }

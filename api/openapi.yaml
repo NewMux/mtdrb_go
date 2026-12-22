@@ -730,6 +730,51 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /v1/settings/calendar-feed:
+    get:
+      tags: [Settings]
+      summary: Whether the calendar is being shared
+      description: Owner only. The address itself is never given again.
+      responses:
+        "200":
+          description: The feed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarFeed" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Settings]
+      summary: Make a new calendar address
+      description: |
+        Owner only. Answers with the address once, and closes the one before
+        it. Clients' first names are left out unless asked for, and so is the
+        place when it is a client's home.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                include_client_names: { type: boolean, default: false }
+      responses:
+        "201":
+          description: The feed, with its `url`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarFeed" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      tags: [Settings]
+      summary: Stop sharing the calendar
+      responses:
+        "200":
+          description: The feed, off
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarFeed" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /v1/settings/onboarded:
     post:
       tags: [Settings]
@@ -1895,6 +1940,125 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /v1/recurring-invoices:
+    get:
+      tags: [Billing]
+      summary: Invoices that repeat
+      parameters:
+        - { name: client_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Soonest first; those that have ended last
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recurring_invoices]
+                properties:
+                  recurring_invoices:
+                    type: array
+                    items: { $ref: "#/components/schemas/RecurringInvoice" }
+    post:
+      tags: [Billing]
+      summary: Set an invoice to repeat
+      description: |
+        At six in the practice's morning on each date the worker writes the
+        draft, or issues it when `auto_issue` is on. One that starts today, or
+        up to a week ago, is made at once. An older start only sets the
+        pattern: nothing is billed for the dates gone by.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecurringInvoiceInput" }
+      responses:
+        "201":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringInvoice" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/recurring-invoices/{recurringID}:
+    parameters:
+      - { name: recurringID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Billing]
+      summary: One repeating invoice
+      responses:
+        "200":
+          description: The repeating invoice
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringInvoice" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Billing]
+      summary: Create or replace a repeating invoice
+      description: |
+        Whole, and the last write wins. The client cannot be changed. A day
+        already billed is never billed again.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecurringInvoiceInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringInvoice" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Billing]
+      summary: Stop it for good
+      description: The invoices it made stay.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/recurring-invoices/{recurringID}/pause:
+    parameters:
+      - { name: recurringID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Billing]
+      summary: Pause it
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "200":
+          description: Paused
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringInvoice" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/recurring-invoices/{recurringID}/resume:
+    parameters:
+      - { name: recurringID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Billing]
+      summary: Start it again
+      description: From the next date on; those missed while paused are not billed.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "200":
+          description: Running
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecurringInvoice" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/receivables:
     get:
       tags: [Invoices]
@@ -2182,7 +2346,9 @@ paths:
       summary: Every invoice issued in a period
       description: |
         UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
-        the practice's own calendar dates. Void invoices are included, so the numbering has no gaps; drafts are not. Amounts are given as
+        the practice's own calendar dates. Void invoices are included, so the numbering has no gaps; drafts are not. An invoice with VAT has its
+        net, rate, VAT and the VAT number printed on it; others leave those
+        cells empty. Amounts are given as
         a decimal in the currency's precision and again in minor units; a
         correction is its own negative row on the date of what it corrects.
       parameters:
@@ -2254,6 +2420,34 @@ paths:
           content:
             text/csv:
               schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/insights:
+    get:
+      tags: [Dashboard]
+      summary: Who might be leaving, and how the practice is doing
+      description: |
+        Everything is worked out when asked for and nothing is stored. Money is
+        the ledger's: a client's revenue is what was recognised on their own
+        journal entries, and the parts add up to the profit and loss total.
+
+        A client is at risk when they are active and have not trained for
+        `inactive_after_days` with nothing booked; or attended a third fewer
+        sessions or worse in the last four weeks than in the four before (three
+        or more); or hold a pack ending within 14 days; or are at or under the
+        practice's low-balance threshold having bought a pack before.
+
+        Retention is the share of clients who trained in one month and again in
+        the next, over the finished months of the period. "Trained" is a
+        session attended or a workout logged.
+      parameters:
+        - { name: months, in: query, schema: { type: integer, minimum: 1, maximum: 24, default: 6 }, description: Calendar months, this one included }
+      responses:
+        "200":
+          description: The insights
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Insights" }
         "400": { $ref: "#/components/responses/BadRequest" }
 
   /v1/dashboard:
@@ -2829,6 +3023,26 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WorkoutRecap" }
         "404": { description: No such link }
+
+  /public/calendar/{token}.ics:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Public]
+      summary: The practice's calendar, for a calendar app to subscribe to
+      description: |
+        RFC 5545, one VEVENT per session from 30 days ago to 180 days ahead;
+        cancelled ones are kept as `STATUS:CANCELLED`. Read-only. Answers 304
+        to a matching `If-None-Match`.
+      security: []
+      responses:
+        "200":
+          description: The calendar
+          content:
+            text/calendar:
+              schema: { type: string }
+        "304": { description: Unchanged }
+        "404": { description: No such address }
 
   /public/reports/{token}:
     parameters:
@@ -3731,7 +3945,7 @@ components:
         overdue_invoice: { type: boolean }
         inactive_client: { type: boolean }
         programme_ending: { type: boolean }
-        inactive_after_days: { type: integer }
+        inactive_after_days: { type: integer, minimum: 0, maximum: 365, description: "Days without training before a client counts as inactive; 0 means 21" }
 
     Settings:
       type: object
@@ -3907,6 +4121,9 @@ components:
         - payment.reverse
         - expense.record
         - expense.void
+        - recurring_invoice.save
+        - recurring_invoice.pause
+        - recurring_invoice.delete
         - client.create
         - client.update
         - biometrics.record
@@ -3997,10 +4214,15 @@ components:
         takes `injury_id`, `status` and an optional `resolved_on` (default:
         the day of `queued_at`).
 
+        recurring_invoice.save carries a whole repeating invoice
+        (`RecurringInvoiceInput`) with its device-minted `id`, as
+        PUT /v1/recurring-invoices/{recurringID}. recurring_invoice.pause
+        takes `id` and `paused`; recurring_invoice.delete takes `id`.
+
         client.create takes the device-minted `id`, `full_name` and any of
         `email`, `phone`, `date_of_birth`, `status`, `emergency_contact_name`,
         `emergency_contact_phone`, `allow_overdraft`, `default_rate_minor`,
-        `notes` and `tag_ids`. Medical notes never travel through sync
+        `notes`, `language` and `tag_ids`. Medical notes never travel through sync
         (ADR 0003). client.update takes `client_id` and only the fields that
         changed, as PATCH /v1/clients/{clientID} does: a field left out is left
         alone and `null` clears it, except that `null` for `full_name`,
@@ -4067,6 +4289,14 @@ components:
       type: string
       enum: [lead, active, paused, archived]
 
+    ClientLanguage:
+      type: string
+      nullable: true
+      enum: [en, ar, null]
+      description: |
+        What the client reads: the invoice, recap and report pages opened from
+        a link are in it. Null follows the practice.
+
     Client:
       type: object
       properties:
@@ -4085,6 +4315,7 @@ components:
         allow_overdraft: { type: boolean, nullable: true }
         default_rate_minor: { type: integer, nullable: true }
         notes: { type: string }
+        language: { $ref: "#/components/schemas/ClientLanguage" }
         tags:
           type: array
           items: { $ref: "#/components/schemas/Tag" }
@@ -4104,6 +4335,7 @@ components:
         allow_overdraft: { type: boolean, nullable: true }
         default_rate_minor: { type: integer, nullable: true }
         notes: { type: string }
+        language: { $ref: "#/components/schemas/ClientLanguage" }
         tag_ids:
           type: array
           items: { type: string, format: uuid }
@@ -4509,6 +4741,178 @@ components:
       type: string
       enum: [draft, issued, partially_paid, settled, void]
 
+    InvoiceNet:
+      type: integer
+      format: int64
+      description: |
+        The amount without VAT. Present, with the VAT, only on an invoice
+        issued while the practice was registered for VAT. Prices include VAT,
+        so each line's VAT is its amount x rate / (1 + rate), rounded half up
+        to the minor unit, and the invoice's is the sum of its lines'.
+
+    RecurringLine:
+      type: object
+      required: [kind, description, quantity, unit_price_minor]
+      properties:
+        kind: { type: string, enum: [package, service] }
+        description: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        unit_price_minor: { type: integer, format: int64, minimum: 0 }
+        package_credits: { type: integer }
+        credits_expire_days: { type: integer, minimum: 1, maximum: 3650, description: "Counted from the day each invoice is made" }
+
+    RecurringInvoiceInput:
+      type: object
+      required: [client_id, lines, cadence, starts_on]
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        lines:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/RecurringLine" }
+        notes: { type: string }
+        cadence: { type: string, enum: [weekly, monthly] }
+        every: { type: integer, minimum: 1, maximum: 12, default: 1 }
+        starts_on: { type: string, format: date, description: "The first date, which sets the day of every later one. The 31st is the last day of a shorter month." }
+        ends_on: { type: [string, "null"], format: date }
+        auto_issue: { type: boolean, default: false, description: Issue it, rather than leave a draft }
+        due_days: { type: [integer, "null"], minimum: 0, maximum: 365, description: Null is due when it is issued }
+        payment_method_id: { type: [string, "null"], format: uuid }
+
+    RecurringInvoice:
+      type: object
+      required: [id, client_id, currency, lines, total_minor, notes, cadence, every, starts_on, ends_on,
+                 next_run_on, last_run_on, auto_issue, due_days, payment_method_id, paused_at, problem,
+                 created_at, updated_at, server_seq]
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        currency: { type: string }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/RecurringLine" }
+        total_minor: { type: integer, format: int64 }
+        notes: { type: string }
+        cadence: { type: string, enum: [weekly, monthly] }
+        every: { type: integer }
+        starts_on: { type: string, format: date }
+        ends_on: { type: [string, "null"], format: date }
+        next_run_on: { type: [string, "null"], format: date, description: Null when there are no more to come }
+        last_run_on: { type: [string, "null"], format: date }
+        auto_issue: { type: boolean }
+        due_days: { type: [integer, "null"] }
+        payment_method_id: { type: [string, "null"], format: uuid }
+        paused_at: { type: [string, "null"], format: date-time }
+        problem:
+          type: [string, "null"]
+          enum: [client_inactive, plan_lapsed, left_as_draft, null]
+          description: |
+            Why the last date did not go as planned: the client was not active,
+            so it was paused; the practice's plan had lapsed, so it was not
+            billed; or it could not be issued, so the draft is waiting.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        server_seq: { type: integer, format: int64 }
+
+    CalendarFeed:
+      type: object
+      required: [active, include_client_names, created_at]
+      properties:
+        active: { type: boolean }
+        include_client_names: { type: boolean }
+        created_at: { type: [string, "null"], format: date-time }
+        url: { type: string, format: uri, description: Only in the answer to making it }
+
+    AtRiskClient:
+      type: object
+      required: [client_id, client_name, reasons]
+      properties:
+        client_id: { type: string, format: uuid }
+        client_name: { type: string }
+        reasons:
+          type: array
+          items:
+            type: object
+            required: [kind]
+            properties:
+              kind: { type: string, enum: [inactive, falling_attendance, pack_expiring, low_credits] }
+              days: { type: integer, description: "Since they last trained, or until the pack ends" }
+              credits: { type: integer }
+              recent: { type: integer, description: Sessions attended in the last four weeks }
+              previous: { type: integer, description: And in the four before them }
+
+    Insights:
+      type: object
+      required: [from, to, currency, inactive_after_days, at_risk, months, retention, lifetime, attendance, busiest_hours, revenue]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        currency: { type: string }
+        inactive_after_days: { type: integer }
+        at_risk:
+          type: array
+          items: { $ref: "#/components/schemas/AtRiskClient" }
+        months:
+          type: array
+          items:
+            type: object
+            required: [month, clients, returned, previous]
+            properties:
+              month: { type: string, format: date }
+              clients: { type: integer, description: Trained at least once in it }
+              returned: { type: integer, description: Of those, who had trained the month before }
+              previous: { type: integer, description: Trained the month before }
+        retention:
+          type: object
+          required: [rate, returned, of]
+          properties:
+            rate: { type: [number, "null"], description: 0 to 1 }
+            returned: { type: integer }
+            of: { type: integer }
+        lifetime:
+          type: object
+          required: [average_days, clients]
+          description: First to last day trained. Clients still training count as far as they have got.
+          properties:
+            average_days: { type: [integer, "null"] }
+            clients: { type: integer }
+        attendance:
+          type: object
+          required: [completed, no_shows, late_cancels, no_show_rate, late_cancel_rate]
+          properties:
+            completed: { type: integer }
+            no_shows: { type: integer }
+            late_cancels: { type: integer }
+            no_show_rate: { type: [number, "null"] }
+            late_cancel_rate: { type: [number, "null"] }
+        busiest_hours:
+          type: array
+          description: Busiest first, on the practice's own clock
+          items:
+            type: object
+            required: [weekday, hour, sessions]
+            properties:
+              weekday: { type: integer, description: 0 is Sunday }
+              hour: { type: integer }
+              sessions: { type: integer }
+        revenue:
+          type: object
+          required: [total_minor, unattributed_minor, per_client_minor, clients]
+          properties:
+            total_minor: { type: integer, format: int64 }
+            unattributed_minor: { type: integer, format: int64, description: Revenue no client's record explains }
+            per_client_minor: { type: [integer, "null"], format: int64 }
+            clients:
+              type: array
+              items:
+                type: object
+                required: [client_id, client_name, revenue_minor]
+                properties:
+                  client_id: { type: string, format: uuid }
+                  client_name: { type: string }
+                  revenue_minor: { type: integer, format: int64 }
+
     Invoice:
       type: object
       properties:
@@ -4518,7 +4922,12 @@ components:
         number: { type: string, nullable: true, description: Assigned at issue; gap-free }
         status: { $ref: "#/components/schemas/InvoiceStatus" }
         currency: { type: string }
-        total_minor: { type: integer, format: int64 }
+        total_minor: { type: integer, format: int64, description: What the client pays, VAT included }
+        net_minor: { $ref: "#/components/schemas/InvoiceNet" }
+        vat_minor: { type: integer, format: int64, description: Held for the tax authority; never counted as revenue }
+        vat_rate_bp: { type: integer, description: The rate in basis points as it stood at issue }
+        vat_number: { type: string, description: The practice's VAT number as it stood at issue }
+        recurring_invoice_id: { type: string, format: uuid, description: The repeating invoice that made it }
         paid_minor: { type: integer, format: int64 }
         balance_minor: { type: integer, format: int64 }
         issue_date: { type: string, format: date, nullable: true }
@@ -4576,6 +4985,8 @@ components:
         quantity: { type: integer }
         unit_price_minor: { type: integer, format: int64 }
         amount_minor: { type: integer, format: int64 }
+        net_minor: { $ref: "#/components/schemas/InvoiceNet" }
+        vat_minor: { type: integer, format: int64 }
         package_credits: { type: integer, nullable: true }
         credits_expire_on: { type: string, format: date, nullable: true }
         sort_order: { type: integer }
@@ -4902,6 +5313,10 @@ components:
         status: { $ref: "#/components/schemas/InvoiceStatus" }
         currency: { type: string }
         total_minor: { type: integer, format: int64 }
+        net_minor: { $ref: "#/components/schemas/InvoiceNet" }
+        vat_minor: { type: integer, format: int64 }
+        vat_rate_bp: { type: integer }
+        vat_number: { type: string }
         paid_minor: { type: integer, format: int64 }
         balance_minor: { type: integer, format: int64 }
         issue_date: { type: string, format: date, nullable: true }
@@ -4917,6 +5332,8 @@ components:
               quantity: { type: integer }
               unit_price_minor: { type: integer, format: int64 }
               amount_minor: { type: integer, format: int64 }
+              net_minor: { $ref: "#/components/schemas/InvoiceNet" }
+              vat_minor: { type: integer, format: int64 }
         payment_instructions:
           type: object
           properties:

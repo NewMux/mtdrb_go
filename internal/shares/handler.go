@@ -12,6 +12,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/pagelang"
 	"github.com/NewMux/mtdrb_go/internal/tenancy"
 )
 
@@ -176,30 +177,30 @@ func unitsOr(u Units) Units {
 
 func (h *Handler) publicRecap(w http.ResponseWriter, r *http.Request) {
 	var recap Recap
-	err := h.svc.Open(r.Context(), h.pool, KindWorkout, chi.URLParam(r, "token"), &recap)
-	answer(w, r, "recap", recap, err)
+	lang, err := h.svc.Open(r.Context(), h.pool, KindWorkout, chi.URLParam(r, "token"), &recap)
+	answer(w, r, lang, "recap", recap, err)
 }
 
 func (h *Handler) publicReport(w http.ResponseWriter, r *http.Request) {
 	var report Report
-	err := h.svc.Open(r.Context(), h.pool, KindReport, chi.URLParam(r, "token"), &report)
-	answer(w, r, "report", report, err)
+	lang, err := h.svc.Open(r.Context(), h.pool, KindReport, chi.URLParam(r, "token"), &report)
+	answer(w, r, lang, "report", report, err)
 }
 
 // answer serves a page to a browser and the same data to anything asking for
 // JSON, as the shared invoice does.
-func answer(w http.ResponseWriter, r *http.Request, page string, data any, err error) {
+func answer(w http.ResponseWriter, r *http.Request, lang pagelang.Lang, page string, data any, err error) {
 	privatePage(w)
 	asJSON := strings.Contains(r.Header.Get("Accept"), "json")
 	switch {
 	case err != nil && !asJSON && errs.KindOf(err) == errs.KindNotFound:
 		// Whoever tapped this is a client, not a developer.
-		render(w, r, http.StatusNotFound, "gone", nil)
+		render(w, r, http.StatusNotFound, pagelang.Asked(r.Header.Get("Accept-Language")), "gone", nil)
 	case err != nil:
 		httpx.Error(w, r, err)
 	case asJSON:
 		httpx.JSON(w, r, http.StatusOK, data)
 	default:
-		render(w, r, http.StatusOK, page, data)
+		render(w, r, http.StatusOK, lang, page, data)
 	}
 }

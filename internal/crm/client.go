@@ -24,6 +24,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/pagelang"
 	"github.com/NewMux/mtdrb_go/internal/platform/patch"
 )
 
@@ -64,8 +65,11 @@ type Client struct {
 
 	AllowOverdraft   *bool  `json:"allow_overdraft,omitempty"`
 	DefaultRateMinor *int64 `json:"default_rate_minor,omitempty"`
-	Notes            string `json:"notes"`
-	Tags             []Tag  `json:"tags,omitempty"`
+	// Language is what they are written to in, "en" or "ar"; nil follows the
+	// practice.
+	Language *string `json:"language,omitempty"`
+	Notes    string  `json:"notes"`
+	Tags     []Tag   `json:"tags,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -111,6 +115,7 @@ type CreateInput struct {
 	MedicalNotes          *string
 	AllowOverdraft        *bool
 	DefaultRateMinor      *int64
+	Language              *string
 	Notes                 string
 	TagIDs                []ids.ID
 }
@@ -130,6 +135,9 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Cre
 	if err := validateRate(in.DefaultRateMinor); err != nil {
 		return Client{}, err
 	}
+	if err := validateLanguage(in.Language); err != nil {
+		return Client{}, err
+	}
 	email := normalizeEmail(in.Email)
 
 	clientID := db.ResolveID(in.ID)
@@ -141,14 +149,14 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Cre
 		INSERT INTO clients (
 			id, tenant_id, full_name, email, phone, date_of_birth, status,
 			emergency_contact_name, emergency_contact_phone, medical_notes_encrypted,
-			allow_overdraft, default_rate_minor, notes)
+			allow_overdraft, default_rate_minor, notes, language)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::client_status, $8, $9,
 		        CASE WHEN $10::text IS NULL THEN NULL ELSE pgp_sym_encrypt($10::text, $11::text) END,
-		        $12, $13, $14)
+		        $12, $13, $14, $15)
 		ON CONFLICT (id) DO NOTHING`,
 		clientID, tenantID, strings.TrimSpace(in.FullName), email, trimPtr(in.Phone), in.DateOfBirth,
 		string(in.Status), trimPtr(in.EmergencyContactName), trimPtr(in.EmergencyContactPhone),
-		in.MedicalNotes, s.columnKey, in.AllowOverdraft, in.DefaultRateMinor, strings.TrimSpace(in.Notes))
+		in.MedicalNotes, s.columnKey, in.AllowOverdraft, in.DefaultRateMinor, strings.TrimSpace(in.Notes), in.Language)
 	if err != nil {
 		if db.IsUniqueViolation(err, "clients_tenant_email_key") {
 			return Client{}, errs.Conflict("client_email_taken",
@@ -191,6 +199,7 @@ type UpdateInput struct {
 	MedicalNotes     **string
 	AllowOverdraft   **bool
 	DefaultRateMinor **int64
+	Language         **string
 	Notes            *string
 }
 
@@ -211,6 +220,7 @@ type ClientPatch struct {
 	EmergencyContactPhone patch.Field[string]     `json:"emergency_contact_phone"`
 	AllowOverdraft        patch.Field[bool]       `json:"allow_overdraft"`
 	DefaultRateMinor      patch.Field[int64]      `json:"default_rate_minor"`
+	Language              patch.Field[string]     `json:"language"`
 	Notes                 patch.Field[string]     `json:"notes"`
 }
 
@@ -230,6 +240,7 @@ func (p ClientPatch) Input() UpdateInput {
 		EmergencyContactPhone: p.EmergencyContactPhone.Ptr(),
 		AllowOverdraft:        p.AllowOverdraft.Ptr(),
 		DefaultRateMinor:      p.DefaultRateMinor.Ptr(),
+		Language:              p.Language.Ptr(),
 		Notes:                 p.Notes.Present(),
 	}
 	if p.DateOfBirth.Set {
@@ -258,6 +269,11 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, clientID ids.ID, in Upd
 			return Client{}, err
 		}
 	}
+	if in.Language != nil {
+		if err := validateLanguage(*in.Language); err != nil {
+			return Client{}, err
+		}
+	}
 
 	// COALESCE keeps this a single statement: each parameter either carries a
 	// new value or NULL meaning "leave it". The medical-notes and nullable
@@ -278,7 +294,8 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, clientID ids.ID, in Upd
 				ELSE pgp_sym_encrypt($15::text, $16::text) END,
 			allow_overdraft    = CASE WHEN $17 THEN $18 ELSE allow_overdraft END,
 			default_rate_minor = CASE WHEN $19 THEN $20 ELSE default_rate_minor END,
-			notes = COALESCE($21, notes)
+			notes = COALESCE($21, notes),
+			language = CASE WHEN $22 THEN $23 ELSE language END
 		WHERE id = $1 AND deleted_at IS NULL`,
 		clientID,
 		trimOptional(in.FullName),
@@ -292,6 +309,7 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, clientID ids.ID, in Upd
 		in.AllowOverdraft != nil, deref(in.AllowOverdraft),
 		in.DefaultRateMinor != nil, deref(in.DefaultRateMinor),
 		trimOptional(in.Notes),
+		in.Language != nil, deref(in.Language),
 	)
 	if err != nil {
 		if db.IsUniqueViolation(err, "clients_tenant_email_key") {
@@ -309,7 +327,7 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, clientID ids.ID, in Upd
 const clientColumns = `
 	c.id, c.full_name, c.email, c.phone, c.date_of_birth, c.status::text,
 	c.emergency_contact_name, c.emergency_contact_phone,
-	c.allow_overdraft, c.default_rate_minor, c.notes,
+	c.allow_overdraft, c.default_rate_minor, c.notes, c.language,
 	c.created_at, c.updated_at, c.server_seq`
 
 func scanClient(row pgx.Row) (Client, error) {
@@ -317,7 +335,7 @@ func scanClient(row pgx.Row) (Client, error) {
 	var status string
 	err := row.Scan(&c.ID, &c.FullName, &c.Email, &c.Phone, &c.DateOfBirth, &status,
 		&c.EmergencyContactName, &c.EmergencyContactPhone,
-		&c.AllowOverdraft, &c.DefaultRateMinor, &c.Notes,
+		&c.AllowOverdraft, &c.DefaultRateMinor, &c.Notes, &c.Language,
 		&c.CreatedAt, &c.UpdatedAt, &c.ServerSeq)
 	if err != nil {
 		return Client{}, err
@@ -451,6 +469,14 @@ func validateNames(name string) error {
 	if len(name) > 200 {
 		return errs.Invalid(errs.CodeValidation, "client name is too long").
 			WithField("full_name", "must be at most 200 characters")
+	}
+	return nil
+}
+
+func validateLanguage(code *string) error {
+	if code != nil && !pagelang.Valid(*code) {
+		return errs.Invalid(errs.CodeValidation, "unknown language %q", *code).
+			WithField("language", "must be en or ar, or null to follow the practice")
 	}
 	return nil
 }

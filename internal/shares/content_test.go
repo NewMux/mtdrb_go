@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/NewMux/mtdrb_go/internal/platform/dates"
+	"github.com/NewMux/mtdrb_go/internal/platform/pagelang"
 )
 
 type scenario struct {
@@ -31,8 +32,13 @@ func loadScenario(t *testing.T) scenario {
 
 func page(t *testing.T, name string, data any) string {
 	t.Helper()
+	return pageIn(t, pagelang.English, name, data)
+}
+
+func pageIn(t *testing.T, lang pagelang.Lang, name string, data any) string {
+	t.Helper()
 	var b bytes.Buffer
-	if err := pages.ExecuteTemplate(&b, name, data); err != nil {
+	if err := pages.Execute(&b, lang, name, data); err != nil {
 		t.Fatal(err)
 	}
 	return b.String()

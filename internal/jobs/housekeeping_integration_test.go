@@ -61,8 +61,8 @@ func TestHousekeepingDeletesOnlyWhatHasStoppedMattering(t *testing.T) {
 	token(at.Add(20 * day))  // live
 	reset(at.Add(-3 * day))  // gone
 	reset(at.Add(-time.Hour))
-	key(at.Add(-45 * day)) // gone
-	key(at.Add(-10 * day)) // a device a week offline can still replay
+	key(at.Add(-45 * day))     // gone
+	key(at.Add(-10 * day))     // a device a week offline can still replay
 	applied(at.Add(-45 * day)) // gone
 	applied(at.Add(-10 * day)) // its outbox may still resend it
 	claim(at.Add(-120 * day))
