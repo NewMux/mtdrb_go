@@ -8828,7 +8828,7 @@ export interface components {
             /** Format: int64 */
             unit_price_minor: number;
             package_credits?: number;
-            /** @description Counted from the day each invoice is made */
+            /** @description Counted from the day each invoice is issued */
             credits_expire_days?: number;
         };
         RecurringInvoiceInput: {
@@ -8854,7 +8854,7 @@ export interface components {
              * @default false
              */
             auto_issue: boolean;
-            /** @description Null is due when it is issued */
+            /** @description Counted from the day each invoice is issued. Null follows the practice's invoice_due_days */
             due_days?: number | null;
             /** Format: uuid */
             payment_method_id?: string | null;

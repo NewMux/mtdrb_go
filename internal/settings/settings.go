@@ -202,7 +202,9 @@ func Get(ctx context.Context, tx pgx.Tx, tenantID ids.ID) (Settings, error) {
 		SELECT name, default_currency, timezone, country, language, document_language, digits,
 		       week_start, working_hours, targets, automations, session_timeout_days,
 		       buffer_minutes, allow_overdraft, no_show_is_billable, low_balance_threshold,
-		       EXISTS (SELECT 1 FROM journal_entries),
+		       EXISTS (SELECT 1 FROM journal_entries)
+		         -- What repeats is priced in it, and will be billed in it unasked.
+		         OR EXISTS (SELECT 1 FROM recurring_invoices WHERE deleted_at IS NULL),
 		       vat_registered, trn, vat_rate_bp, prices_include_vat, onboarded_at,
 		       invoice_due_days, invoice_note, cancellation_policy, logo_media_id
 		  FROM tenants WHERE id = $1`, tenantID,

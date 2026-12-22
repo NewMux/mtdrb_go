@@ -73,7 +73,8 @@ export async function practiceProfile(db: Database): Promise<PracticeProfile | n
   const money = await db.selectOne(
     `SELECT 1 FROM invoices WHERE issued_at IS NOT NULL
      UNION ALL SELECT 1 FROM payments
-     UNION ALL SELECT 1 FROM packages LIMIT 1`,
+     UNION ALL SELECT 1 FROM packages
+     UNION ALL SELECT 1 FROM recurring_invoices WHERE deleted_at IS NULL LIMIT 1`,
   );
   return {
     businessName: text('business_name'),

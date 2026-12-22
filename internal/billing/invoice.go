@@ -308,7 +308,7 @@ func (s *Service) DeleteDraft(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) 
 		return errs.Conflict(errs.CodeInvalidTransition,
 			"only an unissued draft can be deleted; issued invoices are voided instead")
 	}
-	return nil
+	return s.draftDealtWith(ctx, tx, invoiceID)
 }
 
 // IssueInput describes issuing a draft.
@@ -345,9 +345,16 @@ func (s *Service) Issue(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Issu
 
 	issueDate := in.IssueDate
 	if issueDate.IsZero() {
-		issueDate = s.clock.Now()
+		// The practice's day and not UTC's: in the evening in New York the two
+		// differ, and an invoice due today would be refused as already late.
+		if issueDate, err = s.practiceToday(ctx, tx); err != nil {
+			return Invoice{}, err
+		}
 	}
 	issueDate = truncateToDay(issueDate)
+	if err := s.countFromIssue(ctx, tx, &invoice, issueDate); err != nil {
+		return Invoice{}, err
+	}
 
 	// What the practice says on every invoice: how long the client has, a note
 	// under the payment details, and its cancellation policy.
@@ -498,6 +505,9 @@ func (s *Service) Issue(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Issu
 		}
 	}
 
+	if err := s.draftDealtWith(ctx, tx, invoice.ID); err != nil {
+		return Invoice{}, err
+	}
 	return s.GetInvoice(ctx, tx, invoice.ID)
 }
 

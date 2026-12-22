@@ -42,8 +42,8 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 394 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 533 offline (all of them again in New York and Dubai), plus 18 against a live server |
+| Server tests | 397 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 534 offline (all of them again in New York and Dubai), plus 18 against a live server |
 | Production Go | ~31,500 lines |
 | Test Go | ~18,100 lines |
 | Migrations | 30, each verified to roll back and reapply |
@@ -93,7 +93,8 @@ Each of these is scheduled; none is new, but the merge makes them matter.
   practice's morning, and a date already due is made when the phone syncs. It
   waits as a draft to check unless told to issue itself, and Today says so.
   Pause, resume, end; a schedule moves in the same transaction that writes the
-  invoice, so none is made twice.
+  invoice, so none is made twice. A draft's days to pay, and its pack's days to
+  train, count from the day it is issued, however long it waited.
 - **Insights** (Business → Insights): clients who have gone quiet, come less
   often, or are about to run out of sessions or time; who comes back month to
   month, average stay, no-shows and late cancellations, busiest hours. Worked

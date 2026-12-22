@@ -194,7 +194,9 @@ function RecurringForm({ item, clientId, clientName, practice, offers }: {
         </Section>
 
         <Section footer={t('recurring.shareNote')}>
-          <FieldRow first label={t('recurring.days')} value={days} onChangeText={setDays} keyboardType="number-pad" placeholder={t('recurring.daysHint')} />
+          <FieldRow first label={t('recurring.days')} value={days} onChangeText={setDays} keyboardType="number-pad"
+            // Left empty it follows the practice, so that is what it says.
+            placeholder={defaultDays ? i18n.number(defaultDays) : t(defaultDays === 0 ? 'recurring.daysHint' : 'recurring.daysNone')} />
           <FieldRow label={t('recurring.note')} value={notes} onChangeText={setNotes} placeholder={t('recurring.noteHint')} />
           <ToggleRow title={t('recurring.auto')} subtitle={t('recurring.autoBody')} value={auto} onChange={setAuto} />
         </Section>

@@ -227,6 +227,12 @@ func TestCalendarFeed(t *testing.T) {
 		t.Errorf("want the first name alone:\n%s", body)
 	}
 
+	// Someone who cancelled their place is not who is coming.
+	place := f.trained(dana, "2026-06-22", 9, "early_cancel")
+	if _, body := f.feed(named, nil); strings.Count(body, "- Dana") != 1 || strings.Count(body, "BEGIN:VEVENT") != 2 {
+		t.Errorf("a cancelled place (%s) is still named:\n%s", place, body)
+	}
+
 	// Cancelling is said, not hidden: a calendar that simply lost the event
 	// may keep showing its copy.
 	sessions := f.must(http.StatusOK, http.MethodGet, "/v1/sessions?from=2026-06-19T00:00:00Z&to=2026-06-21T00:00:00Z", f.access, nil)["sessions"].([]any)
@@ -296,6 +302,14 @@ func TestARepeatingInvoiceOverHTTPAndSync(t *testing.T) {
 	other := f.signup("other@gym.test")
 	f.must(http.StatusNotFound, http.MethodGet, at, other, nil)
 	f.must(http.StatusNotFound, http.MethodPut, at, other, body)
+	// Nor can another practice arrange one for a client who is not theirs: the
+	// foreign key alone would let it.
+	theirs := map[string]any{"client_id": dana, "cadence": "monthly", "starts_on": "2026-07-01", "lines": body["lines"]}
+	f.must(http.StatusNotFound, http.MethodPost, "/v1/recurring-invoices", other, theirs)
+	// It is priced in the practice's currency, which cannot move under it.
+	if status, b := f.do(http.MethodPatch, "/v1/settings", f.access, map[string]any{"currency": "KWD"}); status != http.StatusConflict {
+		t.Errorf("changing the currency = %d %v", status, b)
+	}
 	if s := push("recurring_invoice.delete", map[string]any{"id": id}); s != "applied" {
 		t.Errorf("delete = %s", s)
 	}

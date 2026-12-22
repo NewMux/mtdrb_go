@@ -282,6 +282,8 @@ func TestARepeatingInvoiceThatMakesNoSenseIsRefused(t *testing.T) {
 		"every":          func(in *billing.RecurringInput) { in.Every = 13 },
 		"ends too early": func(in *billing.RecurringInput) { d := on(3, 1); in.EndsOn = &d },
 		"no such client": func(in *billing.RecurringInput) { in.ClientID = ids.New() },
+		"too many":       func(in *billing.RecurringInput) { in.Lines[0].Quantity = 3_000_000_000 },
+		"too dear":       func(in *billing.RecurringInput) { in.Lines[0].UnitPriceMinor = 1 << 62 },
 		"no such method": func(in *billing.RecurringInput) { id := ids.New(); in.PaymentMethodID = &id },
 	} {
 		in := monthly(client)
@@ -293,5 +295,108 @@ func TestARepeatingInvoiceThatMakesNoSenseIsRefused(t *testing.T) {
 		if k := errs.KindOf(err); err == nil || k == errs.KindInternal {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A draft waits to be checked. Seven days to pay and sixty to train are counted
+// from when the client is billed, however long that took.
+func TestADraftThatWaitedIsStillIssuable(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	r := f.save(t, monthly(f.newClient(t, "Dana Rivers")))
+	f.run(t, on(3, 10), true)
+	var id ids.ID
+	if err := f.tx(t, func(tx pgx.Tx) error {
+		// The row's own clock is the wall's; put it where the test's is.
+		return tx.QueryRow(ctx, `UPDATE invoices SET created_at = '2026-03-10 06:00Z' WHERE recurring_invoice_id = $1 RETURNING id`, r.ID).Scan(&id)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.T = on(3, 30).Add(9 * time.Hour)
+	if err := f.tx(t, func(tx pgx.Tx) error {
+		inv, err := f.svc.Issue(ctx, tx, f.tenantID, billing.IssueInput{InvoiceID: id})
+		if err != nil {
+			return err
+		}
+		if !inv.IssueDate.Equal(on(3, 30)) || !inv.DueDate.Equal(on(4, 6)) || !inv.Lines[0].CreditsExpireOn.Equal(on(5, 29)) {
+			t.Errorf("issued %v, due %v, pack ends %v", inv.IssueDate, inv.DueDate, inv.Lines[0].CreditsExpireOn)
+		}
+		b, err := f.svc.BalanceFor(ctx, tx, inv.ClientID)
+		if err == nil && (b.NextExpiry == nil || !b.NextExpiry.Equal(on(5, 29))) {
+			t.Errorf("the pack itself ends %v", b.NextExpiry)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The evening of the 1st in New York is already the 2nd in UTC.
+func TestAnInvoiceIsIssuedOnThePracticesDay(t *testing.T) {
+	f := setup(t)
+	f.clock.T = time.Date(2026, 3, 2, 2, 0, 0, 0, time.UTC)
+	draft := f.packDraft(t, f.newClient(t, "Dana Rivers"))
+	if err := f.tx(t, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(context.Background(), `UPDATE tenants SET timezone = 'America/New_York'`); err != nil {
+			return err
+		}
+		inv, err := f.svc.Issue(context.Background(), tx, f.tenantID, billing.IssueInput{InvoiceID: draft.ID})
+		if err == nil && !inv.IssueDate.Equal(mar1) {
+			t.Errorf("issued on %v", inv.IssueDate)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// "Its draft is waiting for you" is said until it is not.
+func TestTheProblemGoesWithTheDraft(t *testing.T) {
+	for name, settle := range map[string]func(f fixture, tx pgx.Tx, id ids.ID) error{
+		"issued": func(f fixture, tx pgx.Tx, id ids.ID) error {
+			_, err := f.svc.Issue(context.Background(), tx, f.tenantID, billing.IssueInput{InvoiceID: id, IssueDate: on(3, 10)})
+			return err
+		},
+		"deleted": func(f fixture, tx pgx.Tx, id ids.ID) error { return f.svc.DeleteDraft(context.Background(), tx, id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			method := f.addBankMethod(t)
+			in := monthly(f.newClient(t, "Dana Rivers"))
+			in.AutoIssue, in.PaymentMethodID = true, &method
+			r := f.save(t, in)
+			var drafts []ids.ID
+			if err := f.tx(t, func(tx pgx.Tx) error {
+				_, err := tx.Exec(context.Background(), `UPDATE payment_methods SET archived_at = now() WHERE id = $1`, method)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.run(t, on(4, 10), true) // two of them, March's and April's
+			for left := 2; left > 0; left-- {
+				if p := f.recurring(t, r.ID).Problem; p == nil {
+					t.Fatalf("%d drafts are waiting and nothing says so", left)
+				}
+				if err := f.tx(t, func(tx pgx.Tx) error {
+					rows, err := tx.Query(context.Background(),
+						`SELECT id FROM invoices WHERE recurring_invoice_id = $1 AND status = 'draft' AND deleted_at IS NULL`, r.ID)
+					if err != nil {
+						return err
+					}
+					if drafts, err = pgx.CollectRows(rows, pgx.RowTo[ids.ID]); err != nil {
+						return err
+					}
+					if len(drafts) != left {
+						t.Fatalf("%d drafts, want %d", len(drafts), left)
+					}
+					return settle(f, tx, drafts[0])
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if p := f.recurring(t, r.ID).Problem; p != nil {
+				t.Errorf("still says %s", *p)
+			}
+		})
 	}
 }

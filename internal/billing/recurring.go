@@ -47,8 +47,9 @@ type RecurringLine struct {
 	Quantity       int      `json:"quantity"`
 	UnitPriceMinor int64    `json:"unit_price_minor"`
 	PackageCredits *int     `json:"package_credits,omitempty"`
-	// CreditsExpireDays counts from the day each invoice is made: a fixed
-	// date would be right once.
+	// CreditsExpireDays counts from the day each invoice is made, and again
+	// from its issue if it waited (countFromIssue): a fixed date would be
+	// right once.
 	CreditsExpireDays *int `json:"credits_expire_days,omitempty"`
 }
 
@@ -138,12 +139,25 @@ func nextFrom(start time.Time, c Cadence, every int, ends *time.Time, day time.T
 	}
 }
 
+// The most a repeating invoice may hold. Nobody watches the worker, and a figure
+// the invoice's own columns could not carry would stop the practice's other
+// invoices from being made with it, every morning.
+const (
+	maxLines     = 100
+	maxQuantity  = 10_000
+	maxCredits   = 10_000
+	maxUnitPrice = 1_000_000_000_000
+)
+
 func (in *RecurringInput) validate() error {
 	invalid := func(field, message string) error {
 		return errs.Invalid(errs.CodeValidation, "%s %s", field, message).WithField(field, message)
 	}
 	if len(in.Lines) == 0 {
 		return invalid("lines", "is required")
+	}
+	if len(in.Lines) > maxLines {
+		return invalid("lines", "must be 100 or fewer")
 	}
 	var total int64
 	for i, l := range in.Lines {
@@ -156,6 +170,9 @@ func (in *RecurringInput) validate() error {
 		}
 		if d := l.CreditsExpireDays; d != nil && (*d < 1 || *d > 3650 || line.Kind != LinePackage) {
 			return invalid("lines", "credits_expire_days must be 1 to 3650, on a package line")
+		}
+		if l.Quantity > maxQuantity || l.UnitPriceMinor > maxUnitPrice || (l.PackageCredits != nil && *l.PackageCredits > maxCredits) {
+			return invalid("lines", "has a quantity, price or credit count that is too large")
 		}
 		in.Lines[i].Kind, in.Lines[i].Description = line.Kind, line.Description
 		total += line.AmountMinor
@@ -221,6 +238,16 @@ func (s *Service) SaveRecurring(ctx context.Context, tx pgx.Tx, tenantID ids.ID,
 	var next *time.Time
 	switch {
 	case created:
+		// Asked here and not left to the foreign key, which is checked without
+		// row-level security and would accept another practice's client.
+		var known bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM clients WHERE id = $1 AND deleted_at IS NULL)`,
+			in.ClientID).Scan(&known); err != nil {
+			return RecurringInvoice{}, errs.Internal(err, "find who a recurring invoice is for")
+		}
+		if !known {
+			return RecurringInvoice{}, errs.NotFound("client")
+		}
 		from := today
 		if !in.StartsOn.Before(today.AddDate(0, 0, -startGrace)) {
 			from = in.StartsOn
@@ -521,4 +548,59 @@ func (s *Service) makeRecurring(ctx context.Context, tx pgx.Tx, tenantID ids.ID,
 		return false, err
 	}
 	return false, nil
+}
+
+// countFromIssue moves the dates on a draft a repeating invoice made by the
+// days it waited to be checked. "Seven days to pay" is seven days from when the
+// client is billed: without this a draft left for longer than that could not
+// be issued at all, and a pack would lose the days its draft had waited.
+func (s *Service) countFromIssue(ctx context.Context, tx pgx.Tx, invoice *Invoice, issueDate time.Time) error {
+	if invoice.RecurringInvoiceID == nil {
+		return nil
+	}
+	// Held from here because draftDealtWith writes it: the worker takes it
+	// before the invoice counter, and so must this.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM recurring_invoices WHERE id = $1 FOR UPDATE`, *invoice.RecurringInvoiceID); err != nil {
+		return errs.Internal(err, "lock recurring invoice")
+	}
+	var waited int
+	if err := tx.QueryRow(ctx, `
+		SELECT greatest($2::date - (i.created_at AT TIME ZONE t.timezone)::date, 0)
+		  FROM invoices i JOIN tenants t ON t.id = i.tenant_id WHERE i.id = $1`,
+		invoice.ID, issueDate).Scan(&waited); err != nil {
+		return errs.Internal(err, "count how long a draft waited")
+	}
+	if waited == 0 {
+		return nil
+	}
+	if invoice.DueDate != nil {
+		due := invoice.DueDate.AddDate(0, 0, waited)
+		invoice.DueDate = &due
+	}
+	for i := range invoice.Lines {
+		l := &invoice.Lines[i]
+		if l.CreditsExpireOn == nil {
+			continue
+		}
+		expires := l.CreditsExpireOn.AddDate(0, 0, waited)
+		l.CreditsExpireOn = &expires
+		if _, err := tx.Exec(ctx, `UPDATE invoice_lines SET credits_expire_on = $2 WHERE id = $1`, l.ID, expires); err != nil {
+			return errs.Internal(err, "move a pack's expiry")
+		}
+	}
+	return nil
+}
+
+// draftDealtWith stops a repeating invoice saying that a draft is waiting, once
+// the last one that was has been issued or thrown away.
+func (s *Service) draftDealtWith(ctx context.Context, tx pgx.Tx, invoiceID ids.ID) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE recurring_invoices r SET problem = NULL
+		  FROM invoices i
+		 WHERE i.id = $1 AND r.id = i.recurring_invoice_id AND r.problem = $2
+		   AND NOT EXISTS (SELECT 1 FROM invoices o
+		                    WHERE o.recurring_invoice_id = r.id AND o.id <> i.id
+		                      AND o.status = 'draft' AND o.deleted_at IS NULL)`,
+		invoiceID, string(ProblemLeftAsDraft))
+	return errs.Wrap(err, "clear a recurring invoice's problem")
 }

@@ -35,7 +35,8 @@ export function RecurringRow({ item, first, named = true }: { item: RecurringInv
       trailing={(
         <AmountTag amount={money(item.totalMinor, item.currency)}
           tag={item.paused ? <Tag label={t('recurring.paused')} hue={item.problem ? 'orange' : 'gray'} />
-            : item.problem ? <Tag label={t('invoices.status.draft')} hue="orange" />
+            : item.problem === 'left_as_draft' ? <Tag label={t('invoices.status.draft')} hue="orange" />
+            : item.problem ? <Tag label={t('recurring.missed')} hue="orange" />
             : item.autoIssue ? <Tag label={t('recurring.autoTag')} hue="green" /> : null} />
       )}
       onPress={() => router.push({ pathname: '/recurring/edit', params: { id: item.id } })}

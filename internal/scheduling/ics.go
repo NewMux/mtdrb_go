@@ -121,7 +121,9 @@ func (s *Service) OpenCalendarFeed(ctx context.Context, pool *db.Pool, token str
 			       CASE WHEN $3 THEN coalesce((
 			              SELECT string_agg(split_part(btrim(c.full_name), ' ', 1), ', ' ORDER BY c.full_name, c.id)
 			                FROM session_attendees sa JOIN clients c ON c.id = sa.client_id
-			               WHERE sa.session_id = s.id AND c.erased_at IS NULL), '') ELSE '' END
+			               WHERE sa.session_id = s.id AND c.erased_at IS NULL
+			                 -- Not whoever cancelled their place in one that goes ahead.
+			                 AND (s.status = 'cancelled' OR sa.status NOT IN ('early_cancel', 'late_cancel'))), '') ELSE '' END
 			  FROM sessions s
 			  JOIN session_types t ON t.id = s.session_type_id
 			  LEFT JOIN locations l ON l.id = s.location_id

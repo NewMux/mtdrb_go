@@ -57,6 +57,13 @@ describe('the practice as the device knows it', () => {
     await db.execute(`UPDATE invoices SET issued_at = '2026-02-01T00:00:00Z', status = 'issued'`);
     expect((await practiceProfile(db))?.currencyLocked).toBe(true);
   });
+
+  it('locks it too while an invoice repeats in it', async () => {
+    await db.execute(`INSERT INTO recurring_invoices (id, client_id, currency, lines, cadence, starts_on) VALUES ('r1', 'c1', 'BHD', '[]', 'monthly', '2026-03-01')`);
+    expect((await practiceProfile(db))?.currencyLocked).toBe(true);
+    await db.execute(`UPDATE recurring_invoices SET deleted_at = '2026-02-01T00:00:00Z'`);
+    expect((await practiceProfile(db))?.currencyLocked).toBe(false);
+  });
 });
 
 describe('saving settings', () => {

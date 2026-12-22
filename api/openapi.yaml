@@ -4762,7 +4762,7 @@ components:
         quantity: { type: integer, minimum: 1 }
         unit_price_minor: { type: integer, format: int64, minimum: 0 }
         package_credits: { type: integer }
-        credits_expire_days: { type: integer, minimum: 1, maximum: 3650, description: "Counted from the day each invoice is made" }
+        credits_expire_days: { type: integer, minimum: 1, maximum: 3650, description: "Counted from the day each invoice is issued" }
 
     RecurringInvoiceInput:
       type: object
@@ -4780,7 +4780,7 @@ components:
         starts_on: { type: string, format: date, description: "The first date, which sets the day of every later one. The 31st is the last day of a shorter month." }
         ends_on: { type: [string, "null"], format: date }
         auto_issue: { type: boolean, default: false, description: Issue it, rather than leave a draft }
-        due_days: { type: [integer, "null"], minimum: 0, maximum: 365, description: Null is due when it is issued }
+        due_days: { type: [integer, "null"], minimum: 0, maximum: 365, description: "Counted from the day each invoice is issued. Null follows the practice's invoice_due_days"}
         payment_method_id: { type: [string, "null"], format: uuid }
 
     RecurringInvoice:
