@@ -17,12 +17,15 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/crm"
 	"github.com/NewMux/mtdrb_go/internal/dashboard"
 	"github.com/NewMux/mtdrb_go/internal/db"
+	"github.com/NewMux/mtdrb_go/internal/expenses"
+	"github.com/NewMux/mtdrb_go/internal/exports"
 	"github.com/NewMux/mtdrb_go/internal/jobs"
 	"github.com/NewMux/mtdrb_go/internal/ledger"
 	"github.com/NewMux/mtdrb_go/internal/mail"
 	"github.com/NewMux/mtdrb_go/internal/media"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
 	"github.com/NewMux/mtdrb_go/internal/programming"
+	"github.com/NewMux/mtdrb_go/internal/reports"
 	"github.com/NewMux/mtdrb_go/internal/scheduling"
 	"github.com/NewMux/mtdrb_go/internal/settings"
 	"github.com/NewMux/mtdrb_go/internal/subscription"
@@ -81,6 +84,8 @@ type Services struct {
 	CRM         *crm.Service
 	Media       *media.Service
 	Billing     *billing.Service
+	Expenses    *expenses.Service
+	Reports     *reports.Service
 	Scheduling  *scheduling.Service
 	Sync        *sync.Service
 	Dashboard   *dashboard.Service
@@ -122,6 +127,8 @@ func New(o Options) *Services {
 	s.Ledger = ledger.NewService(wall)
 	s.Programming = programming.NewService(wall)
 	s.Billing = billing.NewService(s.Ledger, wall)
+	s.Expenses = expenses.NewService(s.Ledger, wall)
+	s.Reports = reports.NewService(s.Billing, s.Ledger, wall)
 	s.Scheduling = scheduling.NewService(s.Billing, s.Ledger, wall)
 	s.Auth = auth.NewService(o.Pool, s.Issuer, s.Ledger,
 		auth.LibrarySeeders{s.Programming, s.Scheduling}, wall, argon).
@@ -159,11 +166,15 @@ func (s *Services) Handlers() api.Deps {
 		CRM:             crm.NewHandler(s.CRM, pool),
 		Scheduling:      scheduling.NewHandler(s.Scheduling, s.Billing, pool),
 		Billing:         billing.NewHandler(s.Billing, pool, s.publicBaseURL),
+		Expenses:        expenses.NewHandler(s.Expenses, pool),
+		Reports:         reports.NewHandler(s.Reports, pool),
+		Exports:         exports.NewHandler(pool, s.Clock),
 		Programming:     programming.NewHandler(s.Programming, pool),
 		Sync: sync.NewHandler(s.Sync, pool, sync.Dependencies{
 			CRM:         s.CRM,
 			Scheduling:  s.Scheduling,
 			Billing:     s.Billing,
+			Expenses:    s.Expenses,
 			Programming: s.Programming,
 		}),
 		Dashboard:   dashboard.NewHandler(s.Dashboard, pool),

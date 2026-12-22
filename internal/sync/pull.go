@@ -138,6 +138,16 @@ var collections = []collection{
 		instrument::text AS instrument, received_on, reference, notes,
 		journal_entry_id, reversed_by, reverses_id, created_at`},
 
+	{"expenses", "expenses", `id, spent_on, amount_minor, currency, category,
+		instrument::text AS instrument, vendor, notes, receipt_media_id,
+		voided_at, void_reason, created_at, updated_at`},
+
+	// The categories an expense is filed under are the expense accounts
+	// themselves. The rest of the chart stays on the server: a trainer is
+	// never shown account codes (ADR 0001).
+	{"expense_categories", `(SELECT * FROM accounts WHERE type = 'expense' AND slug IS NOT NULL) a`,
+		`id, slug, name, is_system, archived_at`},
+
 	{"exercises", "exercises", `id, name, category::text AS category, primary_muscle,
 		equipment, instructions, video_url, demo_media_id, is_custom, archived_at`},
 

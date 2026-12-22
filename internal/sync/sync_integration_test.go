@@ -14,6 +14,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/billing"
 	"github.com/NewMux/mtdrb_go/internal/crm"
 	"github.com/NewMux/mtdrb_go/internal/db"
+	"github.com/NewMux/mtdrb_go/internal/expenses"
 	"github.com/NewMux/mtdrb_go/internal/ledger"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
@@ -62,7 +63,8 @@ func setup(t *testing.T) fixture {
 		ledger: ledgerSvc,
 		deps: sync.Dependencies{
 			CRM: crmSvc, Scheduling: schedulingSvc,
-			Billing: billingSvc, Programming: programmingSvc,
+			Billing: billingSvc, Expenses: expenses.NewService(ledgerSvc, c),
+			Programming: programmingSvc,
 		},
 		pool:     pool,
 		tenantID: tenantID,

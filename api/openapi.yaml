@@ -43,6 +43,14 @@ tags:
   - name: Scheduling
   - name: Credits
   - name: Invoices
+  - name: Expenses
+    description: |
+      Money the practice spent, each posted to an expense account. Never
+      edited: a mistake is voided and entered again.
+  - name: Reports
+    description: |
+      The books, computed from the ledger when asked for. Not synced to
+      devices: a report is only worth reading fresh.
   - name: Programming
   - name: Public
     description: The unauthenticated shared-invoice link.
@@ -749,7 +757,9 @@ paths:
         waivers (every version, with its text), waiver_signatures (with
         `drawn`, never the strokes, the signed text or the address), packages,
         credit_transactions, session_types, locations, package_offers,
-        sessions, session_attendees, invoices, payments, exercises, programs,
+        sessions, session_attendees, invoices, payments, expenses,
+        expense_categories (the expense accounts, without their codes),
+        exercises, programs,
         program_assignments, workout_sessions, set_logs, workout_exercises
         (swaps and exercise notes). Encrypted medical notes and share-token
         hashes are never sent.
@@ -1726,6 +1736,354 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Receivables" }
+
+  # -------------------------------------------------------------------------
+  # Expenses, reports and exports
+  # -------------------------------------------------------------------------
+  /v1/expenses:
+    get:
+      tags: [Expenses]
+      summary: List expenses, newest first
+      description: Voided expenses are included, with `voided_at` set.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: Expenses
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  expenses:
+                    type: array
+                    items: { $ref: "#/components/schemas/Expense" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    post:
+      tags: [Expenses]
+      summary: Record an expense
+      description: |
+        Posts DR the category's expense account, CR cash, bank or wallet by
+        `instrument`. Send a device-minted `id`: the same expense arriving
+        again is answered with the first. A receipt must already be uploaded
+        and confirmed (POST /v1/media/uploads with kind `receipt`).
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExpenseInput" }
+      responses:
+        "201":
+          description: Recorded and posted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Expense" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/expenses/{expenseID}:
+    parameters:
+      - { name: expenseID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Expenses]
+      summary: One expense
+      responses:
+        "200":
+          description: Expense
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Expense" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/expenses/{expenseID}/void:
+    parameters:
+      - { name: expenseID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Expenses]
+      summary: Void an expense entered in error
+      description: |
+        Expenses are never edited. A void posts the reversing entry on the
+        expense's own date, so the month it was wrongly counted in is put
+        right. Voiding one already void changes nothing.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Voided
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Expense" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/expenses/{expenseID}/receipt:
+    parameters:
+      - { name: expenseID, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Expenses]
+      summary: Attach, replace or remove an expense's receipt
+      description: A photo needs a connection and an expense does not, so one
+        recorded offline gets its receipt here afterwards. Null removes it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [media_id]
+              properties:
+                media_id: { type: string, format: uuid, nullable: true }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Expense" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/expense-categories:
+    get:
+      tags: [Expenses]
+      summary: What an expense can be filed under
+      description: Each category is an expense account in the ledger.
+      responses:
+        "200":
+          description: Categories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  categories:
+                    type: array
+                    items: { $ref: "#/components/schemas/ExpenseCategory" }
+    post:
+      tags: [Expenses]
+      summary: Add a category of your own
+      description: A name already in use, in any letter case, is a
+        `category_exists` conflict.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string, maxLength: 60 }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpenseCategory" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/reports/profit-and-loss:
+    get:
+      tags: [Reports]
+      summary: What was earned and spent over a period
+      description: |
+        Revenue is what was earned by delivering sessions, not what was
+        invoiced or collected. An account that came to nothing over the period
+        (an expense entered and voided) is left out.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfitAndLoss" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/reports/trial-balance:
+    get:
+      tags: [Reports]
+      summary: Every account's position at a date
+      description: |
+        The accountant's check that the books balance: `balanced` is always
+        true, because the database refuses an entry that does not.
+      parameters:
+        - { name: as_of, in: query, schema: { type: string, format: date }, description: Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrialBalance" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/reports/receivables:
+    get:
+      tags: [Reports]
+      summary: Who owes what, and for how long
+      description: |
+        The aged totals of GET /v1/receivables with the invoices and clients
+        behind them. Invoices are the most overdue first; clients the largest
+        balance first.
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReceivablesDetail" }
+
+  /v1/reports/cash:
+    get:
+      tags: [Reports]
+      summary: Money collected, by month and instrument
+      description: |
+        Net of payments since reversed, which leave the month they were
+        wrongly counted in. Every month of the period is listed. At most ten
+        years.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CashReport" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/reports/overview:
+    get:
+      tags: [Reports]
+      summary: The last few months side by side
+      description: |
+        Oldest first, this month last. `earned`, `expenses` and `collected`
+        are each month's own movement; `outstanding` and `unearned` are where
+        things stood at the end of it.
+      parameters:
+        - { name: months, in: query, schema: { type: integer, default: 6, minimum: 1, maximum: 24 } }
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportsOverview" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/exports/journal.csv:
+    get:
+      tags: [Reports]
+      summary: Every ledger line of a period
+      description: |
+        UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+        the practice's own calendar dates. One row per journal line, with its account. Amounts are given as
+        a decimal in the currency's precision and again in minor units; a
+        correction is its own negative row on the date of what it corrects.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: The file, as an attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/exports/invoices.csv:
+    get:
+      tags: [Reports]
+      summary: Every invoice issued in a period
+      description: |
+        UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+        the practice's own calendar dates. Void invoices are included, so the numbering has no gaps; drafts are not. Amounts are given as
+        a decimal in the currency's precision and again in minor units; a
+        correction is its own negative row on the date of what it corrects.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: The file, as an attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/exports/payments.csv:
+    get:
+      tags: [Reports]
+      summary: Payments received in a period
+      description: |
+        UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+        the practice's own calendar dates. Reversals are included. Amounts are given as
+        a decimal in the currency's precision and again in minor units; a
+        correction is its own negative row on the date of what it corrects.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: The file, as an attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/exports/expenses.csv:
+    get:
+      tags: [Reports]
+      summary: Expenses of a period
+      description: |
+        UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+        the practice's own calendar dates. Voids are included. Amounts are given as
+        a decimal in the currency's precision and again in minor units; a
+        correction is its own negative row on the date of what it corrects.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: The file, as an attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/exports/sessions.csv:
+    get:
+      tags: [Reports]
+      summary: Sessions of a period, one row per client
+      description: |
+        UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+        the practice's own calendar dates. Coaching notes are not included. Amounts are given as
+        a decimal in the currency's precision and again in minor units; a
+        correction is its own negative row on the date of what it corrects.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: First day. Defaults to the first of this month in the practice's timezone. }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Last day, inclusive. Defaults to today in the practice's timezone. }
+      responses:
+        "200":
+          description: The file, as an attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
 
   /v1/dashboard:
     get:
@@ -3216,6 +3574,8 @@ components:
         - workout.complete
         - payment.record
         - payment.reverse
+        - expense.record
+        - expense.void
         - client.create
         - client.update
         - biometrics.record
@@ -3255,6 +3615,11 @@ components:
         device-minted `id` for the payment. payment.reverse takes
         `payment_id`, `reason` and an optional device-minted `id` for the
         compensating row (see POST /v1/invoices/{invoiceID}/payments/{paymentID}/reverse).
+
+        expense.record carries a whole expense (`ExpenseInput`) with its
+        device-minted `id` and its `spent_on`, both required here, and posts
+        as POST /v1/expenses does. expense.void takes `expense_id` and an
+        optional `reason`, and is idempotent.
 
         attendance.mark on an attendee of a cancelled session is a
         `session_cancelled` conflict.
@@ -3973,6 +4338,170 @@ components:
               to_days: { type: integer }
               amount_minor: { type: integer, format: int64 }
               invoice_count: { type: integer }
+
+    Expense:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        spent_on: { type: string, format: date }
+        amount_minor: { type: integer, format: int64 }
+        currency: { type: string }
+        category: { type: string, description: The `slug` of an ExpenseCategory. }
+        instrument: { $ref: "#/components/schemas/PaymentInstrument" }
+        vendor: { type: string }
+        notes: { type: string }
+        receipt_media_id: { type: string, format: uuid, nullable: true }
+        journal_entry_id: { type: string, format: uuid }
+        voided_at: { type: string, format: date-time, nullable: true }
+        void_reason: { type: string }
+        void_entry_id: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        server_seq: { type: integer, format: int64 }
+
+    ExpenseInput:
+      type: object
+      required: [amount_minor, category, instrument]
+      properties:
+        id: { type: string, format: uuid }
+        spent_on:
+          type: string
+          format: date
+          description: Defaults to the practice's today. Not in the future.
+        amount_minor: { type: integer, format: int64, minimum: 1 }
+        currency: { type: string, description: The practice's currency, and the default. }
+        category: { type: string }
+        instrument: { $ref: "#/components/schemas/PaymentInstrument" }
+        vendor: { type: string, maxLength: 200 }
+        notes: { type: string, maxLength: 2000 }
+        receipt_media_id: { type: string, format: uuid, nullable: true }
+
+    ExpenseCategory:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string, examples: ["expense_floor_rent"] }
+        code: { type: string, examples: ["5000"] }
+        name: { type: string }
+        is_system: { type: boolean, description: One every practice starts with. }
+        archived_at: { type: string, format: date-time, nullable: true }
+        server_seq: { type: integer, format: int64 }
+
+    AccountBalance:
+      type: object
+      properties:
+        account_id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [asset, liability, equity, revenue, expense] }
+        slug: { type: string }
+        debits_minor: { type: integer, format: int64 }
+        credits_minor: { type: integer, format: int64 }
+        balance_minor:
+          type: integer
+          format: int64
+          description: Signed so that positive means more of what the account is for.
+
+    ProfitAndLoss:
+      type: object
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        currency: { type: string }
+        revenue:
+          type: array
+          items: { $ref: "#/components/schemas/AccountBalance" }
+        expenses:
+          type: array
+          items: { $ref: "#/components/schemas/AccountBalance" }
+        gross_revenue_minor: { type: integer, format: int64 }
+        operating_expenses_minor: { type: integer, format: int64 }
+        net_profit_minor: { type: integer, format: int64 }
+
+    TrialBalance:
+      type: object
+      properties:
+        as_of: { type: string, format: date }
+        currency: { type: string }
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/AccountBalance" }
+        total_debits_minor: { type: integer, format: int64 }
+        total_credits_minor: { type: integer, format: int64 }
+        balanced: { type: boolean }
+
+    ReceivablesDetail:
+      allOf:
+        - $ref: "#/components/schemas/Receivables"
+        - type: object
+          properties:
+            invoices:
+              type: array
+              items:
+                type: object
+                properties:
+                  invoice_id: { type: string, format: uuid }
+                  number: { type: string }
+                  client_id: { type: string, format: uuid }
+                  client_name: { type: string }
+                  issue_date: { type: string, format: date, nullable: true }
+                  due_date: { type: string, format: date, nullable: true }
+                  total_minor: { type: integer, format: int64 }
+                  balance_minor: { type: integer, format: int64 }
+                  days_overdue: { type: integer }
+            clients:
+              type: array
+              items:
+                type: object
+                properties:
+                  client_id: { type: string, format: uuid }
+                  client_name: { type: string }
+                  balance_minor: { type: integer, format: int64 }
+                  overdue_minor: { type: integer, format: int64 }
+                  invoice_count: { type: integer }
+                  oldest_days_overdue: { type: integer }
+
+    CashByInstrument:
+      type: object
+      properties:
+        instrument: { $ref: "#/components/schemas/PaymentInstrument" }
+        amount_minor: { type: integer, format: int64 }
+
+    CashReport:
+      type: object
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        currency: { type: string }
+        total_minor: { type: integer, format: int64 }
+        by_instrument:
+          type: array
+          items: { $ref: "#/components/schemas/CashByInstrument" }
+        months:
+          type: array
+          items:
+            type: object
+            properties:
+              month: { type: string, format: date, description: The first of the month. }
+              total_minor: { type: integer, format: int64 }
+              by_instrument:
+                type: array
+                items: { $ref: "#/components/schemas/CashByInstrument" }
+
+    ReportsOverview:
+      type: object
+      properties:
+        currency: { type: string }
+        months:
+          type: array
+          items:
+            type: object
+            properties:
+              month: { type: string, format: date, description: The first of the month. }
+              earned_minor: { type: integer, format: int64 }
+              expenses_minor: { type: integer, format: int64 }
+              collected_minor: { type: integer, format: int64 }
+              outstanding_minor: { type: integer, format: int64 }
+              unearned_minor: { type: integer, format: int64 }
 
     PublicInvoice:
       type: object

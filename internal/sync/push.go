@@ -10,6 +10,7 @@ import (
 
 	"github.com/NewMux/mtdrb_go/internal/billing"
 	"github.com/NewMux/mtdrb_go/internal/crm"
+	"github.com/NewMux/mtdrb_go/internal/expenses"
 	"github.com/NewMux/mtdrb_go/internal/ledger"
 	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
@@ -54,6 +55,11 @@ const (
 	// A payment entered in error is corrected with a reversing payment, never
 	// deleted (ADR 0001), and that correction is as offline as the mistake.
 	OpReversePayment OperationType = "payment.reverse"
+
+	// Money out, with the same rules: a strict intent under the id the device
+	// minted, and a mistake is voided rather than edited.
+	OpRecordExpense OperationType = "expense.record"
+	OpVoidExpense   OperationType = "expense.void"
 
 	// Cheap to support offline and routinely done on a gym floor.
 	OpCreateClient     OperationType = "client.create"
@@ -152,6 +158,7 @@ type Dependencies struct {
 	CRM         *crm.Service
 	Scheduling  *scheduling.Service
 	Billing     *billing.Service
+	Expenses    *expenses.Service
 	Programming *programming.Service
 }
 
@@ -486,6 +493,40 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 		out, err := deps.Billing.ReversePayment(ctx, tx, tenantID, billing.ReversePaymentInput{
 			ID: in.ID, PaymentID: in.PaymentID, Reason: in.Reason, By: actor,
 		})
+		return encode(out, err)
+
+	case OpRecordExpense:
+		var in expenses.RecordRequest
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if in.ID == nil || *in.ID == ids.Nil {
+			return nil, errNeedsID("an expense")
+		}
+		if err := trainerOnly(ctx); err != nil {
+			return nil, err
+		}
+		// Defaulting to the server's today would date it when the phone next
+		// found signal, perhaps in another month.
+		if in.SpentOn == nil || in.SpentOn.IsZero() {
+			return nil, errs.Invalid(errs.CodeValidation, "an expense queued on a device needs its date").
+				WithField("spent_on", "is required")
+		}
+		out, err := deps.Expenses.Record(ctx, tx, tenantID, in.ToInput(actor))
+		return encode(out, err)
+
+	case OpVoidExpense:
+		var in struct {
+			ExpenseID ids.ID `json:"expense_id"`
+			Reason    string `json:"reason"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if err := trainerOnly(ctx); err != nil {
+			return nil, err
+		}
+		out, err := deps.Expenses.Void(ctx, tx, in.ExpenseID, in.Reason, actor)
 		return encode(out, err)
 
 	case OpCreateClient:

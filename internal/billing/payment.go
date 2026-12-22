@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/NewMux/mtdrb_go/internal/db"
 	"github.com/NewMux/mtdrb_go/internal/ledger"
+	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
 	"github.com/NewMux/mtdrb_go/internal/platform/money"
@@ -407,65 +409,154 @@ type Receivables struct {
 	OutstandingCount int           `json:"outstanding_count"`
 }
 
+// ReceivableInvoice is one unpaid invoice, as the detailed report lists it.
+type ReceivableInvoice struct {
+	InvoiceID    ids.ID      `json:"invoice_id"`
+	Number       string      `json:"number"`
+	ClientID     ids.ID      `json:"client_id"`
+	ClientName   string      `json:"client_name"`
+	IssueDate    *dates.Date `json:"issue_date"`
+	DueDate      *dates.Date `json:"due_date"`
+	TotalMinor   int64       `json:"total_minor"`
+	BalanceMinor int64       `json:"balance_minor"`
+	// DaysOverdue is zero for an invoice not yet due, or with no due date.
+	DaysOverdue int `json:"days_overdue"`
+}
+
+// ReceivableClient is what one client owes across their invoices.
+type ReceivableClient struct {
+	ClientID     ids.ID `json:"client_id"`
+	ClientName   string `json:"client_name"`
+	BalanceMinor int64  `json:"balance_minor"`
+	OverdueMinor int64  `json:"overdue_minor"`
+	InvoiceCount int    `json:"invoice_count"`
+	// OldestDaysOverdue is how late their latest-running invoice is.
+	OldestDaysOverdue int `json:"oldest_days_overdue"`
+}
+
+// ReceivablesDetail is the ageing report with the invoices and clients
+// behind its totals.
+type ReceivablesDetail struct {
+	Receivables
+	Invoices []ReceivableInvoice `json:"invoices"`
+	Clients  []ReceivableClient  `json:"clients"`
+}
+
 // ReceivablesReport totals what is owed, in the PRD's ageing bands.
+func (s *Service) ReceivablesReport(ctx context.Context, tx pgx.Tx, currency string) (Receivables, error) {
+	detail, err := s.ReceivablesDetail(ctx, tx, currency)
+	return detail.Receivables, err
+}
+
+// ReceivablesDetail lists what is owed, most overdue first, and totals it in
+// the PRD's ageing bands.
 //
 // Computed from invoices and their payments rather than from a stored balance,
 // so it cannot drift, and bucketed by how overdue each invoice is today rather
-// than by a flag some job set overnight.
-func (s *Service) ReceivablesReport(ctx context.Context, tx pgx.Tx, currency string) (Receivables, error) {
-	today := truncateToDay(s.clock.Now())
+// than by a flag some job set overnight. "Today" is the practice's: at 01:00
+// in Dubai it is still yesterday in UTC, and an invoice due yesterday is late.
+func (s *Service) ReceivablesDetail(ctx context.Context, tx pgx.Tx, currency string) (ReceivablesDetail, error) {
+	today, err := s.practiceToday(ctx, tx)
+	if err != nil {
+		return ReceivablesDetail{}, err
+	}
 
 	rows, err := tx.Query(ctx, `
-		SELECT i.due_date, i.total_minor - `+paidSum+` AS balance
+		SELECT i.id, coalesce(i.number, ''), i.client_id, c.full_name, i.issue_date, i.due_date,
+		       i.total_minor, i.total_minor - `+paidSum+` AS balance
 		  FROM invoices i
-		 WHERE i.deleted_at IS NULL AND i.status IN ('issued', 'partially_paid')`)
+		  JOIN clients c ON c.id = i.client_id
+		 WHERE i.deleted_at IS NULL AND i.status IN ('issued', 'partially_paid')
+		 ORDER BY i.due_date NULLS LAST, i.number`)
 	if err != nil {
-		return Receivables{}, errs.Internal(err, "compute receivables")
+		return ReceivablesDetail{}, errs.Internal(err, "compute receivables")
 	}
 	defer rows.Close()
 
-	report := Receivables{
-		Currency: currency,
-		Buckets: []AgingBucket{
-			{Label: "1-30 days", FromDays: 1, ToDays: 30},
-			{Label: "31-60 days", FromDays: 31, ToDays: 60},
-			{Label: "60+ days", FromDays: 61},
+	report := ReceivablesDetail{
+		Receivables: Receivables{
+			Currency: currency,
+			Buckets: []AgingBucket{
+				{Label: "1-30 days", FromDays: 1, ToDays: 30},
+				{Label: "31-60 days", FromDays: 31, ToDays: 60},
+				{Label: "60+ days", FromDays: 61},
+			},
 		},
+		Invoices: []ReceivableInvoice{},
+		Clients:  []ReceivableClient{},
 	}
+	byClient := map[ids.ID]int{}
 
 	for rows.Next() {
-		var dueDate *time.Time
-		var balance int64
-		if err := rows.Scan(&dueDate, &balance); err != nil {
-			return Receivables{}, errs.Internal(err, "scan receivable")
+		var inv ReceivableInvoice
+		var issued, due *time.Time
+		if err := rows.Scan(&inv.InvoiceID, &inv.Number, &inv.ClientID, &inv.ClientName,
+			&issued, &due, &inv.TotalMinor, &inv.BalanceMinor); err != nil {
+			return ReceivablesDetail{}, errs.Internal(err, "scan receivable")
 		}
+		balance := inv.BalanceMinor
 		if balance <= 0 {
 			continue
 		}
+		inv.IssueDate, inv.DueDate = dates.Ptr(issued), dates.Ptr(due)
 		report.TotalMinor += balance
 		report.OutstandingCount++
 
-		if dueDate == nil || !dueDate.Before(today) {
+		at, seen := byClient[inv.ClientID]
+		if !seen {
+			at = len(report.Clients)
+			byClient[inv.ClientID] = at
+			report.Clients = append(report.Clients, ReceivableClient{ClientID: inv.ClientID, ClientName: inv.ClientName})
+		}
+		client := &report.Clients[at]
+		client.BalanceMinor += balance
+		client.InvoiceCount++
+
+		if due == nil || !due.Before(today) {
 			report.NotYetDueMinor += balance
+			report.Invoices = append(report.Invoices, inv)
 			continue
 		}
 		report.OverdueMinor += balance
+		client.OverdueMinor += balance
 
-		days := int(today.Sub(*dueDate).Hours() / 24)
+		days := int(today.Sub(*due).Hours() / 24)
+		inv.DaysOverdue = days
+		client.OldestDaysOverdue = max(client.OldestDaysOverdue, days)
+		report.Invoices = append(report.Invoices, inv)
+
+		bucket := 2
 		switch {
 		case days <= 30:
-			report.Buckets[0].AmountMinor += balance
-			report.Buckets[0].InvoiceCount++
+			bucket = 0
 		case days <= 60:
-			report.Buckets[1].AmountMinor += balance
-			report.Buckets[1].InvoiceCount++
-		default:
-			report.Buckets[2].AmountMinor += balance
-			report.Buckets[2].InvoiceCount++
+			bucket = 1
 		}
+		report.Buckets[bucket].AmountMinor += balance
+		report.Buckets[bucket].InvoiceCount++
 	}
 	if err := rows.Err(); err != nil {
-		return Receivables{}, errs.Internal(err, "read receivables")
+		return ReceivablesDetail{}, errs.Internal(err, "read receivables")
 	}
+
+	// Whoever owes most first; the invoices are already most overdue first.
+	sort.SliceStable(report.Clients, func(i, j int) bool {
+		return report.Clients[i].BalanceMinor > report.Clients[j].BalanceMinor
+	})
 	return report, nil
+}
+
+// practiceToday is today's date in the practice's own zone, as UTC midnight.
+// An unreadable stored zone falls back to UTC rather than losing the report.
+func (s *Service) practiceToday(ctx context.Context, tx pgx.Tx) (time.Time, error) {
+	var zone string
+	if err := tx.QueryRow(ctx,
+		`SELECT timezone FROM tenants WHERE id = current_tenant_id()`).Scan(&zone); err != nil {
+		return time.Time{}, errs.Internal(err, "load practice timezone")
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		loc = time.UTC
+	}
+	return truncateToDay(s.clock.Now().In(loc)), nil
 }

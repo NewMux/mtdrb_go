@@ -16,12 +16,15 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/crm"
 	"github.com/NewMux/mtdrb_go/internal/dashboard"
 	"github.com/NewMux/mtdrb_go/internal/db"
+	"github.com/NewMux/mtdrb_go/internal/expenses"
+	"github.com/NewMux/mtdrb_go/internal/exports"
 	"github.com/NewMux/mtdrb_go/internal/httpx"
 	"github.com/NewMux/mtdrb_go/internal/legal"
 	"github.com/NewMux/mtdrb_go/internal/media"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
 	"github.com/NewMux/mtdrb_go/internal/platform/ratelimit"
 	"github.com/NewMux/mtdrb_go/internal/programming"
+	"github.com/NewMux/mtdrb_go/internal/reports"
 	"github.com/NewMux/mtdrb_go/internal/scheduling"
 	"github.com/NewMux/mtdrb_go/internal/settings"
 	"github.com/NewMux/mtdrb_go/internal/subscription"
@@ -43,6 +46,9 @@ type Deps struct {
 	Media        *media.Handler
 	Scheduling   *scheduling.Handler
 	Billing      *billing.Handler
+	Expenses     *expenses.Handler
+	Reports      *reports.Handler
+	Exports      *exports.Handler
 	Programming  *programming.Handler
 	Sync         *sync.Handler
 	Dashboard    *dashboard.Handler
@@ -161,8 +167,14 @@ func (s *Server) routes(deps Deps) chi.Router {
 						m.Mount("/payment-methods", deps.Billing.PaymentMethodRoutes())
 						m.Mount("/locations", deps.Catalog.LocationRoutes())
 						m.Mount("/package-offers", deps.Catalog.OfferRoutes())
+						m.Mount("/expenses", deps.Expenses.Routes())
+						m.Mount("/expense-categories", deps.Expenses.CategoryRoutes())
 					})
 					trainer.Mount("/receivables", deps.Billing.ReceivablesRoutes())
+					// The books, read and taken away. A lapsed plan still reads and
+					// exports them: they are the trainer's records, not ours.
+					trainer.Mount("/reports", deps.Reports.Routes())
+					trainer.Mount("/exports", deps.Exports.Routes())
 					trainer.Mount("/programs", deps.Programming.ProgramRoutes())
 
 					// Trainer-only: it carries revenue and receivables, which a

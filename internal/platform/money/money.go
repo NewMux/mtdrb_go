@@ -142,6 +142,12 @@ func Exponent(currency string) int {
 // the plain form that logs, CSV exports and the shared test vectors agree on.
 // Locale-aware display belongs to the client.
 func Format(minor int64, currency string) string {
+	return Decimal(minor, currency) + " " + normalize(currency)
+}
+
+// Decimal is the amount alone, "500.00" or "12.500": for a spreadsheet, where
+// the currency has a column of its own and a cell must read as a number.
+func Decimal(minor int64, currency string) string {
 	currency = normalize(currency)
 	sign := ""
 	if minor < 0 {
@@ -149,13 +155,13 @@ func Format(minor int64, currency string) string {
 	}
 	exp := Exponent(currency)
 	if exp == 0 {
-		return fmt.Sprintf("%s%d %s", sign, minor, currency)
+		return fmt.Sprintf("%s%d", sign, minor)
 	}
 	scale := int64(1)
 	for range exp {
 		scale *= 10
 	}
-	return fmt.Sprintf("%s%d.%0*d %s", sign, minor/scale, exp, minor%scale, currency)
+	return fmt.Sprintf("%s%d.%0*d", sign, minor/scale, exp, minor%scale)
 }
 
 type jsonMoney struct {

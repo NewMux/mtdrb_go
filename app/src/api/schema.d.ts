@@ -1586,7 +1586,9 @@ export interface paths {
          *     waivers (every version, with its text), waiver_signatures (with
          *     `drawn`, never the strokes, the signed text or the address), packages,
          *     credit_transactions, session_types, locations, package_offers,
-         *     sessions, session_attendees, invoices, payments, exercises, programs,
+         *     sessions, session_attendees, invoices, payments, expenses,
+         *     expense_categories (the expense accounts, without their codes),
+         *     exercises, programs,
          *     program_assignments, workout_sessions, set_logs, workout_exercises
          *     (swaps and exercise notes). Encrypted medical notes and share-token
          *     hashes are never sent.
@@ -3571,6 +3573,792 @@ export interface paths {
                         "application/json": components["schemas"]["Receivables"];
                     };
                 };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/expenses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List expenses, newest first
+         * @description Voided expenses are included, with `voided_at` set.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    category?: string;
+                    limit?: number;
+                    offset?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Expenses */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            expenses?: components["schemas"]["Expense"][];
+                        };
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        /**
+         * Record an expense
+         * @description Posts DR the category's expense account, CR cash, bank or wallet by
+         *     `instrument`. Send a device-minted `id`: the same expense arriving
+         *     again is answered with the first. A receipt must already be uploaded
+         *     and confirmed (POST /v1/media/uploads with kind `receipt`).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ExpenseInput"];
+                };
+            };
+            responses: {
+                /** @description Recorded and posted */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Expense"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/expenses/{expenseID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                expenseID: string;
+            };
+            cookie?: never;
+        };
+        /** One expense */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    expenseID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Expense */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Expense"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/expenses/{expenseID}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                expenseID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void an expense entered in error
+         * @description Expenses are never edited. A void posts the reversing entry on the
+         *     expense's own date, so the month it was wrongly counted in is put
+         *     right. Voiding one already void changes nothing.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path: {
+                    expenseID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Voided */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Expense"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/expenses/{expenseID}/receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                expenseID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Attach, replace or remove an expense's receipt
+         * @description A photo needs a connection and an expense does not, so one recorded offline gets its receipt here afterwards. Null removes it.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    expenseID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        media_id: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Expense"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/expense-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What an expense can be filed under
+         * @description Each category is an expense account in the ledger.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Categories */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            categories?: components["schemas"]["ExpenseCategory"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a category of your own
+         * @description A name already in use, in any letter case, is a `category_exists` conflict.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /**
+                     * @description Makes a mutating request safe to retry, which is what lets the offline
+                     *     outbox retry aggressively. A replay returns the stored response
+                     *     verbatim with `Idempotent-Replay: true`. Reusing a key with a
+                     *     *different* body is refused with `idempotency_key_reused`.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id?: string;
+                        name: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ExpenseCategory"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/profit-and-loss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What was earned and spent over a period
+         * @description Revenue is what was earned by delivering sessions, not what was
+         *     invoiced or collected. An account that came to nothing over the period
+         *     (an expense entered and voided) is left out.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProfitAndLoss"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/trial-balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every account's position at a date
+         * @description The accountant's check that the books balance: `balanced` is always
+         *     true, because the database refuses an entry that does not.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Defaults to today in the practice's timezone. */
+                    as_of?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TrialBalance"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/receivables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who owes what, and for how long
+         * @description The aged totals of GET /v1/receivables with the invoices and clients
+         *     behind them. Invoices are the most overdue first; clients the largest
+         *     balance first.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReceivablesDetail"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/cash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Money collected, by month and instrument
+         * @description Net of payments since reversed, which leave the month they were
+         *     wrongly counted in. Every month of the period is listed. At most ten
+         *     years.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CashReport"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The last few months side by side
+         * @description Oldest first, this month last. `earned`, `expenses` and `collected`
+         *     are each month's own movement; `outstanding` and `unearned` are where
+         *     things stood at the end of it.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    months?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportsOverview"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/journal.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every ledger line of a period
+         * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+         *     the practice's own calendar dates. One row per journal line, with its account. Amounts are given as
+         *     a decimal in the currency's precision and again in minor units; a
+         *     correction is its own negative row on the date of what it corrects.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file, as an attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/invoices.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every invoice issued in a period
+         * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+         *     the practice's own calendar dates. Void invoices are included, so the numbering has no gaps; drafts are not. Amounts are given as
+         *     a decimal in the currency's precision and again in minor units; a
+         *     correction is its own negative row on the date of what it corrects.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file, as an attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/payments.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Payments received in a period
+         * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+         *     the practice's own calendar dates. Reversals are included. Amounts are given as
+         *     a decimal in the currency's precision and again in minor units; a
+         *     correction is its own negative row on the date of what it corrects.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file, as an attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/expenses.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Expenses of a period
+         * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+         *     the practice's own calendar dates. Voids are included. Amounts are given as
+         *     a decimal in the currency's precision and again in minor units; a
+         *     correction is its own negative row on the date of what it corrects.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file, as an attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/sessions.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sessions of a period, one row per client
+         * @description UTF-8 with a byte-order mark, so Excel reads Arabic names. Dates are
+         *     the practice's own calendar dates. Coaching notes are not included. Amounts are given as
+         *     a decimal in the currency's precision and again in minor units; a
+         *     correction is its own negative row on the date of what it corrects.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First day. Defaults to the first of this month in the practice's timezone. */
+                    from?: string;
+                    /** @description Last day */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file, as an attachment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
             };
         };
         put?: never;
@@ -6231,6 +7019,11 @@ export interface components {
          *     `payment_id`, `reason` and an optional device-minted `id` for the
          *     compensating row (see POST /v1/invoices/{invoiceID}/payments/{paymentID}/reverse).
          *
+         *     expense.record carries a whole expense (`ExpenseInput`) with its
+         *     device-minted `id` and its `spent_on`, both required here, and posts
+         *     as POST /v1/expenses does. expense.void takes `expense_id` and an
+         *     optional `reason`, and is idempotent.
+         *
          *     attendance.mark on an attendee of a cancelled session is a
          *     `session_cancelled` conflict.
          *
@@ -6315,7 +7108,7 @@ export interface components {
          *     `client_id` and the whole set of `tag_ids`.
          * @enum {string}
          */
-        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.delete_set" | "workout.swap_exercise" | "workout.note_exercise" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "session_type.save" | "session_type.archive" | "payment_method.save" | "payment_method.archive" | "program.save" | "program.assign";
+        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.delete_set" | "workout.swap_exercise" | "workout.note_exercise" | "workout.complete" | "payment.record" | "payment.reverse" | "expense.record" | "expense.void" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "session_type.save" | "session_type.archive" | "payment_method.save" | "payment_method.archive" | "program.save" | "program.assign";
         PushResult: {
             applied?: number;
             /**
@@ -6950,6 +7743,186 @@ export interface components {
                 /** Format: int64 */
                 amount_minor?: number;
                 invoice_count?: number;
+            }[];
+        };
+        Expense: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: date */
+            spent_on?: string;
+            /** Format: int64 */
+            amount_minor?: number;
+            currency?: string;
+            /** @description The `slug` of an ExpenseCategory. */
+            category?: string;
+            instrument?: components["schemas"]["PaymentInstrument"];
+            vendor?: string;
+            notes?: string;
+            /** Format: uuid */
+            receipt_media_id?: string | null;
+            /** Format: uuid */
+            journal_entry_id?: string;
+            /** Format: date-time */
+            voided_at?: string | null;
+            void_reason?: string;
+            /** Format: uuid */
+            void_entry_id?: string | null;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        ExpenseInput: {
+            /** Format: uuid */
+            id?: string;
+            /**
+             * Format: date
+             * @description Defaults to the practice's today. Not in the future.
+             */
+            spent_on?: string;
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description The practice's currency */
+            currency?: string;
+            category: string;
+            instrument: components["schemas"]["PaymentInstrument"];
+            vendor?: string;
+            notes?: string;
+            /** Format: uuid */
+            receipt_media_id?: string | null;
+        };
+        ExpenseCategory: {
+            /** Format: uuid */
+            id?: string;
+            /** @example expense_floor_rent */
+            slug?: string;
+            /** @example 5000 */
+            code?: string;
+            name?: string;
+            /** @description One every practice starts with. */
+            is_system?: boolean;
+            /** Format: date-time */
+            archived_at?: string | null;
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        AccountBalance: {
+            /** Format: uuid */
+            account_id?: string;
+            code?: string;
+            name?: string;
+            /** @enum {string} */
+            type?: "asset" | "liability" | "equity" | "revenue" | "expense";
+            slug?: string;
+            /** Format: int64 */
+            debits_minor?: number;
+            /** Format: int64 */
+            credits_minor?: number;
+            /**
+             * Format: int64
+             * @description Signed so that positive means more of what the account is for.
+             */
+            balance_minor?: number;
+        };
+        ProfitAndLoss: {
+            /** Format: date */
+            from?: string;
+            /** Format: date */
+            to?: string;
+            currency?: string;
+            revenue?: components["schemas"]["AccountBalance"][];
+            expenses?: components["schemas"]["AccountBalance"][];
+            /** Format: int64 */
+            gross_revenue_minor?: number;
+            /** Format: int64 */
+            operating_expenses_minor?: number;
+            /** Format: int64 */
+            net_profit_minor?: number;
+        };
+        TrialBalance: {
+            /** Format: date */
+            as_of?: string;
+            currency?: string;
+            accounts?: components["schemas"]["AccountBalance"][];
+            /** Format: int64 */
+            total_debits_minor?: number;
+            /** Format: int64 */
+            total_credits_minor?: number;
+            balanced?: boolean;
+        };
+        ReceivablesDetail: components["schemas"]["Receivables"] & {
+            invoices?: {
+                /** Format: uuid */
+                invoice_id?: string;
+                number?: string;
+                /** Format: uuid */
+                client_id?: string;
+                client_name?: string;
+                /** Format: date */
+                issue_date?: string | null;
+                /** Format: date */
+                due_date?: string | null;
+                /** Format: int64 */
+                total_minor?: number;
+                /** Format: int64 */
+                balance_minor?: number;
+                days_overdue?: number;
+            }[];
+            clients?: {
+                /** Format: uuid */
+                client_id?: string;
+                client_name?: string;
+                /** Format: int64 */
+                balance_minor?: number;
+                /** Format: int64 */
+                overdue_minor?: number;
+                invoice_count?: number;
+                oldest_days_overdue?: number;
+            }[];
+        };
+        CashByInstrument: {
+            instrument?: components["schemas"]["PaymentInstrument"];
+            /** Format: int64 */
+            amount_minor?: number;
+        };
+        CashReport: {
+            /** Format: date */
+            from?: string;
+            /** Format: date */
+            to?: string;
+            currency?: string;
+            /** Format: int64 */
+            total_minor?: number;
+            by_instrument?: components["schemas"]["CashByInstrument"][];
+            months?: {
+                /**
+                 * Format: date
+                 * @description The first of the month.
+                 */
+                month?: string;
+                /** Format: int64 */
+                total_minor?: number;
+                by_instrument?: components["schemas"]["CashByInstrument"][];
+            }[];
+        };
+        ReportsOverview: {
+            currency?: string;
+            months?: {
+                /**
+                 * Format: date
+                 * @description The first of the month.
+                 */
+                month?: string;
+                /** Format: int64 */
+                earned_minor?: number;
+                /** Format: int64 */
+                expenses_minor?: number;
+                /** Format: int64 */
+                collected_minor?: number;
+                /** Format: int64 */
+                outstanding_minor?: number;
+                /** Format: int64 */
+                unearned_minor?: number;
             }[];
         };
         /** @description What an unauthenticated visitor may see — the bill and how to pay it, and nothing else. */

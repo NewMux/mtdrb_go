@@ -25,7 +25,7 @@ func (r *removedPrefixes) RemovePrefix(_ context.Context, prefix string) error {
 }
 
 // busyPractice gives a practice some of everything the purge has to get past:
-// posted journal entries, a payment, credits, a logged set against the
+// posted journal entries, a payment, an expense, credits, a logged set against the
 // shared exercise library, and a stored file.
 func (h *harness) busyPractice(token string) {
 	h.t.Helper()
@@ -34,6 +34,11 @@ func (h *harness) busyPractice(token string) {
 		"amount_minor": 50000, "instrument": "cash",
 	}); status != http.StatusCreated {
 		h.t.Fatalf("payment = %d %v", status, body)
+	}
+	if status, body := h.do(http.MethodPost, "/v1/expenses", token, map[string]any{
+		"amount_minor": 900, "category": "expense_other", "instrument": "cash",
+	}); status != http.StatusCreated {
+		h.t.Fatalf("expense = %d %v", status, body)
 	}
 	_, client := h.do(http.MethodPost, "/v1/clients", token, map[string]any{"full_name": "Dana"})
 	clientID := client["id"].(string)
@@ -123,7 +128,7 @@ func TestDeletingAPracticeSignsEveryoneOutThenPurgesIt(t *testing.T) {
 		t.Errorf("storage asked to remove %v, want only %s/", storage, doomed.tenantID)
 	}
 	owner := testsupport.OpenOwner(t)
-	for _, table := range []string{"tenants", "users", "journal_entries", "journal_lines", "payments",
+	for _, table := range []string{"tenants", "users", "journal_entries", "journal_lines", "accounts", "payments", "expenses",
 		"invoices", "credit_transactions", "set_logs", "workout_exercises", "media_objects", "clients", "refresh_tokens"} {
 		var left int
 		if err := owner.Raw().QueryRow(context.Background(),
