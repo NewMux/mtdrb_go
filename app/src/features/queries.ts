@@ -156,14 +156,22 @@ export interface LoggedSet {
   rpeTenths: number | null;
   isWarmup: number;
   completed: number;
+  notes: string;
+  tempo: string;
+  /** The prescription it answered, when the workout followed a programme. */
+  programExerciseId: string | null;
 }
+
+const SET_COLUMNS = `sl.id, sl.exercise_id AS exerciseId, coalesce(e.name, '') AS exerciseName,
+            sl.set_index AS setIndex, sl.reps, sl.load_grams AS loadGrams,
+            sl.rpe_tenths AS rpeTenths, sl.is_warmup AS isWarmup, sl.completed,
+            coalesce(sl.notes, '') AS notes, coalesce(sl.tempo, '') AS tempo,
+            sl.program_exercise_id AS programExerciseId`;
 
 /** The sets logged in a workout so far. */
 export async function workoutSets(db: Database, workoutId: string): Promise<LoggedSet[]> {
   return db.select<LoggedSet>(
-    `SELECT sl.id, sl.exercise_id AS exerciseId, coalesce(e.name, '') AS exerciseName,
-            sl.set_index AS setIndex, sl.reps, sl.load_grams AS loadGrams,
-            sl.rpe_tenths AS rpeTenths, sl.is_warmup AS isWarmup, sl.completed
+    `SELECT ${SET_COLUMNS}
        FROM set_logs sl
        LEFT JOIN exercises e ON e.id = sl.exercise_id
       WHERE sl.workout_session_id = ?
@@ -198,9 +206,7 @@ export async function previousSets(
   if (!previous) return [];
 
   return db.select<LoggedSet>(
-    `SELECT sl.id, sl.exercise_id AS exerciseId, coalesce(e.name,'') AS exerciseName,
-            sl.set_index AS setIndex, sl.reps, sl.load_grams AS loadGrams,
-            sl.rpe_tenths AS rpeTenths, sl.is_warmup AS isWarmup, sl.completed
+    `SELECT ${SET_COLUMNS}
        FROM set_logs sl
        LEFT JOIN exercises e ON e.id = sl.exercise_id
       WHERE sl.workout_session_id = ? AND sl.exercise_id = ? AND sl.is_warmup = 0

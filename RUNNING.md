@@ -269,7 +269,7 @@ It opens on the welcome pages; *Explore with Sample Data* goes in (and
 signing out comes back). Every launch seeds the device with a practice that
 has some history in it:
 eight clients, a busy week on the calendar, six weeks of lifts trending up,
-programmes from the nine templates, packs and invoices, someone out of
+programmes from the nine templates, a swapped exercise with its notes, packs and invoices, someone out of
 sessions and someone gone quiet. It never calls the network. Useful for
 showing someone the app without standing up a backend.
 

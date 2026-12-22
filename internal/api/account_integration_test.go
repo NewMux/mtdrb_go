@@ -48,6 +48,10 @@ func (h *harness) busyPractice(token string) {
 	}); status != http.StatusOK {
 		h.t.Fatalf("log set = %d %v", status, body)
 	}
+	if status, body := h.do(http.MethodPut, "/v1/workouts/"+workout["id"].(string)+"/slots/"+squat+"/notes", token,
+		map[string]any{"exercise_id": squat, "notes": "Narrower stance"}); status != http.StatusOK || body["notes"] != "Narrower stance" {
+		h.t.Fatalf("note on an exercise = %d %v", status, body)
+	}
 	if status, body := h.do(http.MethodPost, "/v1/media/uploads", token, map[string]any{
 		"kind": "progress_photo", "content_type": "image/jpeg", "byte_size": 1000, "client_id": clientID,
 	}); status != http.StatusCreated {
@@ -120,7 +124,7 @@ func TestDeletingAPracticeSignsEveryoneOutThenPurgesIt(t *testing.T) {
 	}
 	owner := testsupport.OpenOwner(t)
 	for _, table := range []string{"tenants", "users", "journal_entries", "journal_lines", "payments",
-		"invoices", "credit_transactions", "set_logs", "media_objects", "clients", "refresh_tokens"} {
+		"invoices", "credit_transactions", "set_logs", "workout_exercises", "media_objects", "clients", "refresh_tokens"} {
 		var left int
 		if err := owner.Raw().QueryRow(context.Background(),
 			`SELECT count(*) FROM `+table+` WHERE `+tenantColumn(table)+` = $1`, doomed.tenantID).Scan(&left); err != nil {

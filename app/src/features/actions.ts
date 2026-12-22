@@ -187,7 +187,7 @@ export async function logSet(
            rpe_tenths = excluded.rpe_tenths, rir = excluded.rir,
            rest_seconds = excluded.rest_seconds, tempo = excluded.tempo,
            is_warmup = excluded.is_warmup, completed = excluded.completed,
-           notes = excluded.notes`,
+           notes = excluded.notes, program_exercise_id = excluded.program_exercise_id`,
         [
           rowId, workoutId, exerciseId, setIndex,
           input.reps ?? null, input.loadGrams ?? null,
@@ -391,18 +391,29 @@ export async function recordBiometrics(
  *
  * Warm-ups are not cloned — `previousSets` already excludes them, so a deload
  * opener cannot arrive as this week's working weight.
+ *
+ * Sets already in this workout are left alone: with one set done, last time's
+ * second and third come in after it. Writing from set 1 again would replace
+ * what was just lifted with last week's numbers, unticked.
  */
 export async function cloneLastSession(
   db: Database,
   workoutId: string,
   clientId: string,
   exerciseId: string,
+  programExerciseId: string | null = null,
 ): Promise<number> {
-  const previous = await previousSets(db, clientId, exerciseId, workoutId);
+  const here = await db.selectOne<{ working: number; last: number }>(
+    `SELECT coalesce(sum(CASE WHEN is_warmup = 1 THEN 0 ELSE 1 END), 0) AS working,
+            coalesce(max(set_index), 0) AS last
+       FROM set_logs WHERE workout_session_id = ? AND exercise_id = ?`,
+    [workoutId, exerciseId],
+  );
+  const previous = (await previousSets(db, clientId, exerciseId, workoutId)).slice(here?.working ?? 0);
 
   // Renumbered from one rather than copied. Last session's warm-up held index
   // 1, so carrying the indices across opened a fresh workout at "set 2".
-  let index = 0;
+  let index = here?.last ?? 0;
   for (const set of previous) {
     index += 1;
     await logSet(db, workoutId, exerciseId, index, {
@@ -411,6 +422,7 @@ export async function cloneLastSession(
       rpeTenths: set.rpeTenths,
       isWarmup: false,
       completed: false,
+      programExerciseId,
     });
   }
   return previous.length;

@@ -25,9 +25,12 @@ import { sellPackage } from '@/features/billing';
 import { goalById, goalProgress, saveGoal, setGoalStatus } from '@/features/goals';
 import { TEMPLATES } from '@/features/library';
 import {
+  buildSlots, deleteSet, noteExercise, slotRecords, swapExercise, updateSet,
+} from '@/features/logger';
+import {
   clientTags, currentInjuries, exerciseWarnings, latestNote, saveInjury, saveNote, setInjuryStatus,
 } from '@/features/notes';
-import { assignProgram, copyTemplate, getProgram, nextSession, saveProgram } from '@/features/programs';
+import { assignProgram, copyTemplate, getProgram, nextSession, saveProgram, workoutPlan } from '@/features/programs';
 import { clientDetail, outstandingInvoices, todaysRoster, workoutSets } from '@/features/queries';
 import {
   allSessionTypes, archiveSessionType, paymentMethods, practiceProfile, savePaymentMethod, saveSessionType, saveSettings,
@@ -380,6 +383,53 @@ describeLive('against a live server', () => {
       })]);
       expect((await exerciseWarnings(other, clientId, [squat.id])).size).toBe(1);
       expect((await clientTags(other, clientId)).map((t) => t.id)).toEqual([tagId]);
+    } finally {
+      other.close();
+    }
+  });
+
+  it('swaps an exercise, corrects sets and keeps notes offline, and another device agrees', async () => {
+    const clientId = await createClient(db, 'Swap Client');
+    const byName = async (name: string) => (await db.selectOne<{ id: string }>(`SELECT id FROM exercises WHERE name = ?`, [name]))!.id;
+    const squat = await byName('Back Squat');
+    const press = await byName('Leg Press');
+    const { id: programId } = await copyTemplate(db, TEMPLATES.find((t) => t.key === 'strength-5x5')!);
+    await assignProgram(db, programId, clientId);
+    const { id: workoutId } = await openOrStartWorkout(db, clientId);
+
+    const slotsOn = async (d: MemoryDatabase) => buildSlots(
+      (await workoutPlan(d, workoutId))!.day.prescriptions, await workoutSets(d, workoutId), await slotRecords(d, workoutId));
+    const planned = await slotsOn(db);
+    expect(planned[0]).toMatchObject({ exerciseId: squat });
+    const rx = planned[0]!.id;
+    await logSet(db, workoutId, squat, 1, { reps: 5, loadGrams: 100_000, programExerciseId: rx });
+    await logSet(db, workoutId, squat, 2, { reps: 5, loadGrams: 100_000, programExerciseId: rx });
+    expect(await synchronise(db, api)).toMatchObject({ rejected: 0, conflicts: 0 });
+
+    const other = new MemoryDatabase();
+    try {
+      await pull(other, api);
+      expect((await slotsOn(other))[0]!.sets).toHaveLength(2);
+
+      // Corrected here, offline: the second squat never happened.
+      const second = (await workoutSets(db, workoutId)).find((x) => x.setIndex === 2)!;
+      await deleteSet(db, workoutId, second.id);
+      await swapExercise(db, workoutId, (await slotsOn(db))[0]!, press);
+      await logSet(db, workoutId, press, 1, { reps: 10, loadGrams: 140_000, programExerciseId: rx });
+      const pressed = (await workoutSets(db, workoutId)).find((x) => x.exerciseId === press)!;
+      await updateSet(db, workoutId, pressed.id, { notes: 'Full depth', tempo: '3-1-1' });
+      await noteExercise(db, workoutId, (await slotsOn(db))[0]!, 'Seat on 4');
+      expect(await synchronise(db, api)).toMatchObject({ rejected: 0, conflicts: 0 });
+
+      await pull(other, api);
+      for (const device of [db, other]) {
+        const [slot, ...rest] = await slotsOn(device);
+        expect(rest).toHaveLength(planned.length - 1);
+        expect(slot).toMatchObject({ id: rx, name: 'Leg Press', note: 'Seat on 4', swappedFrom: { id: squat, name: 'Back Squat' } });
+        expect(slot!.sets.map((x) => [x.exerciseName, x.reps, x.notes, x.tempo])).toEqual([
+          ['Back Squat', 5, '', ''], ['Leg Press', 10, 'Full depth', '3-1-1'],
+        ]);
+      }
     } finally {
       other.close();
     }

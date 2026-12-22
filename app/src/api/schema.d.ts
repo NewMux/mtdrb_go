@@ -1587,8 +1587,9 @@ export interface paths {
          *     `drawn`, never the strokes, the signed text or the address), packages,
          *     credit_transactions, session_types, locations, package_offers,
          *     sessions, session_attendees, invoices, payments, exercises, programs,
-         *     program_assignments, workout_sessions, set_logs. Encrypted medical
-         *     notes and share-token hashes are never sent.
+         *     program_assignments, workout_sessions, set_logs, workout_exercises
+         *     (swaps and exercise notes). Encrypted medical notes and share-token
+         *     hashes are never sent.
          *
          *     The cursor is opaque and tracks progress **per collection**. A single
          *     global sequence cannot work — a page that fills its budget on one
@@ -4054,6 +4055,10 @@ export interface paths {
          * @description Upserts on (workout, exercise, set index). Correcting a mistyped weight
          *     does not create a second set three, and an outbox replay converges
          *     rather than accumulating.
+         *
+         *     Only live sets hold a place: a set that was deleted and done again is
+         *     a new set. A `program_exercise_id` that is not in the programme this
+         *     workout follows is dropped, not refused.
          */
         post: {
             parameters: {
@@ -4081,6 +4086,170 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workouts/{workoutID}/sets/{setID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workoutID: string;
+                setID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a set logged by mistake
+         * @description The set leaves the workout, the client's history and their records.
+         *     Removing one that is already gone succeeds. Other devices receive the
+         *     row with `deleted_at` set.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workoutID: string;
+                    setID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workouts/{workoutID}/slots/{slotID}/exercise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workoutID: string;
+                /** @description The prescription's id */
+                slotID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Swap the exercise performed in a slot, for this workout
+         * @description The prescription (sets, reps, rest) stays, and the programme is not
+         *     edited. Sets already logged stay on the exercise they were performed
+         *     with. Naming the prescribed exercise swaps the slot back.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workoutID: string;
+                    /** @description The prescription's id */
+                    slotID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        exercise_id: string;
+                        /**
+                         * Format: uuid
+                         * @description The exercise it replaces; read from the programme when absent.
+                         */
+                        swapped_from_exercise_id?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description The slot */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkoutExercise"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workouts/{workoutID}/slots/{slotID}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workoutID: string;
+                /** @description The prescription's id, or the exercise's when it was added on the floor */
+                slotID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Write the note on one exercise of a workout
+         * @description Last write wins; an empty note clears it. It never changes the exercise in the slot.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workoutID: string;
+                    /** @description The prescription's id, or the exercise's when it was added on the floor */
+                    slotID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        exercise_id: string;
+                        notes: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The slot */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkoutExercise"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6142,7 +6311,7 @@ export interface components {
          *     `client_id` and the whole set of `tag_ids`.
          * @enum {string}
          */
-        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "session_type.save" | "session_type.archive" | "payment_method.save" | "payment_method.archive" | "program.save" | "program.assign";
+        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.delete_set" | "workout.swap_exercise" | "workout.note_exercise" | "workout.complete" | "payment.record" | "payment.reverse" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "session_type.save" | "session_type.archive" | "payment_method.save" | "payment_method.archive" | "program.save" | "program.assign";
         PushResult: {
             applied?: number;
             /**
@@ -6890,6 +7059,37 @@ export interface components {
             status?: "in_progress" | "completed" | "skipped";
             notes?: string;
             sets?: components["schemas"]["SetLog"][];
+            /** @description Swaps and notes, only for the exercises that have one. */
+            exercises?: components["schemas"]["WorkoutExercise"][];
+            /** Format: int64 */
+            server_seq?: number;
+        };
+        /**
+         * @description What happened to one place in a workout, apart from its sets: the
+         *     exercise performed there when it was swapped, and its note.
+         */
+        WorkoutExercise: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            workout_id?: string;
+            /**
+             * Format: uuid
+             * @description The prescription's id, or the exercise's own when it was added on the floor.
+             */
+            slot_id?: string;
+            /**
+             * Format: uuid
+             * @description What is performed
+             */
+            exercise_id?: string;
+            exercise_name?: string;
+            /**
+             * Format: uuid
+             * @description What was prescribed, while swapped
+             */
+            swapped_from_exercise_id?: string;
+            notes?: string;
             /** Format: int64 */
             server_seq?: number;
         };

@@ -25,6 +25,8 @@ import { localDay } from '@/lib/day';
 import type { Account } from '@/api/types';
 import { EXERCISE_LIBRARY, TEMPLATES } from '@/features/library';
 import { PARQ_QUESTIONS } from '@/features/intake';
+import { alternatives } from '@/features/logger';
+import { nextSession } from '@/features/programs';
 
 export const DEMO_ACCOUNT: Account = {
   user_id: 'demo-user',
@@ -132,6 +134,7 @@ export async function seedDemo(db: Database): Promise<void> {
     await seedGoals(db);
     await seedIntake(db);
     await seedCoaching(db);
+    await seedLogger(db);
     return;
   }
 
@@ -367,6 +370,7 @@ export async function seedDemo(db: Database): Promise<void> {
   await seedGoals(db);
   await seedIntake(db);
   await seedCoaching(db);
+  await seedLogger(db);
 }
 
 /** The practice's liability waiver, as a trainer in Ireland might word it. */
@@ -602,5 +606,63 @@ export async function seedCoaching(db: Database): Promise<void> {
         [newId(), clientId, n.kind, n.body, n.pinned ? 1 : 0, workout?.id ?? null, at, at, at],
       );
     }
+  });
+}
+
+/**
+ * A swap and the notes that go with it, for Dana Rivers: the last time she
+ * trained the day she is due next, the first lift on it was done as something
+ * else, so her next workout offers the same swap and shows the note. Her last
+ * workout's top set carries a note and a tempo.
+ *
+ * Idempotent: does nothing once any exercise of a workout has a record.
+ */
+export async function seedLogger(db: Database): Promise<void> {
+  if (await db.selectOne('SELECT 1 FROM workout_exercises LIMIT 1')) return;
+  const client = await db.selectOne<{ id: string }>(`SELECT id FROM clients WHERE full_name = 'Dana Rivers'`);
+  const plan = client ? await nextSession(db, client.id) : null;
+  if (!client || !plan) return;
+  const workout = await db.selectOne<{ id: string; performed_on: string }>(
+    `SELECT id, performed_on FROM workout_sessions WHERE client_id = ? AND day_id = ? AND status = 'completed'
+      ORDER BY performed_on DESC, id DESC LIMIT 1`, [client.id, plan.day.id],
+  );
+  if (!workout) return;
+  const onTheDay = plan.day.prescriptions.map((p) => p.exercise_id);
+  const logged = await db.select<{ id: string }>(
+    `SELECT DISTINCT exercise_id AS id FROM set_logs WHERE workout_session_id = ?`, [workout.id],
+  );
+
+  await db.transaction(async () => {
+    for (const rx of plan.day.prescriptions) {
+      const instead = (await alternatives(db, {
+        clientId: client.id, exerciseId: rx.exercise_id, exclude: [...onTheDay, ...logged.map((x) => x.id)],
+      })).find((x) => x.equipment === 'Machine' || x.equipment === 'Dumbbell');
+      if (!instead) continue;
+      const at = new Date(`${workout.performed_on}T18:20:00`).toISOString();
+      await db.execute(
+        `INSERT INTO workout_exercises
+           (id, workout_session_id, slot_id, exercise_id, swapped_from_exercise_id, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [newId(), workout.id, rx.id, instead.id, rx.exercise_id, 'Rack was taken. Felt strong here; start one step heavier next time.', at, at],
+      );
+      for (let set = 1; set <= (rx.target_sets ?? 3); set++) {
+        await db.execute(
+          `INSERT INTO set_logs (id, workout_session_id, exercise_id, program_exercise_id, set_index, reps, load_grams,
+             rpe_tenths, tempo, is_warmup, completed, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0, 1, ?)`,
+          [newId(), workout.id, instead.id, rx.id, set, rx.target_reps_max ?? 10, 30_000, 70 + Math.min(set, 4) * 5,
+            set === 1 ? 'Setting up took a minute; first rep was slow.' : ''],
+        );
+      }
+      break;
+    }
+    await db.execute(
+      `UPDATE set_logs SET notes = 'Moved fast. Bracing held all the way up.', tempo = '3-1-1'
+        WHERE id = (SELECT sl.id FROM set_logs sl JOIN workout_sessions w ON w.id = sl.workout_session_id
+                      JOIN exercises e ON e.id = sl.exercise_id
+                     WHERE w.client_id = ? AND e.name = 'Back Squat' AND sl.is_warmup = 0
+                     ORDER BY w.performed_on DESC, sl.set_index DESC LIMIT 1)`,
+      [client.id],
+    );
   });
 }

@@ -16,6 +16,11 @@
  * happened, which is the one thing a training log must never do. Planned rows
  * follow the same rule: nothing is logged until it is ticked.
  *
+ * When the plan meets the floor, the floor wins for the day: an exercise can be
+ * swapped for another and keeps its sets, reps and rest; a set can be edited
+ * or deleted where it stands; a set and an exercise can each carry a note.
+ * The rules live in features/logger.ts.
+ *
  * An exercise that a current injury says to avoid — its movement pattern or
  * the exercise by name — is flagged in the strip, warned about on its card
  * and marked in the exercise picker. Flagged, never blocked: the trainer may
@@ -26,31 +31,29 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
-import { cloneLastSession, completeWorkout, logSet } from '@/features/actions';
+import { cloneLastSession, completeWorkout, logSet, type SetInput } from '@/features/actions';
 import { isPersonalRecord } from '@/features/insights';
+import {
+  buildSlots, deleteSet, lastExerciseNote, lastSwap, nextSetIndex, noteExercise, restoreSet, setsDone,
+  slotRecords, swapExercise, updateSet, type RemovedSet,
+} from '@/features/logger';
 import { contraindications, currentInjuries, exerciseWarnings } from '@/features/notes';
-import { workoutPlan, type Prescription } from '@/features/programs';
+import { workoutPlan } from '@/features/programs';
 import { previousSets, searchExercises, workoutSets, type LoggedSet } from '@/features/queries';
 import { fromUnits, plates, suggest, toUnits, increment, warmups } from '@/features/training';
 import { useApp, useQuery } from '@/state/app';
 import {
-  Banner, Body, Button, Card, EmptyState, HStack, ListRow, SearchField, Section,
+  Banner, Body, Button, Card, EmptyState, HStack, IconButton, ListRow, SearchField, Section,
   Spacer, Stepper, T, Tag, tap, VStack,
 } from '@/ui/components';
 import { Icon } from '@/ui/icon';
+import { ExerciseNoteEditor, SetEditor, SetRow, stepLoad, SwapPicker } from '@/ui/logger';
 import { InjuryWarning } from '@/ui/notes';
 import { RestTimer } from '@/ui/rest-timer';
 import { useT } from '@/i18n';
-import { ActionSheet } from '@/ui/sheet';
+import { ActionSheet, type SheetAction } from '@/ui/sheet';
 import { load as formatLoad, repRange, rest as formatRest, rpe as formatRpe } from '@/ui/format';
-import { makeStyles, radius, space, useTheme, wash } from '@/ui/theme';
-
-interface Slot {
-  exerciseId: string;
-  name: string;
-  rx: Prescription | null;
-  label: string | null;
-}
+import { makeStyles, radius, space, TOUCH, TOUCH_FLOOR, useTheme, wash } from '@/ui/theme';
 
 const RPES = [6, 7, 8, 9, 10];
 
@@ -71,8 +74,15 @@ export default function WorkoutScreen() {
 
   const plan = useQuery((d) => workoutPlan(d, workoutId), [workoutId]);
   const sets = useQuery((d) => workoutSets(d, workoutId), [workoutId]);
+  const records = useQuery((d) => slotRecords(d, workoutId), [workoutId]);
   const [extra, setExtra] = useState<{ id: string; name: string }[]>([]);
+  /** The slot being worked in, by its id. */
   const [current, setCurrent] = useState<string | null>(null);
+  const [swapping, setSwapping] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [noting, setNoting] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [removed, setRemoved] = useState<RemovedSet | null>(null);
   const [picking, setPicking] = useState(false);
   const [search, setSearch] = useState('');
   const results = useQuery((d) => (picking ? searchExercises(d, search, 30) : Promise.resolve([])), [picking, search]);
@@ -89,29 +99,10 @@ export default function WorkoutScreen() {
   const all = sets.data ?? [];
 
   /** The exercises in play: the plan's, in order, then any added on the floor. */
-  const slots: Slot[] = useMemo(() => {
-    const out: Slot[] = [];
-    const seen = new Set<string>();
-    const counts = new Map<string, number>();
-    for (const rx of plan.data?.day.prescriptions ?? []) {
-      if (seen.has(rx.exercise_id)) continue;
-      seen.add(rx.exercise_id);
-      let label: string | null = null;
-      if (rx.superset_group) {
-        const n = (counts.get(rx.superset_group) ?? 0) + 1;
-        counts.set(rx.superset_group, n);
-        label = `${rx.superset_group}${n}`;
-      }
-      out.push({ exerciseId: rx.exercise_id, name: rx.exercise_name ?? 'Exercise', rx, label });
-    }
-    for (const set of all) {
-      if (!seen.has(set.exerciseId)) { seen.add(set.exerciseId); out.push({ exerciseId: set.exerciseId, name: set.exerciseName, rx: null, label: null }); }
-    }
-    for (const e of extra) {
-      if (!seen.has(e.id)) { seen.add(e.id); out.push({ exerciseId: e.id, name: e.name, rx: null, label: null }); }
-    }
-    return out;
-  }, [plan.data, all, extra]);
+  const slots = useMemo(
+    () => buildSlots(plan.data?.day.prescriptions ?? [], sets.data ?? [], records.data ?? [], extra),
+    [plan.data, sets.data, records.data, extra],
+  );
 
   const injuries = useQuery((d) => (clientId ? currentInjuries(d, clientId) : Promise.resolve([])), [clientId]);
   const slotIds = slots.map((x) => x.exerciseId).join(',');
@@ -121,55 +112,73 @@ export default function WorkoutScreen() {
     () => contraindications(injuries.data ?? [], (results.data ?? []).map((e) => ({ id: e.id, category: e.category || null }))),
     [injuries.data, results.data],
   );
-  const { t } = useT();
+  const { t, date } = useT();
 
-  const active = slots.find((x) => x.exerciseId === current) ?? slots.find((x) => {
-    const done = all.filter((st) => st.exerciseId === x.exerciseId && st.completed === 1 && st.isWarmup !== 1).length;
-    return done < (x.rx?.target_sets ?? 1);
-  }) ?? slots[0] ?? null;
+  const active = slots.find((x) => x.id === current)
+    ?? slots.find((x) => setsDone(x) < (x.rx?.target_sets ?? 1)) ?? slots[0] ?? null;
 
   const last = useQuery((d) => (active && clientId
     ? previousSets(d, clientId, active.exerciseId, workoutId)
     : Promise.resolve([] as LoggedSet[])), [active?.exerciseId, clientId, workoutId]);
+  const lastNote = useQuery((d) => (active && clientId
+    ? lastExerciseNote(d, clientId, active.exerciseId, workoutId) : Promise.resolve(null)), [active?.exerciseId, clientId, workoutId]);
+  const swapBefore = useQuery((d) => (active?.rx && clientId
+    ? lastSwap(d, clientId, active.id, workoutId) : Promise.resolve(null)), [active?.id, clientId, workoutId]);
   const category = useQuery((d) => (active
     ? d.selectOne<{ category: string | null }>(`SELECT category FROM exercises WHERE id = ?`, [active.exerciseId])
     : Promise.resolve(null)), [active?.exerciseId]);
 
+  // The prescribed load is for the prescribed lift: 100 kg on the squat says
+  // nothing about the leg press standing in for it.
+  const targetLoad = active && !active.swappedFrom ? active.rx?.target_load_grams : null;
+
   const tip = useMemo(() => active ? suggest({
     previous: last.data ?? [],
     repsMin: active.rx?.target_reps_min, repsMax: active.rx?.target_reps_max,
-    targetLoadGrams: active.rx?.target_load_grams, category: category.data?.category, units,
-  }) : null, [active, last.data, category.data, units]);
+    targetLoadGrams: targetLoad, category: category.data?.category, units,
+  }) : null, [active, targetLoad, last.data, category.data, units]);
 
-  const mine = all.filter((st) => st.exerciseId === active?.exerciseId).sort((a, b) => a.setIndex - b.setIndex);
+  const mine = active?.sets ?? [];
   const working = mine.filter((st) => st.isWarmup !== 1);
-  const nextIndex = mine.reduce((m, st) => Math.max(m, st.setIndex), 0) + 1;
+  const nextIndex = active ? nextSetIndex(all, active.exerciseId) : 1;
+  const mixed = mine.some((x) => x.exerciseId !== active?.exerciseId);
+  const started = mine.some((st) => st.completed === 1);
   const planned = Math.max(0, (active?.rx?.target_sets ?? 0) - working.length);
 
   // When the exercise changes, prefill from the suggestion, else last time, else the prescription.
   useEffect(() => {
     if (!active) return;
     const lastWorking = (last.data ?? []).filter((x) => x.completed === 1);
-    const grams = tip?.loadGrams ?? lastWorking.at(-1)?.loadGrams ?? active.rx?.target_load_grams ?? 0;
+    const grams = tip?.loadGrams ?? lastWorking.at(-1)?.loadGrams ?? targetLoad ?? 0;
     setLoadValue(toUnits(grams ?? 0, units));
     setReps(tip?.reps ?? active.rx?.target_reps_min ?? lastWorking.at(-1)?.reps ?? 8);
     setRpe(active.rx?.target_rpe_tenths ? active.rx.target_rpe_tenths / 10 : null);
     setShowPlates(false);
   }, [active?.exerciseId, tip?.loadGrams]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const after = () => { touch(); sets.reload(); void syncNow(); };
+  // What was open belongs to the slot it was opened on.
+  useEffect(() => { setSwapping(false); setNoting(false); setEditing(null); }, [active?.id]);
+
+  // The offer to undo a deletion does not stay for the rest of the workout.
+  useEffect(() => {
+    if (!removed) return undefined;
+    const timer = setTimeout(() => setRemoved(null), 10_000);
+    return () => clearTimeout(timer);
+  }, [removed]);
+
+  const after = () => { touch(); sets.reload(); records.reload(); void syncNow(); };
 
   const startRest = () => {
     const seconds = active?.rx?.rest_seconds ?? prefs.restSeconds;
     if (seconds > 0) setRest({ endsAt: Date.now() + seconds * 1000, total: seconds });
   };
 
-  const checkPr = async (loadGrams: number, r: number) => {
-    if (!db || !active || !clientId) return;
-    const result = await isPersonalRecord(db, clientId, active.exerciseId, workoutId, loadGrams, r);
+  const checkPr = async (exercise: { id: string; name: string }, loadGrams: number, r: number) => {
+    if (!db || !clientId) return;
+    const result = await isPersonalRecord(db, clientId, exercise.id, workoutId, loadGrams, r);
     if (result.e1rm || result.load) {
       tap('success');
-      setPr(`${active.name}: ${formatLoad(loadGrams, units)} × ${r}${result.load ? ' — heaviest ever' : ' — best estimated max'}`);
+      setPr(`${exercise.name}: ${formatLoad(loadGrams, units)} × ${r}${result.load ? ' — heaviest ever' : ' — best estimated max'}`);
       setTimeout(() => setPr(null), 6000);
     }
   };
@@ -184,7 +193,7 @@ export default function WorkoutScreen() {
       isWarmup: warmup, completed: true, programExerciseId: active.rx?.id ?? null,
     });
     after();
-    if (!warmup) { startRest(); void checkPr(grams, r); }
+    if (!warmup) { startRest(); void checkPr({ id: active.exerciseId, name: active.name }, grams, r); }
   };
 
   /** Ticking a set toggles whether it was performed; a cloned set is confirmed by the same tap. */
@@ -192,17 +201,67 @@ export default function WorkoutScreen() {
     if (!db) return;
     const completing = set.completed !== 1;
     if (completing) tap('success');
-    await logSet(db, workoutId, set.exerciseId, set.setIndex, {
-      reps: set.reps, loadGrams: set.loadGrams, rpeTenths: set.rpeTenths,
-      isWarmup: set.isWarmup === 1, completed: completing, programExerciseId: active?.rx?.id ?? null,
-    });
+    await updateSet(db, workoutId, set.id, { completed: completing });
     after();
-    if (completing && set.isWarmup !== 1) { startRest(); if (set.loadGrams && set.reps) void checkPr(set.loadGrams, set.reps); }
+    if (completing && set.isWarmup !== 1) { startRest(); if (set.loadGrams && set.reps) void checkPr({ id: set.exerciseId, name: set.exerciseName }, set.loadGrams, set.reps); }
   };
 
   const clone = async () => {
     if (!db || !active || !clientId) return;
-    await cloneLastSession(db, workoutId, clientId, active.exerciseId);
+    await cloneLastSession(db, workoutId, clientId, active.exerciseId, active.rx?.id ?? null);
+    after();
+  };
+
+  const removeSet = async (set: LoggedSet) => {
+    if (!db) return;
+    tap('select');
+    setEditing(null);
+    setRemoved(await deleteSet(db, workoutId, set.id));
+    after();
+  };
+
+  const saveSet = async (set: LoggedSet, change: SetInput) => {
+    if (!db) return;
+    setEditing(null);
+    await updateSet(db, workoutId, set.id, change);
+    after();
+  };
+
+  const undoRemove = async () => {
+    if (!db || !removed) return;
+    setRemoved(null);
+    await restoreSet(db, removed);
+    after();
+  };
+
+  /**
+   * Puts another exercise in this slot. One added on the floor has no
+   * prescription to keep, so it is simply replaced, and its note goes along.
+   */
+  const swapTo = async (id: string, name: string) => {
+    if (!db || !active) return;
+    tap('success');
+    setSwapping(false);
+    if (active.rx) {
+      setCurrent(active.id);
+      await swapExercise(db, workoutId, active, id);
+    } else {
+      for (const set of active.sets) await deleteSet(db, workoutId, set.id);
+      if (active.note) {
+        await noteExercise(db, workoutId, { id, exerciseId: id }, active.note);
+        await noteExercise(db, workoutId, active, '');
+      }
+      setExtra((e) => [...e.filter((x) => x.id !== active.exerciseId), { id, name }]);
+      setCurrent(id);
+    }
+    after();
+  };
+
+  const saveNote = async (text: string) => {
+    if (!db || !active) return;
+    setNoting(false);
+    if (text.trim() === active.note) return;
+    await noteExercise(db, workoutId, active, text);
     after();
   };
 
@@ -232,8 +291,9 @@ export default function WorkoutScreen() {
   };
 
   const pick = (id: string, name: string) => {
-    setExtra((e) => [...e, { id, name }]);
-    setCurrent(id);
+    const already = slots.find((x) => x.exerciseId === id);
+    if (!already) setExtra((e) => [...e, { id, name }]);
+    setCurrent(already?.id ?? id);
     setPicking(false);
     setSearch('');
   };
@@ -242,6 +302,23 @@ export default function WorkoutScreen() {
   const volume = doneSets.reduce((n, x) => n + (x.reps ?? 0) * (x.loadGrams ?? 0), 0);
   const step = toUnits(increment(category.data?.category, units), units) / (units === 'kg' ? 2 : 1);
   const plateLoad = plates(fromUnits(loadValue, units), units);
+
+  // An exercise added on the floor and already done is its own record; there
+  // is nothing prescribed for another to stand in for.
+  const canSwap = !!active && (!!active.rx || !started);
+  const offered = swapBefore.data && active && !active.swappedFrom && !started
+    && !slots.some((x) => x.exerciseId === swapBefore.data?.id) ? swapBefore.data : null;
+  const menuActions: SheetAction[] = active ? [
+    ...(canSwap ? [{
+      label: t('logger.swapAction'), detail: active.rx ? t('logger.swapHint') : t('logger.replaceHint'),
+      icon: 'swap' as const, onPress: () => { setPicking(false); setSwapping(true); },
+    }] : []),
+    ...(active.swappedFrom ? [{
+      label: t('logger.swapBack', { exercise: active.swappedFrom.name }), icon: 'repeat' as const,
+      onPress: () => { void swapTo(active.swappedFrom!.id, active.swappedFrom!.name); },
+    }] : []),
+    { label: t(active.note ? 'logger.editNote' : 'logger.addNote'), icon: 'note', onPress: () => setNoting(true) },
+  ] : [];
 
   return (
     <>
@@ -276,15 +353,16 @@ export default function WorkoutScreen() {
         <View style={{ marginTop: space.lg }}>
           <Strip>
             {slots.map((x) => {
-              const on = x.exerciseId === active?.exerciseId;
-              const done = all.filter((st) => st.exerciseId === x.exerciseId && st.completed === 1 && st.isWarmup !== 1).length;
+              const on = x.id === active?.id;
+              const done = setsDone(x);
               const target = x.rx?.target_sets ?? 0;
               const complete = target > 0 && done >= target;
               return (
-                <Pressable key={x.exerciseId} accessibilityRole="tab" accessibilityState={{ selected: on }}
-                  onPress={() => { tap('select'); setCurrent(x.exerciseId); setPicking(false); }}
+                <Pressable key={x.id} accessibilityRole="tab" accessibilityState={{ selected: on }}
+                  onPress={() => { tap('select'); setCurrent(x.id); setPicking(false); }}
                   style={[s.chip, on && s.chipOn]}>
                   {complete ? <Icon name="checkCircle" size={14} color={on ? '#FFF' : c.green} /> : null}
+                  {x.swappedFrom ? <Icon name="swap" size={14} color={on ? '#FFF' : c.label2} /> : null}
                   {warnings.data?.has(x.exerciseId) ? <Icon name="bandage" size={14} color={on ? '#FFF' : c.red} /> : null}
                   {x.label ? <T variant="caption" weight="700" style={on ? s.onText : { color: c.purple }}>{x.label}</T> : null}
                   <T variant="subhead" weight="600" style={on ? s.onText : undefined} lines={1}>{x.name}</T>
@@ -292,7 +370,7 @@ export default function WorkoutScreen() {
                 </Pressable>
               );
             })}
-            <Pressable accessibilityRole="button" accessibilityLabel="Add exercise" onPress={() => setPicking(!picking)} style={[s.chip, picking && s.chipOn]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Add exercise" onPress={() => { setSwapping(false); setPicking(!picking); }} style={[s.chip, picking && s.chipOn]}>
               <Icon name="plus" size={14} color={picking ? '#FFF' : c.tint} />
               <T variant="subhead" weight="600" style={picking ? s.onText : { color: c.tint }}>Exercise</T>
             </Pressable>
@@ -318,15 +396,24 @@ export default function WorkoutScreen() {
           <Section plain>
             <Card><EmptyState icon="strength" hue="orange" title="Pick a lift" message="Add an exercise to start logging sets." action="Add Exercise" onAction={() => setPicking(true)} /></Card>
           </Section>
+        ) : swapping ? (
+          <Section plain>
+            <SwapPicker key={active.id} slot={active} clientId={clientId} exclude={slots.map((x) => x.exerciseId)}
+              onPick={(id, name) => { void swapTo(id, name); }} onCancel={() => setSwapping(false)} />
+          </Section>
         ) : (
           <Section plain>
             {warnings.data?.get(active.exerciseId) ? (
-              <InjuryWarning exercise={active.name} hits={warnings.data.get(active.exerciseId)!} style={{ marginBottom: space.md }} />
+              <InjuryWarning exercise={active.name} hits={warnings.data.get(active.exerciseId)!} style={{ marginBottom: space.md }}
+                onSwap={canSwap ? () => { setPicking(false); setSwapping(true); } : undefined} />
             ) : null}
             <Card>
               <HStack justify="space-between" align="flex-start">
                 <VStack gap={2} style={{ flex: 1 }}>
                   <T variant="title3" weight="700">{active.name}</T>
+                  {active.swappedFrom ? (
+                    <T variant="footnote" tone="orange" weight="600">{t('logger.swappedFrom', { exercise: active.swappedFrom.name })}</T>
+                  ) : null}
                   {active.rx ? (
                     <T variant="subhead" tone="label2">
                       {[
@@ -338,8 +425,38 @@ export default function WorkoutScreen() {
                   ) : null}
                   {active.rx?.notes ? <T variant="footnote" tone="indigo">“{active.rx.notes}”</T> : null}
                 </VStack>
-                {(last.data ?? []).length > 0 ? <Button label="Repeat" icon="repeat" size="small" variant="tinted" onPress={() => { void clone(); }} /> : null}
+                <HStack gap={space.sm}>
+                  {(last.data ?? []).length > working.length ? <Button label="Repeat" icon="repeat" size="small" variant="tinted" onPress={() => { void clone(); }} /> : null}
+                  <IconButton icon="more" variant="gray" size={TOUCH} label={t('logger.optionsA11y', { exercise: active.name })} onPress={() => setMenu(true)} />
+                </HStack>
               </HStack>
+
+              {noting ? (
+                <ExerciseNoteEditor key={active.id} initial={active.note} onSave={(text) => { void saveNote(text); }} onCancel={() => setNoting(false)} />
+              ) : active.note ? (
+                <Pressable accessibilityRole="button" accessibilityLabel={`${t('logger.editNote')}. ${active.note}`}
+                  onPress={() => { tap('select'); setNoting(true); }} style={({ pressed }) => [s.note, pressed && { opacity: 0.6 }]}>
+                  <Icon name="note" size={16} color={c.indigo} />
+                  <T variant="subhead" style={{ flex: 1 }}>{active.note}</T>
+                </Pressable>
+              ) : null}
+
+              {lastNote.data ? (
+                <T variant="footnote" tone="label2" style={{ marginTop: space.sm }}>
+                  {t('logger.lastNote', { date: date(lastNote.data.on, 'short'), note: lastNote.data.notes })}
+                </T>
+              ) : null}
+
+              {offered ? (
+                <Pressable accessibilityRole="button" onPress={() => { void swapTo(offered.id, offered.name); }}
+                  style={({ pressed }) => [s.tip, { backgroundColor: wash(c.orange, 0.12) }, pressed && { opacity: 0.6 }]}>
+                  <Icon name="swap" size={16} color={c.orange} />
+                  <VStack gap={0} style={{ flex: 1 }}>
+                    <T variant="subhead" weight="700">{t('logger.lastSwap', { exercise: offered.name })}</T>
+                    <T variant="footnote" tone="label2">{t('logger.lastSwapAction')}</T>
+                  </VStack>
+                </Pressable>
+              ) : null}
 
               {(last.data ?? []).length > 0 ? (
                 <T variant="footnote" tone="label2" style={{ marginTop: space.sm }}>
@@ -360,31 +477,34 @@ export default function WorkoutScreen() {
 
               {/* Set table */}
               <View style={{ marginTop: space.md }}>
-                <HStack style={s.tableHead}>
+                <HStack gap={0} style={s.tableHead}>
                   <T variant="caption2" tone="label2" weight="700" style={{ width: 36 }}>SET</T>
                   <T variant="caption2" tone="label2" weight="700" style={{ flex: 1 }}>{units.toUpperCase()}</T>
                   <T variant="caption2" tone="label2" weight="700" style={{ flex: 1 }}>REPS</T>
                   <T variant="caption2" tone="label2" weight="700" style={{ width: 44 }}>RPE</T>
-                  <View style={{ width: 40 }} />
+                  <View style={{ width: TOUCH_FLOOR }} />
                 </HStack>
-                {mine.map((set) => {
-                  const done = set.completed === 1;
-                  return (
-                    <View key={set.id} style={[s.setRow, done && { backgroundColor: wash(c.green, 0.1) }]}>
-                      <View style={{ width: 36 }}>
-                        {set.isWarmup === 1 ? <Tag label="W" hue="orange" /> : <T variant="headline" tone="label2">{working.indexOf(set) + 1}</T>}
-                      </View>
-                      <T variant="headline" style={{ flex: 1 }} tone={done ? 'label' : 'label3'}>{formatLoad(set.loadGrams, units).replace(/\s.*$/, '')}</T>
-                      <T variant="headline" style={{ flex: 1 }} tone={done ? 'label' : 'label3'}>{set.reps ?? '—'}</T>
-                      <T variant="subhead" style={{ width: 44 }} tone="label2">{set.rpeTenths ? formatRpe(set.rpeTenths) : '—'}</T>
-                      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={`Set ${set.setIndex} done`}
-                        onPress={() => { void toggle(set); }} hitSlop={6}
-                        style={[s.tick, { backgroundColor: done ? c.green : c.fill2 }]}>
-                        <Icon name="check" size={16} color={done ? '#FFF' : c.label3} />
-                      </Pressable>
-                    </View>
-                  );
-                })}
+                {mine.map((set, i) => (
+                  <React.Fragment key={set.id}>
+                    {/* Sets done before a swap stay under the exercise they were done with. */}
+                    {(mixed && set.exerciseId !== mine[i - 1]?.exerciseId) ? (
+                      <T variant="footnote" tone="label2" weight="600" style={s.group}>{set.exerciseName}</T>
+                    ) : null}
+                    <SetRow
+                      set={set} units={units} position={set.isWarmup === 1 ? null : working.indexOf(set) + 1}
+                      open={editing === set.id} onToggle={() => { void toggle(set); }}
+                      onEdit={() => setEditing(editing === set.id ? null : set.id)}
+                    />
+                    {editing === set.id ? (
+                      <SetEditor
+                        set={set} units={units} step={step} onCancel={() => setEditing(null)}
+                        onSave={(change) => { void saveSet(set, change); }} onDelete={() => { void removeSet(set); }}
+                      />
+                    ) : null}
+                  </React.Fragment>
+                ))}
+                {mixed && planned > 0 && !mine.some((x) => x.exerciseId === active.exerciseId)
+                  ? <T variant="footnote" tone="label2" weight="600" style={s.group}>{active.name}</T> : null}
                 {Array.from({ length: planned }).map((_, i) => (
                   <View key={`plan-${i}`} style={s.setRow}>
                     <T variant="headline" tone="label3" style={{ width: 36 }}>{working.length + i + 1}</T>
@@ -392,18 +512,22 @@ export default function WorkoutScreen() {
                     <T variant="headline" tone="label3" style={{ flex: 1 }}>{reps}</T>
                     <T variant="subhead" tone="label3" style={{ width: 44 }}>{rpe ?? '—'}</T>
                     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: false }} accessibilityLabel={`Log planned set ${working.length + i + 1}`}
-                      onPress={() => { void logNew(nextIndex + i); }} hitSlop={6}
-                      style={[s.tick, { backgroundColor: c.fill2 }]}>
-                      <Icon name="check" size={16} color={c.label3} />
+                      onPress={() => { void logNew(nextIndex + i); }} style={s.tickArea}>
+                      <View style={[s.tick, { backgroundColor: c.fill2 }]}><Icon name="check" size={16} color={c.label3} /></View>
                     </Pressable>
                   </View>
                 ))}
               </View>
 
+              {removed ? (
+                <Banner style={{ marginTop: space.sm }} tone="tint" icon="trash" message={t('logger.setDeleted')}
+                  action={t('logger.undo')} onAction={() => { void undoRemove(); }} />
+              ) : null}
+
               <Spacer size={space.lg} />
               <HStack gap={space.md}>
                 <Stepper label="Load" unit={units} value={loadValue} step={step} onChange={setLoadValue}
-                  format={(v) => (Number.isInteger(v) ? String(v) : v.toFixed(units === 'kg' ? 2 : 1).replace(/0$/, ''))} />
+                  format={(v) => stepLoad(v, units)} />
                 <Stepper label="Reps" value={reps} step={1} min={0} onChange={setReps} />
               </HStack>
               <Spacer size={space.md} />
@@ -446,10 +570,10 @@ export default function WorkoutScreen() {
             </Card>
 
             {(() => {
-              const i = slots.findIndex((x) => x.exerciseId === active.exerciseId);
+              const i = slots.findIndex((x) => x.id === active.id);
               const nextSlot = slots[i + 1];
               return nextSlot ? (
-                <Pressable accessibilityRole="button" onPress={() => { tap(); setCurrent(nextSlot.exerciseId); }} style={({ pressed }) => [s.next, pressed && { opacity: 0.6 }]}>
+                <Pressable accessibilityRole="button" onPress={() => { tap(); setCurrent(nextSlot.id); }} style={({ pressed }) => [s.next, pressed && { opacity: 0.6 }]}>
                   <T variant="subhead" tone="label2">Next</T>
                   <T variant="subhead" weight="600" style={{ flex: 1 }} lines={1}>{nextSlot.name}</T>
                   <Icon name="chevronRight" size={14} color={c.label3} weight="bold" />
@@ -472,6 +596,8 @@ export default function WorkoutScreen() {
           onSkip={() => setRest(null)}
         />
       ) : null}
+
+      <ActionSheet visible={menu} title={active?.name} onClose={() => setMenu(false)} actions={menuActions} />
 
       <ActionSheet
         visible={confirmFinish}
@@ -520,11 +646,17 @@ const useStyles = makeStyles((c) => ({
   onText: { color: '#FFFFFF' },
   onTextDim: { color: 'rgba(255,255,255,0.8)' },
   tip: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, borderRadius: radius.md, marginTop: space.md },
-  tableHead: { paddingHorizontal: space.sm, paddingBottom: 6 },
-  setRow: {
-    flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.sm, height: 48, borderRadius: radius.sm,
+  tableHead: { paddingLeft: space.sm, paddingBottom: 6 },
+  group: { paddingHorizontal: space.sm, paddingTop: space.sm, paddingBottom: 4 },
+  note: {
+    flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: TOUCH, padding: space.md, marginTop: space.md,
+    borderRadius: radius.md, backgroundColor: c.surface2,
   },
-  tick: { width: 40, height: 34, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  setRow: {
+    flexDirection: 'row', alignItems: 'center', paddingLeft: space.sm, height: TOUCH_FLOOR, borderRadius: radius.sm,
+  },
+  tickArea: { width: TOUCH_FLOOR, height: TOUCH_FLOOR, alignItems: 'center', justifyContent: 'center' },
+  tick: { width: 40, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   rpe: { flex: 1, height: 36, borderRadius: radius.pill, backgroundColor: c.fill2, alignItems: 'center', justifyContent: 'center' },
   plates: { marginTop: space.md, padding: space.md, borderRadius: radius.md, backgroundColor: c.surface2 },
   plate: { minWidth: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },

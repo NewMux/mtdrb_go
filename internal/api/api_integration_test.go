@@ -1060,6 +1060,21 @@ func TestProgrammingOverHTTP(t *testing.T) {
 		}
 	}
 
+	// A fourth, ticked by mistake, is taken away again.
+	_, mistake := h.do(http.MethodPost, "/v1/workouts/"+workoutID+"/sets", token,
+		map[string]any{"exercise_id": squatID, "set_index": 4, "reps": 1, "load_grams": 900000})
+	if status, body := h.do(http.MethodDelete, "/v1/workouts/"+workoutID+"/sets/"+mistake["id"].(string), token, nil); status != http.StatusNoContent {
+		t.Fatalf("delete set = %d %v", status, body)
+	}
+	if _, body := h.do(http.MethodGet, "/v1/workouts/"+workoutID, token, nil); len(body["sets"].([]any)) != 3 {
+		t.Errorf("the workout holds %v after the deletion, want 3 sets", body["sets"])
+	}
+	// With no prescription in the slot, a swap has to say what it replaces.
+	if status, body := h.do(http.MethodPut, "/v1/workouts/"+workoutID+"/slots/"+squatID+"/exercise", token,
+		map[string]any{"exercise_id": squatID}); status != http.StatusUnprocessableEntity && status != http.StatusBadRequest {
+		t.Errorf("a swap from nothing = %d %v, want it refused", status, body)
+	}
+
 	status, completed := h.do(http.MethodPost, "/v1/workouts/"+workoutID+"/complete", token,
 		map[string]any{"notes": "solid"})
 	if status != http.StatusOK {

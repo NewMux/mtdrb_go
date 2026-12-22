@@ -44,6 +44,12 @@ replaced: `program.save` deletes only the blocks, days and prescriptions the
 device lists in `removed_ids`, so a save can never delete what its device
 never saw.
 
+A set removed from a workout is an intent like any other, not a missing row:
+`workout.delete_set` marks it deleted, and a correction that arrives later
+under the same id does not bring it back (2026-12-22). A swapped exercise and
+its note are separate operations on one row, so last-write-wins applies to
+each alone.
+
 ## Consequences
 
 Good:

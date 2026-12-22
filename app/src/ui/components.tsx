@@ -11,7 +11,7 @@
  * take — most controls are grey.
  */
 
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator, Animated, Platform, Pressable, RefreshControl, StyleSheet,
   Switch, Text, TextInput, View,
@@ -845,6 +845,13 @@ export function Stepper({
 }) {
   const { c } = useTheme();
   const s = useStepperStyles();
+  const text = format ? format(value) : String(value);
+  // Two of these share a phone's width, and "102.5" at full size does not fit
+  // between the buttons: it was cut to "10", which is another weight. Shrunk
+  // to the room there is instead, a digit being about 0.62 of its size wide.
+  const [room, setRoom] = useState(0);
+  const full = typography.metric.fontSize ?? 34;
+  const size = room > 0 ? Math.min(full, Math.floor(room / (0.62 * Math.max(1, text.length)))) : full;
   const set = (v: number) => { tap('select'); onChange(Math.max(min, Math.round(v * 1000) / 1000)); };
   return (
     <View style={s.wrap}>
@@ -855,7 +862,9 @@ export function Stepper({
         <Pressable accessibilityRole="button" accessibilityLabel={`Decrease ${label}`} onPress={() => set(value - step)} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
           <Icon name="minus" size={18} color={c.label} />
         </Pressable>
-        <T variant="metric" align="center" style={{ flex: 1 }} lines={1}>{format ? format(value) : String(value)}</T>
+        <View style={{ flex: 1 }} onLayout={(e) => setRoom(e.nativeEvent.layout.width)}>
+          <T variant="metric" align="center" style={{ fontSize: size }} lines={1}>{text}</T>
+        </View>
         <Pressable accessibilityRole="button" accessibilityLabel={`Increase ${label}`} onPress={() => set(value + step)} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
           <Icon name="plus" size={18} color={c.label} />
         </Pressable>

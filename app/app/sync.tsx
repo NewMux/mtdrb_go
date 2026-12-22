@@ -121,6 +121,9 @@ function describeOperation(entry: OutboxEntry): string {
         : 'Marking a session';
     case 'workout.start': return 'Starting a workout';
     case 'workout.log_set': return 'Logging a set';
+    case 'workout.delete_set': return 'Deleting a set';
+    case 'workout.swap_exercise': return 'Swapping an exercise';
+    case 'workout.note_exercise': return 'Saving an exercise note';
     case 'workout.complete': return 'Finishing a workout';
     case 'payment.record':
       return entry.error_code === ErrorCode.Overpayment

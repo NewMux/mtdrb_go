@@ -43,7 +43,14 @@ const (
 	OpStartWorkout    OperationType = "workout.start"
 	OpLogSet          OperationType = "workout.log_set"
 	OpCompleteWorkout OperationType = "workout.complete"
-	OpRecordPayment   OperationType = "payment.record"
+
+	// Corrections on the floor. A swap and a note are separate intents on the
+	// same slot, so neither, sent late, undoes the other.
+	OpDeleteSet    OperationType = "workout.delete_set"
+	OpSwapExercise OperationType = "workout.swap_exercise"
+	OpNoteExercise OperationType = "workout.note_exercise"
+
+	OpRecordPayment OperationType = "payment.record"
 	// A payment entered in error is corrected with a reversing payment, never
 	// deleted (ADR 0001), and that correction is as offline as the mistake.
 	OpReversePayment OperationType = "payment.reverse"
@@ -377,6 +384,54 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 			RIR: in.RIR, RestSeconds: in.RestSeconds, Tempo: in.Tempo,
 			IsWarmup: in.IsWarmup, Completed: in.Completed, Notes: in.Notes,
 			FormCheckMediaID: in.FormCheckMediaID,
+		})
+		return encode(out, err)
+
+	case OpDeleteSet:
+		var in struct {
+			ID         ids.ID `json:"id"`
+			WorkoutID  ids.ID `json:"workout_id"`
+			ExerciseID ids.ID `json:"exercise_id"`
+			SetIndex   int    `json:"set_index"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		removed, err := deps.Programming.DeleteSet(ctx, tx, programming.DeleteSetInput{
+			SetID: in.ID, WorkoutID: in.WorkoutID, ExerciseID: in.ExerciseID, SetIndex: in.SetIndex,
+		})
+		return encode(map[string]any{"set_id": in.ID, "deleted": removed}, err)
+
+	case OpSwapExercise:
+		var in struct {
+			ID                    *ids.ID `json:"id"`
+			WorkoutID             ids.ID  `json:"workout_id"`
+			SlotID                ids.ID  `json:"slot_id"`
+			ExerciseID            ids.ID  `json:"exercise_id"`
+			SwappedFromExerciseID *ids.ID `json:"swapped_from_exercise_id"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		out, err := deps.Programming.SwapExercise(ctx, tx, tenantID, programming.SwapExerciseInput{
+			ID: in.ID, WorkoutID: in.WorkoutID, SlotID: in.SlotID,
+			ExerciseID: in.ExerciseID, SwappedFromID: in.SwappedFromExerciseID,
+		})
+		return encode(out, err)
+
+	case OpNoteExercise:
+		var in struct {
+			ID         *ids.ID `json:"id"`
+			WorkoutID  ids.ID  `json:"workout_id"`
+			SlotID     ids.ID  `json:"slot_id"`
+			ExerciseID ids.ID  `json:"exercise_id"`
+			Notes      string  `json:"notes"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		out, err := deps.Programming.NoteExercise(ctx, tx, tenantID, programming.NoteExerciseInput{
+			ID: in.ID, WorkoutID: in.WorkoutID, SlotID: in.SlotID, ExerciseID: in.ExerciseID, Notes: in.Notes,
 		})
 		return encode(out, err)
 

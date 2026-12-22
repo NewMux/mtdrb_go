@@ -750,8 +750,9 @@ paths:
         `drawn`, never the strokes, the signed text or the address), packages,
         credit_transactions, session_types, locations, package_offers,
         sessions, session_attendees, invoices, payments, exercises, programs,
-        program_assignments, workout_sessions, set_logs. Encrypted medical
-        notes and share-token hashes are never sent.
+        program_assignments, workout_sessions, set_logs, workout_exercises
+        (swaps and exercise notes). Encrypted medical notes and share-token
+        hashes are never sent.
 
         The cursor is opaque and tracks progress **per collection**. A single
         global sequence cannot work — a page that fills its budget on one
@@ -1952,6 +1953,10 @@ paths:
         Upserts on (workout, exercise, set index). Correcting a mistyped weight
         does not create a second set three, and an outbox replay converges
         rather than accumulating.
+
+        Only live sets hold a place: a set that was deleted and done again is
+        a new set. A `program_exercise_id` that is not in the programme this
+        workout follows is dropped, not refused.
       requestBody:
         required: true
         content:
@@ -1963,6 +1968,80 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SetLog" }
+
+  /v1/workouts/{workoutID}/sets/{setID}:
+    parameters:
+      - { name: workoutID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: setID, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Programming]
+      summary: Remove a set logged by mistake
+      description: |
+        The set leaves the workout, the client's history and their records.
+        Removing one that is already gone succeeds. Other devices receive the
+        row with `deleted_at` set.
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/workouts/{workoutID}/slots/{slotID}/exercise:
+    parameters:
+      - { name: workoutID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: slotID, in: path, required: true, schema: { type: string, format: uuid }, description: The prescription's id }
+    put:
+      tags: [Programming]
+      summary: Swap the exercise performed in a slot, for this workout
+      description: |
+        The prescription (sets, reps, rest) stays, and the programme is not
+        edited. Sets already logged stay on the exercise they were performed
+        with. Naming the prescribed exercise swaps the slot back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exercise_id]
+              properties:
+                exercise_id: { type: string, format: uuid }
+                swapped_from_exercise_id:
+                  type: string
+                  format: uuid
+                  nullable: true
+                  description: The exercise it replaces; read from the programme when absent.
+      responses:
+        "200":
+          description: The slot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkoutExercise" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/workouts/{workoutID}/slots/{slotID}/notes:
+    parameters:
+      - { name: workoutID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: slotID, in: path, required: true, schema: { type: string, format: uuid }, description: "The prescription's id, or the exercise's when it was added on the floor" }
+    put:
+      tags: [Programming]
+      summary: Write the note on one exercise of a workout
+      description: Last write wins; an empty note clears it. It never changes the exercise in the slot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exercise_id, notes]
+              properties:
+                exercise_id: { type: string, format: uuid }
+                notes: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: The slot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkoutExercise" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /v1/workouts/{workoutID}/exercises/{exerciseID}/clone-previous:
     parameters:
@@ -3127,6 +3206,9 @@ components:
         - attendance.mark
         - workout.start
         - workout.log_set
+        - workout.delete_set
+        - workout.swap_exercise
+        - workout.note_exercise
         - workout.complete
         - payment.record
         - payment.reverse
@@ -4011,6 +4093,28 @@ components:
         sets:
           type: array
           items: { $ref: "#/components/schemas/SetLog" }
+        exercises:
+          type: array
+          description: Swaps and notes, only for the exercises that have one.
+          items: { $ref: "#/components/schemas/WorkoutExercise" }
+        server_seq: { type: integer, format: int64 }
+
+    WorkoutExercise:
+      type: object
+      description: |
+        What happened to one place in a workout, apart from its sets: the
+        exercise performed there when it was swapped, and its note.
+      properties:
+        id: { type: string, format: uuid }
+        workout_id: { type: string, format: uuid }
+        slot_id:
+          type: string
+          format: uuid
+          description: The prescription's id, or the exercise's own when it was added on the floor.
+        exercise_id: { type: string, format: uuid, description: What is performed }
+        exercise_name: { type: string }
+        swapped_from_exercise_id: { type: string, format: uuid, description: "What was prescribed, while swapped" }
+        notes: { type: string }
         server_seq: { type: integer, format: int64 }
 
     SetLog:

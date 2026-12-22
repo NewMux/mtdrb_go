@@ -11,6 +11,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { e1rm } from '@/features/insights';
+import { slotRecords } from '@/features/logger';
 import { workoutSets } from '@/features/queries';
 import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
@@ -27,6 +28,7 @@ export default function SummaryScreen() {
 
   const { t } = useT();
   const sets = useQuery((d) => workoutSets(d, id), [id]);
+  const slots = useQuery((d) => slotRecords(d, id), [id]);
   const client = useQuery((d) => d.selectOne<{ client_id: string }>(`SELECT client_id FROM workout_sessions WHERE id = ?`, [id]), [id]);
   const records = useQuery(async (d) => {
     // Lifts where today's best estimated max beats every earlier session.
@@ -61,6 +63,10 @@ export default function SummaryScreen() {
     if (x.loadGrams && (!cur.top || x.loadGrams > cur.top.load)) cur.top = { load: x.loadGrams, reps: x.reps ?? 0 };
     lifts.set(x.exerciseId, cur);
   }
+  // Seen here by the trainer, and left out of the message to the client: a
+  // coaching note is not written for them.
+  const notes = (slots.data ?? []).filter((x) => x.notes);
+  const insteadOf = new Map((slots.data ?? []).flatMap((x) => (x.swappedFromName ? [[x.exerciseId, x.swappedFromName] as const] : [])));
   const prs = records.data ?? [];
   const firstName = (name ?? '').split(' ')[0] || 'there';
 
@@ -105,13 +111,28 @@ export default function SummaryScreen() {
       ) : null}
 
       <Section title="Exercises">
-        {[...lifts.values()].map((l, i) => (
-          <ListRow key={l.name} first={i === 0} icon="strength" hue="orange" title={l.name}
-            subtitle={`${l.sets} set${l.sets === 1 ? '' : 's'}`}
+        {[...lifts].map(([exerciseId, l], i) => (
+          <ListRow key={exerciseId} first={i === 0} icon="strength" hue="orange" title={l.name}
+            subtitle={[`${l.sets} set${l.sets === 1 ? '' : 's'}`, insteadOf.has(exerciseId) ? t('logger.insteadOf', { exercise: insteadOf.get(exerciseId)! }) : null].filter(Boolean).join(' · ')}
             value={l.top ? `${formatLoad(l.top.load, units)} × ${l.top.reps}` : undefined} accessory="none" />
         ))}
         {lifts.size === 0 ? <ListRow first title="No working sets were ticked" titleTone="label2" accessory="none" /> : null}
       </Section>
+
+      {notes.length ? (
+        <Section title={t('logger.exerciseNotes')}>
+          <Card>
+            <VStack gap={space.md}>
+              {notes.map((n) => (
+                <VStack key={n.slotId} gap={2}>
+                  <T variant="footnote" tone="label2" weight="600">{n.exerciseName}</T>
+                  <T variant="body">{n.notes}</T>
+                </VStack>
+              ))}
+            </VStack>
+          </Card>
+        </Section>
+      ) : null}
 
       {client.data ? (
         <View style={{ paddingHorizontal: space.lg, marginTop: space.xl }}>

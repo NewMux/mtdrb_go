@@ -202,6 +202,21 @@ describe('actions', () => {
       expect(await workoutSets(db, workout)).toHaveLength(1);
     });
 
+    it('leaves the sets already done today alone, and brings in the rest after them', async () => {
+      await lastWeek();
+      await db.execute(`UPDATE set_logs SET program_exercise_id = 'old-rx' WHERE workout_session_id = 'w0'`);
+      const workout = await startWorkout(db, 'c1');
+      await logSet(db, workout, 'e1', 1, { reps: 5, loadGrams: 90_000, programExerciseId: 'rx' });
+
+      expect(await cloneLastSession(db, workout, 'c1', 'e1', 'rx')).toBe(1);
+
+      const sets = await workoutSets(db, workout);
+      expect(sets.map((s) => [s.setIndex, s.loadGrams, s.completed])).toEqual([[1, 90_000, 1], [2, 80_000, 0]]);
+      // Filled against today's prescription, or the plan would not count them.
+      expect(sets.map((s) => s.programExerciseId)).toEqual(['rx', 'rx']);
+      expect(await cloneLastSession(db, workout, 'c1', 'e1', 'rx')).toBe(0);
+    });
+
     it('queues one operation per cloned set', async () => {
       await lastWeek();
       const workout = await startWorkout(db, 'c1');

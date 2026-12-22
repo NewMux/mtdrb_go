@@ -82,8 +82,10 @@ export function TagChips({ tags }: { tags: TagRow[] }) {
  * The logger's warning for one exercise: which injury, and why — the
  * pattern it loads or because it is named — with the most severe first.
  */
-export function InjuryWarning({ exercise, hits, style }: {
+export function InjuryWarning({ exercise, hits, style, onSwap }: {
   exercise: string; hits: Contraindication[]; style?: object;
+  /** Offers the swap itself, where the exercise can be swapped. */
+  onSwap?: () => void;
 }) {
   const { t } = useT();
   const text = injuryText(t);
@@ -103,6 +105,8 @@ export function InjuryWarning({ exercise, hits, style }: {
       icon="bandage"
       title={t('injuries.warningTitle', { injury: text.full(first.injury) })}
       message={[why, more > 0 ? t('injuries.warningMore', { count: more }) : null, t('injuries.swapHint')].filter(Boolean).join(' ')}
+      action={onSwap ? t('logger.swapAction') : undefined}
+      onAction={onSwap}
     />
   );
 }

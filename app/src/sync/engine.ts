@@ -59,6 +59,33 @@ async function upsertRow(
     return value;
   });
 
+  if (table === 'set_logs') {
+    // A removed set is dropped rather than kept with a mark, so the history,
+    // records and goals that read this table need not each remember to skip it.
+    // By id only: the set done again in its place is another row.
+    if (row.deleted_at) {
+      await db.execute(`DELETE FROM set_logs WHERE id = ?`, [row.id]);
+      return;
+    }
+    // Removed here and not sent yet. The pull runs before the push, so the
+    // server may still be describing the set the trainer just took away.
+    const removing = await db.selectOne(
+      `SELECT 1 AS yes FROM outbox
+        WHERE type = 'workout.delete_set' AND status = 'pending' AND json_extract(data, '$.id') = ?`,
+      [row.id],
+    );
+    if (removing) return;
+  }
+
+  // One row per place in a workout, on the server as here. The same slot
+  // swapped on two devices keeps the first one's id.
+  if (table === 'workout_exercises' && row.workout_session_id && row.slot_id) {
+    await db.execute(
+      `DELETE FROM workout_exercises WHERE workout_session_id = ? AND slot_id = ? AND id <> ?`,
+      [row.workout_session_id, row.slot_id, row.id],
+    );
+  }
+
   // A set is identified by (workout, exercise, set index), not by its id: the
   // server upserts on that natural key. Two devices logging the same set mint
   // different ids, so without this the loser's row survives locally alongside

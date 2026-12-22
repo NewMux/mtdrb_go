@@ -173,7 +173,12 @@ var collections = []collection{
 
 	{"set_logs", "set_logs", `id, workout_session_id, exercise_id, program_exercise_id,
 		set_index, reps, load_grams, rpe_tenths, rir, rest_seconds, tempo,
-		is_warmup, completed, notes, form_check_media_id, created_at, updated_at`},
+		is_warmup, completed, notes, form_check_media_id, created_at, updated_at, deleted_at`},
+
+	// Swaps and exercise notes. Never removed: a swap undone is the same row
+	// with nothing swapped, and a note cleared is an empty one.
+	{"workout_exercises", "workout_exercises", `id, workout_session_id, slot_id, exercise_id,
+		swapped_from_exercise_id, notes, created_at, updated_at`},
 }
 
 // program_blocks, program_days and program_exercises carry no server_seq of

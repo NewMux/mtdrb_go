@@ -1,6 +1,6 @@
 # CoachPulse — Build Status
 
-**Branch:** `claude/admiring-feynman-7q6z6k` · **Last updated:** 2026-12-21
+**Branch:** `claude/admiring-feynman-7q6z6k` · **Last updated:** 2026-12-22
 
 This branch brings two lines of work together, and they went different ways.
 
@@ -42,12 +42,12 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 322 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 290 offline (the day tests in two time zones), plus 12 against a live server |
+| Server tests | 328 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 307 offline (the day tests in two time zones), plus 13 against a live server |
 | Production Go | ~23,700 lines |
 | Test Go | ~14,100 lines |
-| Migrations | 21, each verified to roll back and reapply |
-| Tables | 43, every one under forced row-level security |
+| Migrations | 22, each verified to roll back and reapply |
+| Tables | 44, every one under forced row-level security |
 | Client routes | 47, on Expo SDK 54 |
 
 ### What the merge leaves open
@@ -71,6 +71,45 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    it yet.
 
 ---
+
+## Logger: swaps, set edits and notes (2026-12-22)
+
+The logger could add a set and nothing else. A set ticked by mistake stayed in
+the client's history, a taken squat rack meant logging the leg press outside
+the plan, and there was nowhere to write what happened.
+
+- **Swap** (the exercise's menu, or the injury warning itself). The slot keeps
+  its sets, reps and rest and says "Swapped from Back Squat"; the programme is
+  not edited. The picker opens on the same movement pattern: exercises an
+  injury rules out are marked and come last, then the same muscle, then what
+  the client has done before. Searching covers the whole library. Sets done
+  before the swap stay on the exercise they were done with and count towards
+  the slot; rows never ticked go. The prescribed load is not carried to the
+  other lift.
+- **Next time**, the same swap is offered in one tap and never applied by
+  itself: the rack may be free.
+- **Sets.** Tapping a row opens load, reps, RPE, warm-up, tempo and a note in
+  place. Deleting offers Undo. Rows and ticks are 56 points.
+- **Notes** on a set, and on an exercise for this workout; the last one written
+  on an exercise shows the next time it comes up. The summary lists them for
+  the trainer and leaves them out of the message to the client.
+- **Server.** `set_logs.deleted_at`, with the natural key (workout, exercise,
+  index) covering live sets only, and `workout_exercises`, one row per slot
+  that was swapped or noted. Three operations (`workout.delete_set`,
+  `workout.swap_exercise`, `workout.note_exercise`), the same over REST, and a
+  `workout_exercises` pull collection. Swap and note are separate intents, so a
+  note sent late cannot undo a swap. A removed set stays removed when an older
+  correction to it arrives; the set done again in its place is another row.
+
+Found on the way and fixed:
+
+| Bug | Cause |
+|---|---|
+| Ticking a set wiped its note, tempo, RIR and rest | The tick sent a whole set built from the four fields the screen had |
+| *Repeat* replaced sets already done today with last week's, unticked, and lost their prescription | It numbered from 1 whatever was there |
+| A set was refused for good when its prescription had been removed on another device | The foreign key failed the operation. The link is now dropped and the set kept |
+| A set could name another client's, or another practice's, prescription | A foreign key looks past row-level security; the prescription must now be in the workout's own programme |
+| A load such as 97.5 was cut to "97" or "9." between the stepper's buttons | Fixed type size in a phone's half width; the figure now shrinks to fit |
 
 ## Settings and account (2026-12-21)
 
@@ -670,7 +709,7 @@ seeds.
 
 ### Next
 
-Swap-exercise in the logger; financial reports screen (P&L, ageing — the
+Financial reports screen (P&L, ageing — the
 ledger already computes them); goals, injuries and tags in intake; share links
 for a workout recap and a monthly progress report. (The worker and sequenced
 session types, listed here before, arrived with the merge.)
@@ -1011,7 +1050,7 @@ In order. The product decisions they follow are in
 8. ~~**Settings and account**~~ done: practice, payment details, session
    types, working hours, policies, password, two-step, devices, delete
    account, legal links, forgot password.
-9. **Logger**: swap exercise, edit and delete sets, notes.
+9. ~~**Logger**~~ done: swap exercise, edit and delete sets, notes.
 10. **Business**: reports, expenses, invoices, CSV, the price list in Sell a
     Package.
 11. **Share links** for a workout recap and a monthly progress report.

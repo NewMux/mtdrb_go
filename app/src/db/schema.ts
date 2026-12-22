@@ -34,6 +34,7 @@ export const SYNC_TABLES = [
   'program_assignments',
   'workout_sessions',
   'set_logs',
+  'workout_exercises',
   'settings',
   'locations',
   'package_offers',
@@ -397,6 +398,25 @@ export const UPGRADES: SchemaUpgrade[] = [
        )`,
     ],
     resync: ['settings', 'payment_methods'],
+  },
+  {
+    // What happened to one place in a workout besides its sets: an exercise
+    // swapped for another, and the note about it (features/logger.ts).
+    //
+    // Sets are pulled again because an older app did not know a set could be
+    // removed: it kept every one it was told had gone.
+    version: 10,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS workout_exercises (
+         id TEXT PRIMARY KEY NOT NULL, workout_session_id TEXT NOT NULL,
+         slot_id TEXT NOT NULL, exercise_id TEXT NOT NULL,
+         swapped_from_exercise_id TEXT, notes TEXT NOT NULL DEFAULT '',
+         created_at TEXT, updated_at TEXT
+       )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS workout_exercises_slot_idx ON workout_exercises (workout_session_id, slot_id)`,
+      `CREATE INDEX IF NOT EXISTS workout_exercises_exercise_idx ON workout_exercises (exercise_id)`,
+    ],
+    resync: ['workout_exercises', 'set_logs'],
   },
 ];
 
