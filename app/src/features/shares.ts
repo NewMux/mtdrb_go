@@ -19,7 +19,7 @@ import type { I18n, TKey } from '@/i18n';
 import { addLocalDays, localDay, parseDay } from '@/lib/day';
 import { counts } from '@/sync/outbox';
 import { load } from '@/ui/format';
-import { formatValue, listGoals, sessionsPerWeek, SITES, type Goal, type GoalMetric, type Units } from './goals';
+import { formatValue, listGoals, sessionsPerWeek, siteLabel, SITES, type Goal, type GoalMetric, type Units } from './goals';
 import { e1rm } from './insights';
 import { practiceProfile } from './settings';
 
@@ -252,8 +252,12 @@ function parseSites(raw: string | null): Record<string, unknown> {
 
 /** How each measure moved; one with no reading in the month has nothing new to say. */
 function measurements(readings: Reading[], from: string): ReportMeasurement[] {
+  const standard: readonly string[] = SITES;
+  const own = [...new Set(readings.flatMap((r) => Object.keys(r.sites)))].filter((s) => !standard.includes(s)).sort();
   const measures: [ReportMeasurement['metric'], string | null][] = [
-    ['body_weight', null], ['body_fat', null], ...SITES.map((s) => ['circumference', s] as ['circumference', string]),
+    ['body_weight', null], ['body_fat', null],
+    // The app's five in their order, then the trainer's own by name.
+    ...[...SITES, ...own].map((s) => ['circumference', s] as ['circumference', string]),
   ];
   return measures.flatMap(([metric, site]) => {
     const seen = readings.filter((r) => valueOf(r, metric, site) !== null);
@@ -417,7 +421,7 @@ export function goalLine(g: ReportGoal, units: Units, { t, date }: Words): strin
 }
 
 export function measureName(m: Pick<ReportMeasurement, 'metric' | 'site'>, { t }: Pick<I18n, 't'>): string {
-  return m.metric === 'circumference' ? t(`goals.sites.${m.site}` as TKey) : t(`goals.metrics.${m.metric}` as TKey);
+  return m.metric === 'circumference' ? siteLabel(m.site ?? '', t) : t(`goals.metrics.${m.metric}` as TKey);
 }
 
 /** The signed change of a measure, or null when there is only one reading. */

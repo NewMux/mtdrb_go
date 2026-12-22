@@ -697,6 +697,35 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /v1/settings/logo:
+    put:
+      tags: [Settings]
+      summary: Set or remove the practice's logo
+      description: |
+        Owner only. The picture is uploaded first (POST /v1/media/uploads with
+        kind `logo`: a JPEG, PNG or WebP up to 5 MB). It is printed at the top
+        of invoices, those already shared included, so anyone holding an
+        invoice's link can see it. The file it replaces is deleted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [media_id]
+              properties:
+                media_id: { type: [string, "null"], format: uuid, description: Null removes the logo }
+      responses:
+        "200":
+          description: The settings as they now stand
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /v1/settings/onboarded:
     post:
       tags: [Settings]
@@ -755,7 +784,9 @@ paths:
         tombstone: the row comes back with `deleted_at` set, and the client
         drops it locally.
 
-        Collections: settings, payment_methods, tags, clients (with `tag_ids`), biometric_entries,
+        Collections: settings, payment_methods, tags, clients (with `tag_ids`,
+        and with `erased_at` when the device must forget them), biometric_entries,
+        progress_photos (never their addresses; empty for a portal session),
         client_goals, client_notes, client_injuries (structured, ADR 0007),
         parq_responses (answers without their follow-up detail),
         waivers (every version, with its text), waiver_signatures (with
@@ -973,6 +1004,137 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BiometricEntry" }
+
+  /v1/clients/{clientID}/biometrics/{entryID}:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: entryID, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Clients]
+      summary: Remove a measurement entered in error
+      description: |
+        A measurement is corrected by removing it and recording it again.
+        Idempotent.
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/photos:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Clients]
+      summary: File an uploaded progress photo
+      description: |
+        The picture is uploaded first (POST /v1/media/uploads with kind
+        `progress_photo` and this `client_id`, then the PUT). This call checks
+        that it arrived and files it under a pose and a day, in one step.
+        Idempotent on `id`, so an interrupted upload is simply tried again.
+
+        Photos are private to the practice: they are on no shared page, and a
+        portal session cannot list, open or delete them. Devices learn of them
+        through sync (`progress_photos`), which carries no address: ask
+        GET /v1/media/{objectID}/download for one.
+
+        `409 upload_incomplete` until the picture is in storage.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, media_id, pose, taken_on]
+              properties:
+                id: { type: string, format: uuid, description: Minted by the device }
+                media_id: { type: string, format: uuid }
+                pose: { $ref: "#/components/schemas/PhotoPose" }
+                taken_on: { type: string, format: date, description: Not in the future }
+      responses:
+        "201":
+          description: Filed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProgressPhoto" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/clients/{clientID}/photos/{photoID}:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: photoID, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Clients]
+      summary: Correct a photo's pose or day
+      description: Fields left out are left alone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pose: { $ref: "#/components/schemas/PhotoPose" }
+                taken_on: { type: string, format: date }
+      responses:
+        "200":
+          description: The photo as it now stands
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProgressPhoto" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Clients]
+      summary: Delete a photo and its file
+      description: The picture is removed from storage. There is no undo.
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/clients/{clientID}/erase:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Clients]
+      summary: Erase a client for a privacy request
+      description: |
+        Owner only, and it works on a lapsed plan. It cannot be undone.
+
+        Removes the person: contact details, health answers, medical notes,
+        signatures, photos and every other file, measurements, workouts,
+        programme assignments, goals, notes, injuries, shared pages, draft
+        invoices, and the free text on their invoices, payments and
+        attendance. Bookings not yet marked are cancelled without charge.
+
+        Keeps the books: issued invoices, payments, packages, credits and
+        attended sessions stay as they are, under the name "Erased client",
+        and no ledger entry changes. An unpaid invoice can still be settled.
+
+        Devices are told through sync: the `clients` row arrives with
+        `erased_at` set, and anything a device had queued for the client is
+        refused as `not_found`. Repeating the call answers with the first
+        erasure's time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [full_name]
+              properties:
+                full_name:
+                  type: string
+                  description: The client's name, typed again to confirm. Case and spacing do not matter.
+      responses:
+        "200":
+          description: What was removed and what was kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Erasure" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /v1/clients/{clientID}/goals:
     parameters:
@@ -2978,6 +3140,9 @@ paths:
     delete:
       tags: [Media]
       summary: Delete an object and its bytes
+      description: |
+        A progress photo's row goes with it. The practice's logo is refused:
+        it is changed through PUT /v1/settings/logo.
       responses:
         "204": { description: Deleted }
 
@@ -3567,6 +3732,10 @@ components:
       type: object
       properties:
         business_name: { type: string }
+        logo_media_id:
+          type: [string, "null"]
+          format: uuid
+          description: Printed on invoices. Changed through PUT /v1/settings/logo.
         currency: { type: string }
         currency_locked: { type: boolean, description: True once money has been recorded }
         timezone: { type: string, examples: [Asia/Dubai] }
@@ -3736,6 +3905,7 @@ components:
         - client.create
         - client.update
         - biometrics.record
+        - biometrics.delete
         - goal.save
         - goal.status
         - note.save
@@ -3772,6 +3942,8 @@ components:
         device-minted `id` for the payment. payment.reverse takes
         `payment_id`, `reason` and an optional device-minted `id` for the
         compensating row (see POST /v1/invoices/{invoiceID}/payments/{paymentID}/reverse).
+
+        biometrics.delete takes `id` and `client_id`, and is idempotent.
 
         expense.record carries a whole expense (`ExpenseInput`) with its
         device-minted `id` and its `spent_on`, both required here, and posts
@@ -4136,8 +4308,60 @@ components:
         circumferences:
           type: object
           additionalProperties: { type: integer }
-          description: Millimetres, keyed by site.
+          description: |
+            Millimetres (1 to 3000), keyed by site: `waist`, `hips`, `chest`,
+            `arm`, `thigh`, or a place of the trainer's own ("left calf"),
+            stored in lower case.
         notes: { type: string }
+
+    PhotoPose:
+      type: string
+      enum: [front, side, back]
+
+    ProgressPhoto:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        media_id: { type: string, format: uuid }
+        pose: { $ref: "#/components/schemas/PhotoPose" }
+        taken_on: { type: string, format: date }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Erasure:
+      type: object
+      required: [client_id, erased_at, removed, kept]
+      properties:
+        client_id: { type: string, format: uuid }
+        erased_at: { type: string, format: date-time }
+        removed:
+          type: object
+          required: [files, photos, measurements, workouts, programs, goals, notes, injuries, health_answers, signatures, shared_pages, draft_invoices, bookings]
+          properties:
+            files: { type: integer }
+            photos: { type: integer }
+            measurements: { type: integer }
+            workouts: { type: integer }
+            programs: { type: integer }
+            goals: { type: integer }
+            notes: { type: integer }
+            injuries: { type: integer }
+            health_answers: { type: integer }
+            signatures: { type: integer }
+            shared_pages: { type: integer }
+            draft_invoices: { type: integer }
+            bookings: { type: integer, description: Sessions not yet marked that were cancelled }
+        kept:
+          type: object
+          required: [invoices, open_invoices, payments, packages, unused_credits, sessions]
+          properties:
+            invoices: { type: integer }
+            open_invoices: { type: integer, description: Of those, not fully paid }
+            payments: { type: integer }
+            packages: { type: integer }
+            unused_credits: { type: integer }
+            sessions: { type: integer, description: Sessions already marked }
 
     BiometricInput:
       type: object
@@ -4147,7 +4371,8 @@ components:
         body_fat_bp: { type: integer, nullable: true }
         circumferences:
           type: object
-          additionalProperties: { type: integer }
+          additionalProperties: { type: integer, minimum: 1, maximum: 3000 }
+          maxProperties: 30
         notes: { type: string }
 
     SessionType:
@@ -4667,6 +4892,7 @@ components:
       properties:
         number: { type: string }
         business_name: { type: string }
+        logo_url: { type: string, description: A short-lived address; absent without a logo }
         client_name: { type: string }
         status: { $ref: "#/components/schemas/InvoiceStatus" }
         currency: { type: string }
@@ -5049,7 +5275,7 @@ components:
 
     MediaKind:
       type: string
-      enum: [progress_photo, receipt, signature, form_check_video, exercise_demo, other]
+      enum: [progress_photo, receipt, signature, form_check_video, exercise_demo, logo, other]
 
     MediaObject:
       type: object

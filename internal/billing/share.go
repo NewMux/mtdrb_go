@@ -97,8 +97,11 @@ func (s *Service) RevokeShareLink(ctx context.Context, tx pgx.Tx, invoiceID ids.
 // of the trainer's finances. Reusing the richer struct would mean any field
 // added to it later leaks here by default.
 type PublicInvoice struct {
-	Number       string               `json:"number"`
-	BusinessName string               `json:"business_name"`
+	Number       string `json:"number"`
+	BusinessName string `json:"business_name"`
+	// LogoURL opens the practice's logo for a few minutes: long enough to
+	// load the page it is on.
+	LogoURL      string               `json:"logo_url,omitempty"`
 	ClientName   string               `json:"client_name"`
 	Status       InvoiceStatus        `json:"status"`
 	Currency     string               `json:"currency"`

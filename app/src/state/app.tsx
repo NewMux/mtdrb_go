@@ -28,6 +28,8 @@ import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
 import { flushSetup, markSetupNeeded, pendingSetup } from '@/features/onboarding';
 import { withPracticeCurrency } from '@/features/settings';
 import * as outbox from '@/sync/outbox';
+import { photoCounts, sweepPhotoFiles, uploadPhotos } from '@/features/photos';
+import { photoFiles } from '@/lib/photo-files';
 
 /** How often a foregrounded app tries to drain the outbox. */
 const SYNC_INTERVAL_MS = 45_000;
@@ -284,6 +286,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!report.error && setup?.refused.length) {
       report.error = setup.refused[0]!.error.message;
     }
+    // Photos last, and only over a connection that just worked: the rest of
+    // the day's work is lines of text and must not wait behind megabytes.
+    if (!report.offline) report.pushed += await uploadPhotos(db, api, photoFiles).catch(() => 0);
     const at = new Date().toISOString();
     if (!report.offline) await setMeta(db, LAST_SYNC_KEY, at);
 
@@ -405,6 +410,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // Exported files too. A file the system will not let go of must not stop
     // the sign-out.
     try { clearSharedFiles(); } catch { /* the system empties the cache */ }
+    await sweepPhotoFiles(db, photoFiles).catch(() => undefined);
     setAccount(null);
     setSync({ running: false, offline: false, lastSyncAt: null, pending: 0, failed: 0, error: null });
     touch();
@@ -479,10 +485,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 
-/** What this device still has to send: the outbox, and settings answered offline. */
+/** What this device still has to send: the outbox, photos, and settings answered offline. */
 async function waiting(db: Database): Promise<{ pending: number; failed: number }> {
   const counts = await outbox.counts(db);
-  return { pending: counts.pending + (await pendingSetup(db)).length, failed: counts.failed };
+  const photos = await photoCounts(db);
+  return {
+    pending: counts.pending + photos.waiting + (await pendingSetup(db)).length,
+    failed: counts.failed + photos.failed,
+  };
 }
 
 export function useApp(): AppContextValue {

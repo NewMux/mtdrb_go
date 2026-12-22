@@ -14,16 +14,18 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
-import { recordBiometrics, reversePayment, setClientArchived, updateClient } from '@/features/actions';
+import { reversePayment, setClientArchived, updateClient } from '@/features/actions';
 import { clearParq, intakeProgress, latestParq } from '@/features/intake';
 import {
-  deleteGoal, goalsWithProgress, isManual, listGoals, setGoalStatus, type GoalWithProgress,
+  deleteGoal, goalsWithProgress, isManual, listGoals, setGoalStatus, siteLabel, type GoalWithProgress,
 } from '@/features/goals';
 import { adherence, clientFlags, liftRecords, type LiftRecord } from '@/features/insights';
+import { bodyReadings, deleteReading, siteSeries, type BodyReading } from '@/features/measurements';
 import { MESSAGE_TEMPLATES, sendMessage } from '@/features/messages';
+import { clientPhotos } from '@/features/photos';
 import { nextSession } from '@/features/programs';
 import {
-  biometricHistory, clientDetail, clientPackages, clientPayments, outstandingInvoices, recentWorkouts,
+  clientDetail, clientPackages, clientPayments, outstandingInvoices, recentWorkouts,
   type ClientPayment,
 } from '@/features/queries';
 import { upcomingFor } from '@/features/scheduling';
@@ -36,15 +38,16 @@ import { useT, type TKey } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import { LineChart, Ring, Sparkline } from '@/ui/charts';
 import {
-  Avatar, Banner, Body, Button, Card, EmptyState, Field, HStack, IconButton, IconTile, ListRow, NumberField,
+  Avatar, Banner, Body, Button, Card, EmptyState, Field, HStack, IconButton, IconTile, ListRow,
   ProgressBar, Section, Segmented, Spacer, T, Tag, tap, VStack,
 } from '@/ui/components';
 import { GoalCard } from '@/ui/goals';
+import { SiteCharts } from '@/ui/measurements';
 import { InjuryFlags, NoteBody, TagChips, severityHue, useInjuryLine } from '@/ui/notes';
 import { Icon, type IconName } from '@/ui/icon';
 import { ActionSheet } from '@/ui/sheet';
 import {
-  bodyFat as formatBodyFat, clockTime, dueLabel, load as formatLoad, money, parseBodyFat, parseLoad, shortDate,
+  bodyFat as formatBodyFat, centimetres, clockTime, dueLabel, load as formatLoad, money, shortDate,
 } from '@/ui/format';
 import { useLowBalance } from '@/ui/settings';
 import { makeStyles, radius, space, useTheme, wash, type Hue } from '@/ui/theme';
@@ -728,14 +731,15 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
   const { db, touch, syncNow } = useApp();
   const router = useRouter();
   const { t } = useT();
-  const history = useQuery((d) => biometricHistory(d, clientId, 24), [clientId]);
+  const history = useQuery((d) => bodyReadings(d, clientId), [clientId]);
+  const photos = useQuery((d) => clientPhotos(d, clientId), [clientId]);
   const goals = useQuery((d) => listGoals(d, clientId), [clientId]);
-  const [adding, setAdding] = useState(false);
-  const [weight, setWeight] = useState('');
-  const [fat, setFat] = useState('');
+  const [picked, setPicked] = useState<BodyReading | null>(null);
 
-  const rows = history.data ?? [];
-  const chrono = useMemo(() => [...rows].reverse(), [rows]);
+  const chrono = useMemo(() => history.data ?? [], [history.data]);
+  const rows = useMemo(() => [...chrono].reverse(), [chrono]);
+  const sites = useMemo(() => siteSeries(chrono), [chrono]);
+  const lastPhoto = (photos.data ?? []).at(-1);
   const weights = chrono.filter((r) => r.weightGrams != null).map((r) => ({ label: shortDate(r.measuredOn), value: r.weightGrams! }));
   const fats = chrono.filter((r) => r.bodyFatBP != null).map((r) => ({ label: shortDate(r.measuredOn), value: r.bodyFatBP! }));
   const weightChange = weights.length > 1 ? weights[weights.length - 1]!.value - weights[0]!.value : null;
@@ -747,16 +751,18 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
   const wantsGain = weightGoal ? weightGoal.direction === 'increase' : active.some((g) => g.kind === 'gain_muscle');
   const goodChange = weightChange !== null && (wantsGain ? weightChange >= 0 : weightChange <= 0);
 
-  const save = async () => {
+  const measure = (entry?: string) => router.push({ pathname: '/client/measure', params: entry ? { client: clientId, entry } : { client: clientId } });
+  const remove = async (entry: BodyReading) => {
+    setPicked(null);
     if (!db) return;
-    const w = parseLoad(weight, units);
-    const f = parseBodyFat(fat);
-    if (w === null && f === null) return;
-    await recordBiometrics(db, clientId, { weightGrams: w ?? undefined, bodyFatBP: f ?? undefined });
-    tap('success');
-    setWeight(''); setFat(''); setAdding(false);
-    touch(); history.reload(); void syncNow();
+    await deleteReading(db, clientId, entry.id);
+    touch();
+    void syncNow();
   };
+  const summary = (r: BodyReading) => [
+    r.weightGrams != null ? formatLoad(r.weightGrams, units) : null,
+    r.bodyFatBP != null ? formatBodyFat(r.bodyFatBP) : null,
+  ].filter(Boolean).join(' · ');
 
   return (
     <>
@@ -767,20 +773,18 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
           onPress={() => router.push({ pathname: '/client/links', params: { client: clientId } })} />
       </Section>
 
-      <Section title="Body Weight" action={adding ? 'Cancel' : 'Add'} onAction={() => setAdding(!adding)} plain>
-        {adding ? (
-          <Card style={{ marginBottom: space.md }}>
-            <HStack gap={space.md}>
-              <NumberField label="Weight" unit={units} value={weight} onChangeText={setWeight} placeholder={units === 'kg' ? '82.4' : '181'} />
-              <NumberField label="Body fat" unit="%" value={fat} onChangeText={setFat} placeholder="15.5" />
-            </HStack>
-            <Spacer size={space.md} />
-            <Button label="Save Measurement" variant="filled" full disabled={parseLoad(weight, units) === null && parseBodyFat(fat) === null} onPress={() => { void save(); }} />
-          </Card>
-        ) : null}
+      <Section title={t('photos.section')} footer={t('photos.private')}>
+        <ListRow first icon="photo" hue="purple" title={t('photos.open')}
+          subtitle={lastPhoto ? `${t('photos.count', { count: photos.data!.length })} · ${shortDate(lastPhoto.takenOn)}` : t('photos.rowNone')}
+          accessibilityLabel={`${t('photos.section')}. ${lastPhoto ? t('photos.count', { count: photos.data!.length }) : t('photos.rowNone')}`}
+          onPress={() => router.push({ pathname: '/client/photos', params: { client: clientId } })} />
+      </Section>
+
+      <Section title={t('measure.section')} action={rows.length > 0 ? t('measure.add') : undefined} onAction={() => measure()} plain>
         <Card>
           {weights.length > 0 ? (
             <>
+              <T variant="footnote" tone="label2" weight="600">{t('measure.weight')}</T>
               <LineChart data={weights} hue="tint" format={(v) => formatLoad(v, units)} />
               {weightChange !== null ? (
                 <T variant="footnote" weight="600" tone={goodChange ? 'green' : 'orange'} style={{ marginTop: space.sm }}>
@@ -788,27 +792,41 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
                 </T>
               ) : null}
             </>
+          ) : rows.length === 0 ? (
+            <EmptyState icon="ruler" title={t('measure.empty')} message={t('measure.emptyBody')} action={t('measure.addFirst')} onAction={() => measure()} />
           ) : (
-            <EmptyState icon="scale" title="No measurements yet" message="Record a weigh-in to start the trend." action={adding ? undefined : 'Add Measurement'} onAction={() => setAdding(true)} />
+            <Button label={t('measure.addFirst')} icon="plus" full onPress={() => measure()} />
           )}
         </Card>
       </Section>
 
       {fats.length > 0 ? (
-        <Section title="Body Fat" plain>
+        <Section title={t('measure.bodyFat')} plain>
           <Card><LineChart data={fats} hue="purple" format={(v) => formatBodyFat(v)} /></Card>
         </Section>
       ) : null}
 
+      <SiteCharts series={sites} />
+
       {rows.length > 0 ? (
-        <Section title="History">
+        <Section title={t('measure.history')}>
           {rows.slice(0, 10).map((r, i) => (
-            <ListRow key={r.id} first={i === 0} title={shortDate(r.measuredOn)}
-              value={[r.weightGrams != null ? formatLoad(r.weightGrams, units) : null, r.bodyFatBP != null ? formatBodyFat(r.bodyFatBP) : null].filter(Boolean).join(' · ')}
-              accessory="none" />
+            <ListRow key={r.id} first={i === 0} title={shortDate(r.measuredOn)} lines={3}
+              subtitle={Object.entries(r.circumferences).map(([s, mm]) => `${siteLabel(s, t)} ${centimetres(mm)}`).join(' · ') || undefined}
+              value={summary(r)} accessory="none" onPress={() => setPicked(r)} />
           ))}
         </Section>
       ) : null}
+      <ActionSheet
+        visible={picked !== null}
+        title={picked ? shortDate(picked.measuredOn) : undefined}
+        message={t('measure.removeBody')}
+        onClose={() => setPicked(null)}
+        actions={picked ? [
+          { label: t('measure.correctAction'), icon: 'edit', onPress: () => { const { id } = picked; setPicked(null); measure(id); } },
+          { label: t('measure.remove'), icon: 'trash', destructive: true, onPress: () => { void remove(picked); } },
+        ] : []}
+      />
     </>
   );
 }

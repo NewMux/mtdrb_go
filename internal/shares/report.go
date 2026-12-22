@@ -2,7 +2,9 @@ package shares
 
 import (
 	"context"
+	"maps"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,9 +14,8 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
 )
 
-// sites are the circumferences the app measures, in the order the page lists
-// them. The column takes any key, but a page only prints the ones it has a
-// name for.
+// sites are the everyday circumferences, in the order the page lists them. A
+// trainer's own sites follow, by name.
 var sites = []string{"waist", "hips", "chest", "arm", "thigh"}
 
 // buildReport reads one client's month, up to `to`, into what its page shows.
@@ -208,10 +209,23 @@ func measurements(readings []reading, from time.Time) []Measurement {
 	}
 	add("body_weight", "")
 	add("body_fat", "")
-	for _, s := range sites {
+	for _, s := range append(slices.Clone(sites), ownSites(readings)...) {
 		add("circumference", s)
 	}
 	return out
+}
+
+// ownSites are the places a trainer measures beyond the everyday five.
+func ownSites(readings []reading) []string {
+	found := map[string]bool{}
+	for _, r := range readings {
+		for site := range r.sites {
+			if !slices.Contains(sites, site) {
+				found[site] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(found))
 }
 
 // goal is a goal as stored, before it is measured against the log.

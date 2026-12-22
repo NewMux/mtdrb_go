@@ -75,6 +75,11 @@ export function kindInfo(kind: string): KindInfo {
 /** The circumference sites the measurement form offers, keyed as biometrics stores them. */
 export const SITES = ['waist', 'hips', 'chest', 'arm', 'thigh'] as const;
 
+/** A place as a person reads it: the app's own translated, the trainer's as they named it. */
+export function siteLabel(site: string, t: (key: TKey) => string): string {
+  return (SITES as readonly string[]).includes(site) ? t(`goals.sites.${site}` as TKey) : site.charAt(0).toUpperCase() + site.slice(1);
+}
+
 /**
  * Which way is better when nothing says otherwise — the server's rule
  * (internal/crm/goals.go defaultDirection), repeated so the device draws the
@@ -618,7 +623,7 @@ export function suggestTitle(
     case 'sessions_per_week':
       return t('goals.titles.sessions', { count: target });
     case 'circumference':
-      return t('goals.titles.circumference', { site: t(`goals.sites.${d.site ?? 'waist'}` as TKey), value: formatValue('circumference', target, ctx) });
+      return t('goals.titles.circumference', { site: siteLabel(d.site ?? 'waist', t), value: formatValue('circumference', target, ctx) });
     case 'distance_time':
       return t('goals.titles.distanceTime', { distance: distance(d.distanceMetres ?? 0), time: duration(target) });
     case 'custom':

@@ -12,6 +12,7 @@
 import type { Database } from '@/db/types';
 import { getMeta, setMeta } from '@/db/types';
 import { SYNC_TABLES, type SyncTable } from '@/db/schema';
+import { forgetClient } from '@/db/forget';
 import { clearResync, pendingResync } from '@/db/migrate';
 import { ApiClient, NetworkError } from '@/api/client';
 import type { PushOperation } from '@/api/types';
@@ -107,6 +108,9 @@ async function upsertRow(
       [row.client_id, row.waiver_id, row.id],
     );
   }
+
+  // Erased on another device, or on the web: this one forgets them as well.
+  if (table === 'clients' && row.erased_at) await forgetClient(db, String(row.id));
 
   const placeholders = columns.map(() => '?').join(', ');
   const updates = columns

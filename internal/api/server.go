@@ -16,6 +16,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/crm"
 	"github.com/NewMux/mtdrb_go/internal/dashboard"
 	"github.com/NewMux/mtdrb_go/internal/db"
+	"github.com/NewMux/mtdrb_go/internal/erasure"
 	"github.com/NewMux/mtdrb_go/internal/expenses"
 	"github.com/NewMux/mtdrb_go/internal/exports"
 	"github.com/NewMux/mtdrb_go/internal/httpx"
@@ -57,6 +58,7 @@ type Deps struct {
 	Catalog      *catalog.Handler
 	Subscription *subscription.Handler
 	Shares       *shares.Handler
+	Erasure      *erasure.Handler
 	// TokenIssuer is used by the authentication middleware.
 	TokenIssuer *auth.TokenIssuer
 	// Clock decides when a trial has lapsed.
@@ -127,14 +129,16 @@ func (s *Server) routes(deps Deps) chi.Router {
 			private.Use(auth.Authenticate(deps.TokenIssuer))
 
 			// What a lapsed account still needs: signing in and out, its
-			// security, its settings, the plan itself, and closing a page
-			// it once shared about a client.
+			// security, its settings, the plan itself, closing a page it once
+			// shared about a client, and forgetting a client who asks.
 			private.Mount("/session", deps.Auth.AuthenticatedRoutes())
 			private.Group(func(trainer chi.Router) {
 				trainer.Use(httpx.RequireTrainer)
 				trainer.Mount("/settings", deps.Settings.Routes())
 				trainer.Mount("/subscription", deps.Subscription.Routes())
 				deps.Shares.RegisterRevoke(trainer)
+				deps.Media.RegisterLogo(trainer)
+				deps.Erasure.Register(trainer)
 			})
 
 			// Everything below is read-only once a trial or plan has lapsed,
@@ -184,6 +188,7 @@ func (s *Server) routes(deps Deps) chi.Router {
 					trainer.Mount("/exports", deps.Exports.Routes())
 					trainer.Mount("/programs", deps.Programming.ProgramRoutes())
 					deps.Shares.RegisterTrainer(trainer)
+					deps.Media.RegisterPhotos(trainer)
 
 					// Trainer-only: it carries revenue and receivables, which a
 					// portal client must never see.

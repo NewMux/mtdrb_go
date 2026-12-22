@@ -318,29 +318,6 @@ export async function recentWorkouts(
   );
 }
 
-export interface BiometricEntry {
-  id: string;
-  measuredOn: string;
-  weightGrams: number | null;
-  bodyFatBP: number | null;
-  notes: string;
-}
-
-/** A client's measurements, newest first. */
-export async function biometricHistory(
-  db: Database, clientId: string, limit = 12,
-): Promise<BiometricEntry[]> {
-  return db.select<BiometricEntry>(
-    `SELECT id, measured_on AS measuredOn, weight_grams AS weightGrams,
-            body_fat_bp AS bodyFatBP, coalesce(notes, '') AS notes
-       FROM biometric_entries
-      WHERE client_id = ? AND deleted_at IS NULL
-      ORDER BY measured_on DESC, id DESC
-      LIMIT ?`,
-    [clientId, limit],
-  );
-}
-
 /** A workout that was opened and never finished, so the floor logger can resume it. */
 export async function openWorkout(
   db: Database, clientId: string,

@@ -14,7 +14,7 @@
 import { ApiClient } from '@/api/client';
 import type { Invoice } from '@/api/types';
 import {
-  completeWorkout, createClient, logSet, markAttendance, recordPayment, saveTag, setClientArchived, setClientTags,
+  completeWorkout, createClient, logSet, markAttendance, recordBiometrics, recordPayment, saveTag, setClientArchived, setClientTags,
   startWorkout, updateClient,
 } from '@/features/actions';
 import {
@@ -22,14 +22,18 @@ import {
   type ParqAnswers,
 } from '@/features/intake';
 import { sellPackage } from '@/features/billing';
+import { eraseClient } from '@/features/erasure';
 import { goalById, goalProgress, saveGoal, setGoalStatus } from '@/features/goals';
 import { TEMPLATES } from '@/features/library';
 import {
   buildSlots, deleteSet, noteExercise, slotRecords, swapExercise, updateSet,
 } from '@/features/logger';
+import { bodyReadings, correctReading } from '@/features/measurements';
+import { mediaAddress } from '@/features/media';
 import {
   clientTags, currentInjuries, exerciseWarnings, latestNote, saveInjury, saveNote, setInjuryStatus,
 } from '@/features/notes';
+import { clientPhotos, queuePhoto, uploadPhotos, type PhotoFiles } from '@/features/photos';
 import { assignProgram, copyTemplate, getProgram, nextSession, saveProgram, workoutPlan } from '@/features/programs';
 import { clientDetail, outstandingInvoices, todaysRoster, workoutSets } from '@/features/queries';
 import { progressReport, revokeShareLink, shareLinks, shareRecap, shareReport, workoutRecap } from '@/features/shares';
@@ -488,6 +492,38 @@ describeLive('against a live server', () => {
       '/v1/receivables',
     );
     expect(report).toBeTruthy();
+  });
+
+  it('uploads a progress photo, corrects a measurement and erases the client', async () => {
+    const id = await createClient(db, 'Zebedee Rivers');
+    const wrong = await recordBiometrics(db, id, { circumferences: { waist: 1950, 'left calf': 380 } });
+    await correctReading(db, id, wrong, { circumferences: { waist: 950, 'left calf': 380 } });
+    await synchronise(db, api);
+    expect((await bodyReadings(db, id)).map((r) => r.circumferences)).toEqual([{ waist: 950, 'left calf': 380 }]);
+
+    // The picture is a file on a phone, and a name in memory here.
+    const held = new Set<string>();
+    const files: PhotoFiles = {
+      keep: async (name) => { held.add(name); return name; },
+      uri: () => 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      drop: (name) => { held.delete(name); },
+      list: () => [...held],
+    };
+    await queuePhoto(db, files, { clientId: id, pose: 'side', takenOn: '2026-01-02', image: { uri: 'a.jpg' } });
+    expect(await uploadPhotos(db, api, files)).toBe(1);
+    expect(held.size).toBe(0);
+    await synchronise(db, api);
+    const [photo, ...others] = await clientPhotos(db, id);
+    expect(others).toEqual([]);
+    expect(photo).toMatchObject({ pose: 'side', takenOn: '2026-01-02', state: 'stored' });
+    expect((await mediaAddress(api, photo!.mediaId!))?.url).toContain('http');
+
+    const done = await eraseClient(db, api, id, 'zebedee rivers');
+    expect(done.removed).toMatchObject({ files: 1, photos: 1, measurements: 1 });
+    expect(await mediaAddress(api, photo!.mediaId!)).toBeNull();
+    await synchronise(db, api);
+    expect(await clientPhotos(db, id)).toEqual([]);
+    expect(await db.selectOne('SELECT full_name FROM clients WHERE id = ?', [id])).toEqual({ full_name: 'Erased client' });
   });
 });
 

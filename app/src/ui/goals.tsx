@@ -11,9 +11,10 @@ import React from 'react';
 import { Pressable, View } from 'react-native';
 
 import {
-  GOAL_KINDS, formatValue, isManual, kindInfo, liftOptions, parseValue, SITES, suggestTitle,
+  GOAL_KINDS, formatValue, isManual, kindInfo, liftOptions, parseValue, siteLabel, SITES, suggestTitle,
   type GoalForm, type GoalKind, type GoalMetric, type GoalWithProgress, type Pace, type Units,
 } from '@/features/goals';
+import { bodyReadings, sitesOf } from '@/features/measurements';
 import { useT, type TKey } from '@/i18n';
 import { addLocalDays, localDay, parseDay } from '@/lib/day';
 import { useQuery } from '@/state/app';
@@ -121,6 +122,10 @@ export function GoalFields({ form, onChange, units, clientId }: {
   const info = kindInfo(form.kind);
   const set = (patch: Partial<GoalForm>) => onChange({ ...form, ...patch });
   const lifts = useQuery((d) => liftOptions(d, clientId), [clientId]);
+  // The client's own places too: whatever is measured can be a target.
+  const measured = useQuery((d) => (clientId ? bodyReadings(d, clientId) : Promise.resolve([])), [clientId]);
+  const sites: string[] = sitesOf(measured.data ?? []);
+  if (form.site && !sites.includes(form.site)) sites.push(form.site);
   const suffix = unitSuffix(form.metric, units, form.customUnit);
   const keyboard = form.metric === 'distance_time' ? 'numbers-and-punctuation' : 'decimal-pad';
 
@@ -174,7 +179,7 @@ export function GoalFields({ form, onChange, units, clientId }: {
             {t('goals.fields.site').toUpperCase()}
           </T>
           <ChipBar
-            options={SITES.map((s) => ({ value: s, label: t(`goals.sites.${s}` as TKey) }))}
+            options={sites.map((s) => ({ value: s, label: siteLabel(s, t) }))}
             value={form.site}
             onChange={(site) => set({ site })}
           />
@@ -311,7 +316,7 @@ export function GoalCard({ goal, units, onPress }: {
   const detail = [
     goal.metric === 'lift_1rm' && goal.exerciseName ? goal.exerciseName : null,
     goal.metric === 'distance_time' && goal.distanceMetres ? formatDistance(goal.distanceMetres) : null,
-    goal.metric === 'circumference' && goal.site ? t(`goals.sites.${goal.site}` as TKey) : null,
+    goal.metric === 'circumference' && goal.site ? siteLabel(goal.site, t) : null,
   ].filter(Boolean).join(' · ');
 
   const body = (

@@ -13,6 +13,7 @@ import { zoneCity, zoneOffset } from '@/features/timezones';
 import { useT } from '@/i18n';
 import { FieldRow, ListRow, Section, T, ToggleRow } from '@/ui/components';
 import { latinDigits, normaliseNumber } from '@/ui/format';
+import { LogoSection } from '@/ui/logo';
 import { countryName, PracticePage, SaveBar, useSaveSettings } from '@/ui/settings';
 import { space } from '@/ui/theme';
 
@@ -57,6 +58,8 @@ function PracticeForm({ start, live, canEdit }: { start: PracticeProfile; live: 
       <Section footer={t('business.businessNameHint')}>
         <FieldRow first label={t('business.businessName')} value={name} onChangeText={setName} autoCapitalize="words" />
       </Section>
+
+      <LogoSection mediaId={live.logoMediaId} canEdit={canEdit} />
 
       <Section footer={t('business.countryHint')}>
         <ListRow first title={t('business.country')} value={country ? countryName(country, i18n) : t('business.chooseCountry')} onPress={() => setChoosing(!choosing)} />

@@ -216,8 +216,9 @@ The icon is `app/assets/icon.svg`. Edit it and run
 
 - contact info (name, email);
 - health and fitness data, which trainers record about their clients;
-- photos (progress photos, and receipts the trainer photographs; the app asks
-  for the camera or photo library only when a receipt is added);
+- photos (progress photos of clients, receipts and the practice's logo; the app
+  asks for the camera only when one is taken, and sees only the photos chosen
+  from the library);
 - financial info (invoices and payments recorded; no card data);
 - user content;
 - identifiers (account ID);

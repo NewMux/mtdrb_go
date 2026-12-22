@@ -339,15 +339,35 @@ export async function seedDemo(db: Database): Promise<void> {
         }
       }
 
-      // Body weight, every couple of weeks, drifting toward their goal.
+      // Photos from the start, the middle and lately. Rows only: the demo has
+      // no real person to show, and draws a figure in their place (ui/photo.tsx).
+      if (index < 3) {
+        for (const back of [84, 42, 0]) {
+          for (const pose of ['front', 'side', 'back']) {
+            await db.execute(
+              `INSERT INTO progress_photos (id, client_id, media_id, pose, taken_on, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              [newId(), clientId, newId(), pose, ymd(at(-person.lastSeen - back)), iso(now), iso(now)],
+            );
+          }
+        }
+      }
+
+      // Body weight and the tape, every couple of weeks, drifting toward their goal.
       for (let m = 0; m < 7; m++) {
         const drift = person.name === 'Leo Martins' ? 0.35 : -0.5;
         await db.execute(
           `INSERT INTO biometric_entries (id, client_id, measured_on, weight_grams, body_fat_bp, circumferences, notes)
-           VALUES (?, ?, ?, ?, ?, '{}', '')`,
+           VALUES (?, ?, ?, ?, ?, ?, '')`,
           [newId(), clientId, ymd(at(-person.lastSeen - (6 - m) * 14)),
             Math.round((person.weight + drift * m + (m % 2 ? 0.3 : -0.2)) * 1000),
-            Math.round((22 - m * 0.4 - index * 0.8) * 100)],
+            Math.round((22 - m * 0.4 - index * 0.8) * 100),
+            // The tape comes out every four weeks. Dana's calf is her own addition.
+            JSON.stringify(m % 2 ? {} : {
+              waist: Math.round(person.weight * 7.2 + 290 + (drift > 0 ? 2 : -6) * m),
+              hips: Math.round(person.weight * 5 + 620 + (drift > 0 ? 2 : -4) * m),
+              arm: Math.round(person.weight * 1.6 + 200 + m * 1.5),
+              ...(index === 0 ? { 'left calf': 372 + m } : {}),
+            })],
         );
       }
     }

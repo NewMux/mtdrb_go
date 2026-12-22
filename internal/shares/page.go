@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/NewMux/mtdrb_go/internal/httpx"
 	"github.com/NewMux/mtdrb_go/internal/platform/dates"
@@ -133,13 +135,14 @@ func (m Measurement) change(u Units) string {
 
 var siteNames = map[string]string{"waist": "Waist", "hips": "Hips", "chest": "Chest", "arm": "Arm", "thigh": "Thigh"}
 
-// siteName falls back to the trainer's own key for a site the app has no name
-// for: a goal can be set on any.
+// siteName writes a trainer's own site as they named it. It is stored in lower
+// case, so it gets its capital back.
 func siteName(site string) string {
 	if name, known := siteNames[site]; known {
 		return name
 	}
-	return site
+	first, size := utf8.DecodeRuneInString(site)
+	return string(unicode.ToUpper(first)) + site[size:]
 }
 
 func (m Measurement) name() string {

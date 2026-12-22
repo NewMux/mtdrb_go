@@ -452,7 +452,7 @@ func (s *Service) normaliseGoal(in *GoalInput) error {
 	if in.Metric != MetricCircumference {
 		in.Site = nil
 	} else {
-		site := strings.ToLower(strings.TrimSpace(derefString(in.Site)))
+		site := siteKey(derefString(in.Site))
 		if site == "" {
 			return errs.Invalid(errs.CodeValidation, "a measurement goal needs the site measured").
 				WithField("site", "is required for a circumference goal")

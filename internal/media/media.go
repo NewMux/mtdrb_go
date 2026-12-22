@@ -39,6 +39,8 @@ const (
 	KindFormCheckVideo Kind = "form_check_video"
 	KindExerciseDemo   Kind = "exercise_demo"
 	KindOther          Kind = "other"
+	// KindLogo is the practice's own mark, printed on the invoices it shares.
+	KindLogo Kind = "logo"
 )
 
 // Sensitivity marks objects needing stricter handling.
@@ -71,6 +73,7 @@ var maxBytes = map[Kind]int64{
 	KindFormCheckVideo: 200 << 20, // a phone clip of a working set
 	KindExerciseDemo:   200 << 20,
 	KindOther:          25 << 20,
+	KindLogo:           5 << 20, // loaded by every client who opens an invoice
 }
 
 // allowedTypes restricts uploads to media the app can actually render.
@@ -84,6 +87,8 @@ var allowedTypes = map[Kind]map[string]string{
 	KindFormCheckVideo: {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm"},
 	KindExerciseDemo:   {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm"},
 	KindOther:          {"image/jpeg": ".jpg", "image/png": ".png", "application/pdf": ".pdf"},
+	// Only what every browser shows: the invoice page opens anywhere.
+	KindLogo: {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"},
 }
 
 // Object is a stored file's metadata.
@@ -355,6 +360,11 @@ func (s *Service) Delete(ctx context.Context, tx pgx.Tx, objectID ids.ID) error 
 	if _, err := tx.Exec(ctx,
 		`UPDATE media_objects SET deleted_at = now() WHERE id = $1`, objectID); err != nil {
 		return errs.Internal(err, "delete media object")
+	}
+	// A photo whose file is gone is not a photo: devices drop it too.
+	if _, err := tx.Exec(ctx,
+		`UPDATE progress_photos SET deleted_at = now() WHERE media_id = $1 AND deleted_at IS NULL`, objectID); err != nil {
+		return errs.Internal(err, "delete progress photo")
 	}
 	if err := s.presigner.Delete(ctx, obj.StorageKey); err != nil {
 		return errs.Internal(err, "remove stored object")

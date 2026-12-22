@@ -2,7 +2,7 @@
 
 import * as ImagePicker from 'expo-image-picker';
 
-import type { PickedImage } from '@/features/receipts';
+import type { PickedImage } from '@/features/media';
 
 /** null when the trainer backed out; 'denied' when the camera is not allowed. */
 export async function pickImage(from: 'camera' | 'library'): Promise<PickedImage | 'denied' | null> {
@@ -14,7 +14,7 @@ export async function pickImage(from: 'camera' | 'library'): Promise<PickedImage
     if (!permission.granted) return 'denied';
   }
   // The library needs no permission: the system picker hands over only the
-  // photo that was chosen. Enough quality to read a receipt by, and a tenth
+  // photo that was chosen. Enough quality to read a receipt or judge a photo by, and a tenth
   // of the size of the original.
   const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.6 };
   const result = from === 'camera'

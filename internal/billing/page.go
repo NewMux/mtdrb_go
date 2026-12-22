@@ -57,6 +57,7 @@ var invoiceTemplate = template.Must(template.New("invoice").Funcs(template.FuncM
   header { display:flex; justify-content:space-between; align-items:flex-start;
            gap:16px; flex-wrap:wrap; margin-bottom:24px; }
   h1 { font-size:20px; margin:0 0 2px; }
+  .logo { display:block; max-width:180px; max-height:64px; margin:0 0 12px; object-fit:contain; }
   .muted { color:var(--muted); font-size:14px; }
   .status { display:inline-block; padding:3px 10px; border-radius:999px;
             font-size:12px; font-weight:600; text-transform:uppercase;
@@ -98,6 +99,7 @@ var invoiceTemplate = template.Must(template.New("invoice").Funcs(template.FuncM
 <main class="sheet">
   <header>
     <div>
+      {{with .LogoURL}}<img class="logo" src="{{.}}" alt="">{{end}}
       <h1>{{.BusinessName}}</h1>
       <div class="muted">Invoice {{.Number}}{{if .IssueDate}} · {{date .IssueDate}}{{end}}</div>
       <div class="muted">For {{.ClientName}}</div>

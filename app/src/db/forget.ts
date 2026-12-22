@@ -16,12 +16,54 @@ export async function forgetPractice(db: Database): Promise<void> {
   await db.transaction(async () => {
     for (const table of SYNC_TABLES) await db.execute(`DELETE FROM ${table}`);
     await db.execute('DELETE FROM outbox');
+    // The pictures themselves are swept by whoever called (features/photos).
+    await db.execute('DELETE FROM photo_queue');
     // Cursors, the signed-in account and anything else keyed to the practice:
     // its set-up wizard's queue and answers, and its checklist.
     await db.execute(
       "DELETE FROM meta WHERE key LIKE 'sync.%' OR key LIKE 'auth.%' OR key LIKE 'onboarding.%' OR key LIKE 'setup.%'",
     );
   });
+}
+
+/** What is only ever about one client. Their invoices, payments, packages, credits and attendance are the books'. */
+const ABOUT_A_CLIENT = [
+  'biometric_entries', 'progress_photos', 'photo_queue', 'client_goals', 'client_notes', 'client_injuries',
+  'parq_responses', 'waiver_signatures', 'program_assignments',
+];
+
+/**
+ * Forgets an erased client, as the server has (internal/erasure).
+ *
+ * Changes still queued about them go too: the server would refuse them, and
+ * the sync screen would name the person it had just forgotten. A payment or
+ * an attendance mark is a fact for the books and is still sent, without the
+ * words typed beside it.
+ *
+ * Runs inside the caller's transaction, if it has one.
+ */
+export async function forgetClient(db: Database, clientId: string): Promise<void> {
+  const workouts = 'SELECT id FROM workout_sessions WHERE client_id = ?1';
+  await db.execute(
+    `UPDATE outbox SET data = json_set(data, '$.notes', '')
+      WHERE type = 'attendance.mark'
+        AND json_extract(data, '$.attendee_id') IN (SELECT id FROM session_attendees WHERE client_id = ?1)`, [clientId]);
+  await db.execute(
+    `UPDATE outbox SET data = json_set(data, '$.notes', '', '$.reference', '')
+      WHERE type = 'payment.record'
+        AND json_extract(data, '$.invoice_id') IN (SELECT id FROM invoices WHERE client_id = ?1)`, [clientId]);
+  await db.execute(
+    `DELETE FROM outbox
+      WHERE json_extract(data, '$.client_id') = ?1
+         OR (type = 'client.create' AND json_extract(data, '$.id') = ?1)
+         OR json_extract(data, '$.workout_id') IN (${workouts})
+         OR (type = 'goal.status' AND json_extract(data, '$.goal_id') IN (SELECT id FROM client_goals WHERE client_id = ?1))
+         OR (type = 'injury.status' AND json_extract(data, '$.injury_id') IN (SELECT id FROM client_injuries WHERE client_id = ?1))`,
+    [clientId]);
+  await db.execute(`DELETE FROM set_logs WHERE workout_session_id IN (${workouts})`, [clientId]);
+  await db.execute(`DELETE FROM workout_exercises WHERE workout_session_id IN (${workouts})`, [clientId]);
+  await db.execute('DELETE FROM workout_sessions WHERE client_id = ?1', [clientId]);
+  for (const table of ABOUT_A_CLIENT) await db.execute(`DELETE FROM ${table} WHERE client_id = ?1`, [clientId]);
 }
 
 /**

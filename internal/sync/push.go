@@ -65,6 +65,7 @@ const (
 	OpCreateClient     OperationType = "client.create"
 	OpUpdateClient     OperationType = "client.update"
 	OpRecordBiometrics OperationType = "biometrics.record"
+	OpDeleteBiometrics OperationType = "biometrics.delete"
 
 	// Intake, done on a gym floor: the PAR-Q, a doctor's clearance, the
 	// practice's waiver and the client's signature on it. Each is a strict
@@ -739,6 +740,22 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, tenantID ids.ID, deps De
 		bio.MeasuredOn = in.MeasuredOn.OrElse(time.Time{})
 		out, err := deps.CRM.RecordBiometrics(ctx, tx, tenantID, bio)
 		return encode(out, err)
+
+	case OpDeleteBiometrics:
+		var in struct {
+			ID       ids.ID `json:"id"`
+			ClientID ids.ID `json:"client_id"`
+		}
+		if err := decode(op, &in); err != nil {
+			return nil, err
+		}
+		if err := trainerOnly(ctx); err != nil {
+			return nil, err
+		}
+		if err := deps.CRM.DeleteBiometrics(ctx, tx, in.ClientID, in.ID); err != nil {
+			return nil, err
+		}
+		return encode(map[string]any{"id": in.ID, "deleted": true}, nil)
 
 	case OpSaveGoal:
 		var in crm.GoalPayload

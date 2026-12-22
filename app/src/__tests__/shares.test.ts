@@ -156,7 +156,7 @@ describe('in words', () => {
     expect(setText({ reps: 1, load_grams: 0 }, 'kg', en)).toBe('1 rep');
     expect(setText({ reps: null, load_grams: 20000 }, 'lb', en)).toBe('44.1 lb');
     expect(goalLine(scenario.report.goals[4]!, 'kg', en)).toBe('Not measured yet · started at 32:00 · target 27:30');
-    expect(scenario.report.measurements.map((m) => measureChange(m, 'kg', en))).toEqual(['−1.1 kg', '−2 cm', null]);
+    expect(scenario.report.measurements.map((m) => measureChange(m, 'kg', en))).toEqual(['−1.1 kg', '−2 cm', null, '−0.8 cm']);
   });
 
   it('offers last month in the first week of a new one', () => {

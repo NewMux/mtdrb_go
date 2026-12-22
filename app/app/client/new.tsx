@@ -17,7 +17,7 @@ import { View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { createClient, recordBiometrics, updateClient } from '@/features/actions';
-import { draftFromForm, emptyForm, listGoals, saveGoal, type FormError, type GoalForm, type GoalKind } from '@/features/goals';
+import { draftFromForm, emptyForm, listGoals, saveGoal, SITES, type FormError, type GoalForm, type GoalKind } from '@/features/goals';
 import {
   activeWaiver, birthInput, clearParq, INTAKE_STEPS, intakeProgress, parqComplete, parseBirthDate, publishWaiver,
   signWaiver, submitParq, type IntakeStep, type ParqAnswers,
@@ -28,7 +28,8 @@ import { useApp } from '@/state/app';
 import {
   Banner, Body, Button, FieldRow, HStack, IconTile, ListRow, ProgressBar, Section, Spacer, T,
 } from '@/ui/components';
-import { parseBodyFat, parseCentimetres, parseLoad } from '@/ui/format';
+import { parseSite } from '@/features/measurements';
+import { parseBodyFat, parseLoad } from '@/ui/format';
 import { GoalFields, KindGrid } from '@/ui/goals';
 import type { IconName } from '@/ui/icon';
 import { ParqForm, WaiverForm, waiverReady, type WaiverDraft } from '@/ui/intake';
@@ -42,8 +43,6 @@ const STEP_ICON: Record<IntakeStep, { icon: IconName; hue: Hue }> = {
   start: { icon: 'ruler', hue: 'teal' },
   first: { icon: 'flag', hue: 'green' },
 };
-
-const SITES = ['waist', 'hips', 'chest', 'arm', 'thigh'] as const;
 
 interface Contact {
   fullName: string; phone: string; email: string; birth: string;
@@ -211,7 +210,7 @@ export default function IntakeScreen() {
     let bad = false;
     for (const site of SITES) {
       if (sites[site].trim() === '') continue;
-      const mm = parseCentimetres(sites[site]);
+      const mm = parseSite(sites[site]);
       if (mm === null) bad = true; else out[site] = mm;
     }
     return bad ? null : out;

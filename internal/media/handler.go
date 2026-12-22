@@ -35,6 +35,19 @@ func (h *Handler) Routes() http.Handler {
 	return r
 }
 
+// RegisterPhotos adds the progress-photo routes. They sit under /clients,
+// whose subtree belongs to the CRM, so they are registered one by one.
+func (h *Handler) RegisterPhotos(r chi.Router) {
+	r.Post("/clients/{clientID}/photos", h.savePhoto)
+	r.Patch("/clients/{clientID}/photos/{photoID}", h.updatePhoto)
+	r.Delete("/clients/{clientID}/photos/{photoID}", h.deletePhoto)
+}
+
+// RegisterLogo adds the practice's logo beside its other settings.
+func (h *Handler) RegisterLogo(r chi.Router) {
+	r.Put("/settings/logo", h.setLogo)
+}
+
 func (h *Handler) withTenant(w http.ResponseWriter, r *http.Request, fn func(tx pgx.Tx, tenantID ids.ID) error) {
 	principal, err := tenancy.Require(r.Context())
 	if err != nil {
@@ -79,6 +92,14 @@ func (h *Handler) requestUpload(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.Error(w, r, err)
 		return
+	}
+
+	// The logo is a setting, and settings are the owner's.
+	if req.Kind == KindLogo {
+		if _, err := tenancy.RequireOwner(r.Context()); err != nil {
+			httpx.Error(w, r, err)
+			return
+		}
 	}
 
 	uploadedBy := &principal.SubjectID
@@ -146,6 +167,13 @@ func (h *Handler) deleteObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		obj, err := h.svc.Get(r.Context(), tx, objectID)
+		if err != nil {
+			return err
+		}
+		if obj.Kind == KindLogo {
+			return errs.Invalid(errs.CodeValidation, "change or remove the logo in the practice's settings")
+		}
 		if err := h.svc.Delete(r.Context(), tx, objectID); err != nil {
 			return err
 		}

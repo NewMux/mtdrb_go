@@ -1,7 +1,7 @@
 import { MemoryDatabase } from './support';
 import {
   todaysRoster, listClients, previousSets, outstandingInvoices,
-  biometricHistory, clientDetail, openWorkout, recentWorkouts, lowBalanceClients, clientPayments, invoiceById,
+  clientDetail, openWorkout, recentWorkouts, lowBalanceClients, clientPayments, invoiceById,
 } from '@/features/queries';
 
 async function seed(db: MemoryDatabase) {
@@ -172,15 +172,6 @@ describe('local queries', () => {
 
     expect((await openWorkout(db, 'c1'))?.id).toBe('w2');
     expect(await openWorkout(db, 'c2')).toBeNull();
-  });
-
-  it('lists measurements newest first', async () => {
-    await db.execute(`INSERT INTO biometric_entries (id, client_id, measured_on, weight_grams, body_fat_bp, notes)
-      VALUES ('b1','c1','2026-04-01',84000,1700,''), ('b2','c1','2026-05-01',82400,1550,'')`);
-
-    const history = await biometricHistory(db, 'c1');
-    expect(history.map((b) => b.id)).toEqual(['b2', 'b1']);
-    expect(history[0]?.weightGrams).toBe(82400);
   });
 
   describe('the renewal list', () => {

@@ -37,8 +37,8 @@ The API checks its object-storage bucket at boot and exits if it cannot reach
 it, so you also need something S3-shaped on `:9000`. The compose file runs
 SeaweedFS there (MinIO no longer publishes server images); any S3-compatible
 server will do, and with `STORAGE_CREATE_BUCKET=true` the API creates the
-bucket itself. Media (progress photos and
-expense receipts) is the only feature that needs it — nothing in the walkthrough below does.
+bucket itself. Media (progress photos,
+expense receipts and the invoice logo) is the only feature that needs it — nothing in the walkthrough below does.
 
 </details>
 

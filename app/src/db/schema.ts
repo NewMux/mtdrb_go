@@ -16,6 +16,7 @@ export const SYNC_TABLES = [
   'tags',
   'clients',
   'biometric_entries',
+  'progress_photos',
   'client_goals',
   'client_notes',
   'client_injuries',
@@ -439,6 +440,32 @@ export const UPGRADES: SchemaUpgrade[] = [
        )`,
     ],
     resync: ['expenses', 'expense_categories'],
+  },
+  {
+    // Progress photos: the synced rows, which hold no picture and no address,
+    // and this device's own queue of pictures still to upload
+    // (features/photos.ts). The queue is not a sync table: nothing is ever
+    // pulled into it.
+    //
+    // Clients are pulled again because an older app, told a client had been
+    // erased, hid them and kept everything it held about them (db/forget.ts).
+    version: 12,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS progress_photos (
+         id TEXT PRIMARY KEY NOT NULL, client_id TEXT NOT NULL,
+         media_id TEXT NOT NULL, pose TEXT NOT NULL, taken_on TEXT NOT NULL,
+         created_at TEXT, updated_at TEXT, deleted_at TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS progress_photos_client_idx ON progress_photos (client_id, taken_on)`,
+      `CREATE TABLE IF NOT EXISTS photo_queue (
+         id TEXT PRIMARY KEY NOT NULL, client_id TEXT NOT NULL,
+         pose TEXT NOT NULL, taken_on TEXT NOT NULL,
+         file TEXT NOT NULL, content_type TEXT NOT NULL,
+         media_id TEXT, problem TEXT, created_at TEXT NOT NULL
+       )`,
+      `ALTER TABLE settings ADD COLUMN logo_media_id TEXT`,
+    ],
+    resync: ['progress_photos', 'settings', 'clients'],
   },
 ];
 

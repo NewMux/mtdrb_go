@@ -42,6 +42,8 @@ export interface PracticeProfile {
   invoiceDueDays: number | null;
   invoiceNote: string;
   cancellationPolicy: string;
+  /** The logo printed on invoices, as a stored file. */
+  logoMediaId: string | null;
 }
 
 /** Credits left at or below which a client is due a renewal, unless changed. */
@@ -89,7 +91,17 @@ export async function practiceProfile(db: Database): Promise<PracticeProfile | n
     invoiceDueDays: nullable('invoice_due_days'),
     invoiceNote: text('invoice_note'),
     cancellationPolicy: text('cancellation_policy'),
+    logoMediaId: text('logo_media_id') || null,
   };
+}
+
+/**
+ * Puts the practice's logo on its invoices, or takes it off. Online only: the
+ * picture has to be in storage before there is anything to set.
+ */
+export async function setLogo(db: Database, api: ApiClient, mediaId: string | null): Promise<void> {
+  await api.put('/v1/settings/logo', { media_id: mediaId });
+  await db.execute('UPDATE settings SET logo_media_id = ?', [mediaId]);
 }
 
 /**

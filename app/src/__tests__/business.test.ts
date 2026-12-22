@@ -13,7 +13,8 @@ import { archiveOffer, chargedMinor, listOffers, saveOffer, sellable } from '@/f
 import {
   addCategory, attachReceipt, dropRefused, expenseById, expenseCategories, listExpenses, recordExpense, spentByCategory, voidExpense,
 } from '@/features/expenses';
-import { receiptType, ReceiptError, uploadReceipt } from '@/features/receipts';
+import { ImageError, imageType } from '@/features/media';
+import { uploadReceipt } from '@/features/receipts';
 import { fetchExport, fetchReport, periodAt, quarterOf, reportFromDevice } from '@/features/reports';
 import { withBom } from '@/lib/bom';
 import { localDay, monthGrid } from '@/lib/day';
@@ -136,11 +137,11 @@ describe('receipts', () => {
   });
 
   it('knows an image by its type or its name, and refuses the rest', async () => {
-    expect(receiptType({ uri: 'x', mimeType: 'image/jpg' })).toBe('image/jpeg');
-    expect(receiptType({ uri: 'ph://IMG_1.HEIC' })).toBe('image/heic');
-    expect(receiptType({ uri: 'a.gif', mimeType: 'image/gif' })).toBeNull();
+    expect(imageType({ uri: 'x', mimeType: 'image/jpg' })).toBe('image/jpeg');
+    expect(imageType({ uri: 'ph://IMG_1.HEIC' })).toBe('image/heic');
+    expect(imageType({ uri: 'a.gif', mimeType: 'image/gif' })).toBeNull();
     const { api } = client(() => ({ status: 200, body: {} }));
-    await expect(uploadReceipt(api, { uri: 'a.gif' })).rejects.toBeInstanceOf(ReceiptError);
+    await expect(uploadReceipt(api, { uri: 'a.gif' })).rejects.toBeInstanceOf(ImageError);
   });
 });
 

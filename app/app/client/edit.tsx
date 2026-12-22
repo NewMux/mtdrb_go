@@ -21,8 +21,9 @@ import { birthInput, parseBirthDate } from '@/features/intake';
 import { clientDetail, emailInUse, type ClientDetail } from '@/features/queries';
 import { useT } from '@/i18n';
 import { useApp } from '@/state/app';
-import { Banner, Body, Button, FieldRow, Section, Segmented, Spacer, T } from '@/ui/components';
+import { Banner, Body, Button, FieldRow, ListRow, Section, Segmented, Spacer, T } from '@/ui/components';
 import { moneyInput, parseMoney } from '@/ui/format';
+import { useIsOwner } from '@/ui/settings';
 import { ActionSheet } from '@/ui/sheet';
 import { space } from '@/ui/theme';
 
@@ -51,6 +52,7 @@ export default function EditClientScreen() {
   const { db, account, touch, syncNow } = useApp();
   const { t } = useT();
   const router = useRouter();
+  const owner = useIsOwner();
   const currency = account?.currency ?? 'EUR';
 
   const [original, setOriginal] = useState<Form | null>(null);
@@ -166,6 +168,11 @@ export default function EditClientScreen() {
           <Button label={t('editClient.unarchive')} variant="gray" full onPress={() => { void setArchived(false); }} />
         )}
       </View>
+      {owner ? (
+        <Section footer={t('eraseClient.linkHint')}>
+          <ListRow first icon="trash" hue="red" title={t('eraseClient.link')} onPress={() => router.push({ pathname: '/client/erase', params: { id } })} />
+        </Section>
+      ) : null}
       <Spacer />
 
       <ActionSheet

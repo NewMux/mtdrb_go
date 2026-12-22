@@ -17,6 +17,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/crm"
 	"github.com/NewMux/mtdrb_go/internal/dashboard"
 	"github.com/NewMux/mtdrb_go/internal/db"
+	"github.com/NewMux/mtdrb_go/internal/erasure"
 	"github.com/NewMux/mtdrb_go/internal/expenses"
 	"github.com/NewMux/mtdrb_go/internal/exports"
 	"github.com/NewMux/mtdrb_go/internal/jobs"
@@ -186,6 +187,8 @@ func (s *Services) Handlers() api.Deps {
 	}
 	if s.Media != nil {
 		deps.Media = media.NewHandler(s.Media, pool)
+		deps.Billing.WithLogo(s.Media.LogoURL)
+		deps.Erasure = erasure.NewHandler(erasure.NewService(s.Media, s.Clock), pool)
 	}
 	return deps
 }

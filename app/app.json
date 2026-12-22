@@ -26,8 +26,8 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "CoachPulse uses the camera to photograph the receipts you attach to expenses.",
-          "photosPermission": "CoachPulse opens only the photo you choose, to attach a receipt to an expense.",
+          "cameraPermission": "CoachPulse uses the camera to take clients' progress photos and photograph the receipts you attach to expenses.",
+          "photosPermission": "CoachPulse opens only the photos you choose: a client's progress photo, an expense receipt or your logo.",
           "microphonePermission": false
         }
       ]

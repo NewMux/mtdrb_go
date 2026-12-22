@@ -140,6 +140,10 @@ function Shell() {
         <Stack.Screen name="client/note" options={{ title: 'Note', ...sheet }} />
         <Stack.Screen name="client/injury" options={{ title: 'Injury', ...sheet }} />
         <Stack.Screen name="client/tags" options={{ title: 'Tags', ...sheet }} />
+        <Stack.Screen name="client/measure" options={{ title: 'Measure', ...sheet }} />
+        <Stack.Screen name="client/photos" options={{ title: 'Progress Photos' }} />
+        <Stack.Screen name="client/photo" options={{ title: 'Photo', ...sheet }} />
+        <Stack.Screen name="client/erase" options={{ title: 'Erase Client', ...sheet }} />
         <Stack.Screen name="client/report" options={{ title: 'Monthly Report', ...sheet }} />
         <Stack.Screen name="client/links" options={{ title: 'Shared Links', ...sheet }} />
         <Stack.Screen name="workout/[id]" options={{ title: 'Workout' }} />

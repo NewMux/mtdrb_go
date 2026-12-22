@@ -73,7 +73,7 @@ async function remember(db: Database, account: { tenant_id: string; email: strin
  * in a queue of their own (src/features/onboarding).
  */
 export async function unsentCount(db: Database): Promise<number> {
-  const row = await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM outbox');
+  const row = await db.selectOne<{ n: number }>('SELECT (SELECT count(*) FROM outbox) + (SELECT count(*) FROM photo_queue) AS n');
   return (row?.n ?? 0) + (await pendingSetup(db)).length;
 }
 

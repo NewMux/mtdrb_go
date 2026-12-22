@@ -4,7 +4,8 @@ import React, { useCallback, useState } from 'react';
 
 import { NetworkError } from '@/api/client';
 import { describeError } from '@/api/describe';
-import { ReceiptError, uploadReceipt } from '@/features/receipts';
+import { ImageError } from '@/features/media';
+import { uploadReceipt } from '@/features/receipts';
 import { useT } from '@/i18n';
 import { pickImage } from '@/lib/pick-image';
 import { DEMO, useApp } from '@/state/app';
@@ -29,7 +30,7 @@ export function useReceiptUpload(onStored: (mediaId: string) => void | Promise<v
     } catch (cause) {
       setProblem(
         cause instanceof NetworkError ? t('expenses.receiptOffline')
-          : cause instanceof ReceiptError
+          : cause instanceof ImageError
             ? t(cause.problem === 'type' ? 'expenses.receiptType' : cause.problem === 'size' ? 'expenses.receiptSize' : 'expenses.receiptFailed')
             : describeError(cause, i18n),
       );

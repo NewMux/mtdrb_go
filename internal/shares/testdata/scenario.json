@@ -173,7 +173,8 @@
       "weight": 88000,
       "fat": 2400,
       "sites": {
-        "waist": 950
+        "waist": 950,
+        "left calf": 380
       }
     },
     {
@@ -191,7 +192,8 @@
       "on": "2026-11-22",
       "weight": 86100,
       "sites": {
-        "hips": 1010
+        "hips": 1010,
+        "left calf": 372
       }
     },
     {
@@ -462,6 +464,14 @@
         "from": null,
         "from_on": null,
         "to": 1010,
+        "to_on": "2026-11-22"
+      },
+      {
+        "metric": "circumference",
+        "site": "left calf",
+        "from": 380,
+        "from_on": "2026-10-10",
+        "to": 372,
         "to_on": "2026-11-22"
       }
     ]

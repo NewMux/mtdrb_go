@@ -1,6 +1,8 @@
 package billing
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/platform/dates"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/logger"
 	"github.com/NewMux/mtdrb_go/internal/platform/money"
 	"github.com/NewMux/mtdrb_go/internal/tenancy"
 )
@@ -24,7 +27,14 @@ type Handler struct {
 	svc     *Service
 	pool    *db.Pool
 	baseURL string
+	logo    LogoURL
 }
+
+// LogoURL mints a short-lived address for the bound practice's logo, or "".
+type LogoURL func(ctx context.Context, tx pgx.Tx) (string, error)
+
+// WithLogo prints the practice's logo on its shared invoices.
+func (h *Handler) WithLogo(logo LogoURL) { h.logo = logo }
 
 // NewHandler builds the billing handler.
 func NewHandler(svc *Service, pool *db.Pool, baseURL string) *Handler {
@@ -358,8 +368,18 @@ func (h *Handler) publicInvoice(w http.ResponseWriter, r *http.Request) {
 	var public PublicInvoice
 	if err := h.pool.InTenantTx(r.Context(), tenantID, func(tx pgx.Tx) error {
 		var err error
-		public, err = h.svc.PublicView(r.Context(), tx, invoiceID)
-		return err
+		if public, err = h.svc.PublicView(r.Context(), tx, invoiceID); err != nil || h.logo == nil {
+			return err
+		}
+		// Storage being away costs the invoice its picture, not the client
+		// their bill.
+		url, err := h.logo(r.Context(), tx)
+		if err != nil {
+			logger.From(r.Context()).WarnContext(r.Context(), "logo left off a shared invoice", slog.Any("error", err))
+			return nil
+		}
+		public.LogoURL = url
+		return nil
 	}); err != nil {
 		httpx.Error(w, r, err)
 		return

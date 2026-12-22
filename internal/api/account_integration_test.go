@@ -13,6 +13,7 @@ import (
 
 	"github.com/NewMux/mtdrb_go/internal/jobs"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
+	"github.com/NewMux/mtdrb_go/internal/platform/ids"
 	"github.com/NewMux/mtdrb_go/internal/testsupport"
 )
 
@@ -70,6 +71,10 @@ func (h *harness) busyPractice(token string) string {
 	}); status != http.StatusCreated {
 		h.t.Fatalf("upload = %d %v", status, body)
 	}
+	h.must(http.StatusCreated, http.MethodPost, "/v1/clients/"+clientID+"/photos", token, map[string]any{
+		"id": ids.New(), "media_id": h.uploaded(token, "progress_photo", clientID), "pose": "front", "taken_on": "2026-06-01"})
+	// The logo hangs off the practice's own row, which the purge deletes.
+	h.must(http.StatusOK, http.MethodPut, "/v1/settings/logo", token, map[string]any{"media_id": h.uploaded(token, "logo", nil)})
 	return path(link)
 }
 
@@ -146,7 +151,7 @@ func TestDeletingAPracticeSignsEveryoneOutThenPurgesIt(t *testing.T) {
 	}
 	owner := testsupport.OpenOwner(t)
 	for _, table := range []string{"tenants", "users", "journal_entries", "journal_lines", "accounts", "payments", "expenses",
-		"invoices", "credit_transactions", "set_logs", "workout_exercises", "media_objects", "share_links", "clients", "refresh_tokens"} {
+		"invoices", "credit_transactions", "set_logs", "workout_exercises", "media_objects", "progress_photos", "share_links", "clients", "refresh_tokens"} {
 		var left int
 		if err := owner.Raw().QueryRow(context.Background(),
 			`SELECT count(*) FROM `+table+` WHERE `+tenantColumn(table)+` = $1`, doomed.tenantID).Scan(&left); err != nil {

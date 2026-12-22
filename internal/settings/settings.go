@@ -35,7 +35,10 @@ import (
 
 // Settings is a practice's configuration.
 type Settings struct {
-	BusinessName        string       `json:"business_name"`
+	BusinessName string `json:"business_name"`
+	// LogoMediaID is the logo printed on invoices. It is set on its own
+	// (PUT /v1/settings/logo), because it is an uploaded file.
+	LogoMediaID         *ids.ID      `json:"logo_media_id"`
 	Currency            string       `json:"currency"`
 	CurrencyLocked      bool         `json:"currency_locked"`
 	Timezone            string       `json:"timezone"`
@@ -191,13 +194,13 @@ func Get(ctx context.Context, tx pgx.Tx, tenantID ids.ID) (Settings, error) {
 		       buffer_minutes, allow_overdraft, no_show_is_billable, low_balance_threshold,
 		       EXISTS (SELECT 1 FROM journal_entries),
 		       vat_registered, trn, vat_rate_bp, prices_include_vat, onboarded_at,
-		       invoice_due_days, invoice_note, cancellation_policy
+		       invoice_due_days, invoice_note, cancellation_policy, logo_media_id
 		  FROM tenants WHERE id = $1`, tenantID,
 	).Scan(&s.BusinessName, &s.Currency, &s.Timezone, &s.Country, &s.Language, &s.DocumentLanguage,
 		&s.Digits, &s.WeekStart, &hours, &targets, &automations, &s.SessionTimeoutDays,
 		&s.BufferMinutes, &s.AllowOverdraft, &s.NoShowIsBillable, &s.LowBalanceThreshold,
 		&s.CurrencyLocked, &s.VATRegistered, &s.TRN, &s.VATRateBP, &s.PricesIncludeVAT,
-		&s.OnboardedAt, &s.InvoiceDueDays, &s.InvoiceNote, &s.CancellationPolicy); err != nil {
+		&s.OnboardedAt, &s.InvoiceDueDays, &s.InvoiceNote, &s.CancellationPolicy, &s.LogoMediaID); err != nil {
 		return Settings{}, errs.Internal(err, "read settings")
 	}
 	s.WorkingHours = WorkingHours{}

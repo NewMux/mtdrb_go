@@ -59,6 +59,7 @@ func (h *Handler) Routes() http.Handler {
 
 		c.Get("/biometrics", h.listBiometrics)
 		c.Post("/biometrics", h.recordBiometrics)
+		c.Delete("/biometrics/{entryID}", h.deleteBiometrics)
 
 		c.Get("/goals", h.listGoals)
 		c.Put("/goals/{goalID}", h.saveGoal)
@@ -542,6 +543,26 @@ func (h *Handler) recordBiometrics(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		httpx.JSON(w, r, http.StatusCreated, entry)
+		return nil
+	})
+}
+
+func (h *Handler) deleteBiometrics(w http.ResponseWriter, r *http.Request) {
+	clientID, err := pathID(r, "clientID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	entryID, err := pathID(r, "entryID")
+	if err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	h.withTenant(w, r, func(tx pgx.Tx, _ ids.ID) error {
+		if err := h.svc.DeleteBiometrics(r.Context(), tx, clientID, entryID); err != nil {
+			return err
+		}
+		httpx.NoContent(w, r)
 		return nil
 	})
 }

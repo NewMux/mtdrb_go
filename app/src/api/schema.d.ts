@@ -1414,6 +1414,62 @@ export interface paths {
         };
         trace?: never;
     };
+    "/v1/settings/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or remove the practice's logo
+         * @description Owner only. The picture is uploaded first (POST /v1/media/uploads with
+         *     kind `logo`: a JPEG, PNG or WebP up to 5 MB). It is printed at the top
+         *     of invoices, those already shared included, so anyone holding an
+         *     invoice's link can see it. The file it replaces is deleted.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description Null removes the logo
+                         */
+                        media_id: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description The settings as they now stand */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Settings"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/onboarded": {
         parameters: {
             query?: never;
@@ -1580,7 +1636,9 @@ export interface paths {
          *     tombstone: the row comes back with `deleted_at` set, and the client
          *     drops it locally.
          *
-         *     Collections: settings, payment_methods, tags, clients (with `tag_ids`), biometric_entries,
+         *     Collections: settings, payment_methods, tags, clients (with `tag_ids`,
+         *     and with `erased_at` when the device must forget them), biometric_entries,
+         *     progress_photos (never their addresses; empty for a portal session),
          *     client_goals, client_notes, client_injuries (structured, ADR 0007),
          *     parq_responses (answers without their follow-up detail),
          *     waivers (every version, with its text), waiver_signatures (with
@@ -1977,6 +2035,273 @@ export interface paths {
                         "application/json": components["schemas"]["BiometricEntry"];
                     };
                 };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/biometrics/{entryID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                entryID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a measurement entered in error
+         * @description A measurement is corrected by removing it and recording it again.
+         *     Idempotent.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    entryID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * File an uploaded progress photo
+         * @description The picture is uploaded first (POST /v1/media/uploads with kind
+         *     `progress_photo` and this `client_id`, then the PUT). This call checks
+         *     that it arrived and files it under a pose and a day, in one step.
+         *     Idempotent on `id`, so an interrupted upload is simply tried again.
+         *
+         *     Photos are private to the practice: they are on no shared page, and a
+         *     portal session cannot list, open or delete them. Devices learn of them
+         *     through sync (`progress_photos`), which carries no address: ask
+         *     GET /v1/media/{objectID}/download for one.
+         *
+         *     `409 upload_incomplete` until the picture is in storage.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description Minted by the device
+                         */
+                        id: string;
+                        /** Format: uuid */
+                        media_id: string;
+                        pose: components["schemas"]["PhotoPose"];
+                        /**
+                         * Format: date
+                         * @description Not in the future
+                         */
+                        taken_on: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Filed */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressPhoto"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/photos/{photoID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+                photoID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a photo and its file
+         * @description The picture is removed from storage. There is no undo.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    photoID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Correct a photo's pose or day
+         * @description Fields left out are left alone.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                    photoID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        pose?: components["schemas"]["PhotoPose"];
+                        /** Format: date */
+                        taken_on?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The photo as it now stands */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressPhoto"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase a client for a privacy request
+         * @description Owner only, and it works on a lapsed plan. It cannot be undone.
+         *
+         *     Removes the person: contact details, health answers, medical notes,
+         *     signatures, photos and every other file, measurements, workouts,
+         *     programme assignments, goals, notes, injuries, shared pages, draft
+         *     invoices, and the free text on their invoices, payments and
+         *     attendance. Bookings not yet marked are cancelled without charge.
+         *
+         *     Keeps the books: issued invoices, payments, packages, credits and
+         *     attended sessions stay as they are, under the name "Erased client",
+         *     and no ledger entry changes. An unpaid invoice can still be settled.
+         *
+         *     Devices are told through sync: the `clients` row arrives with
+         *     `erased_at` set, and anything a device had queued for the client is
+         *     refused as `not_found`. Repeating the call answers with the first
+         *     erasure's time.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The client's name, typed again to confirm. Case and spacing do not matter. */
+                        full_name: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description What was removed and what was kept */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Erasure"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
             };
         };
         delete?: never;
@@ -6295,7 +6620,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete an object and its bytes */
+        /**
+         * Delete an object and its bytes
+         * @description A progress photo's row goes with it. The practice's logo is refused:
+         *     it is changed through PUT /v1/settings/logo.
+         */
         delete: {
             parameters: {
                 query?: never;
@@ -7226,6 +7555,11 @@ export interface components {
         };
         Settings: {
             business_name?: string;
+            /**
+             * Format: uuid
+             * @description Printed on invoices. Changed through PUT /v1/settings/logo.
+             */
+            logo_media_id?: string | null;
             currency?: string;
             /** @description True once money has been recorded */
             currency_locked?: boolean;
@@ -7377,6 +7711,8 @@ export interface components {
          *     `payment_id`, `reason` and an optional device-minted `id` for the
          *     compensating row (see POST /v1/invoices/{invoiceID}/payments/{paymentID}/reverse).
          *
+         *     biometrics.delete takes `id` and `client_id`, and is idempotent.
+         *
          *     expense.record carries a whole expense (`ExpenseInput`) with its
          *     device-minted `id` and its `spent_on`, both required here, and posts
          *     as POST /v1/expenses does. expense.void takes `expense_id` and an
@@ -7466,7 +7802,7 @@ export interface components {
          *     `client_id` and the whole set of `tag_ids`.
          * @enum {string}
          */
-        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.delete_set" | "workout.swap_exercise" | "workout.note_exercise" | "workout.complete" | "payment.record" | "payment.reverse" | "expense.record" | "expense.void" | "client.create" | "client.update" | "biometrics.record" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "session_type.save" | "session_type.archive" | "payment_method.save" | "payment_method.archive" | "program.save" | "program.assign";
+        OperationType: "attendance.mark" | "workout.start" | "workout.log_set" | "workout.delete_set" | "workout.swap_exercise" | "workout.note_exercise" | "workout.complete" | "payment.record" | "payment.reverse" | "expense.record" | "expense.void" | "client.create" | "client.update" | "biometrics.record" | "biometrics.delete" | "goal.save" | "goal.status" | "note.save" | "note.delete" | "injury.save" | "injury.status" | "parq.submit" | "parq.clear" | "waiver.publish" | "waiver.sign" | "tag.save" | "tag.delete" | "client.set_tags" | "session.book" | "session.reschedule" | "session.cancel" | "session_type.save" | "session_type.archive" | "payment_method.save" | "payment_method.archive" | "program.save" | "program.assign";
         PushResult: {
             applied?: number;
             /**
@@ -7759,11 +8095,64 @@ export interface components {
             weight_grams?: number | null;
             /** @description Basis points — 1550 is 15.50%. */
             body_fat_bp?: number | null;
-            /** @description Millimetres, keyed by site. */
+            /**
+             * @description Millimetres (1 to 3000), keyed by site: `waist`, `hips`, `chest`,
+             *     `arm`, `thigh`, or a place of the trainer's own ("left calf"),
+             *     stored in lower case.
+             */
             circumferences?: {
                 [key: string]: number;
             };
             notes?: string;
+        };
+        /** @enum {string} */
+        PhotoPose: "front" | "side" | "back";
+        ProgressPhoto: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            client_id?: string;
+            /** Format: uuid */
+            media_id?: string;
+            pose?: components["schemas"]["PhotoPose"];
+            /** Format: date */
+            taken_on?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        Erasure: {
+            /** Format: uuid */
+            client_id: string;
+            /** Format: date-time */
+            erased_at: string;
+            removed: {
+                files: number;
+                photos: number;
+                measurements: number;
+                workouts: number;
+                programs: number;
+                goals: number;
+                notes: number;
+                injuries: number;
+                health_answers: number;
+                signatures: number;
+                shared_pages: number;
+                draft_invoices: number;
+                /** @description Sessions not yet marked that were cancelled */
+                bookings: number;
+            };
+            kept: {
+                invoices: number;
+                /** @description Of those */
+                open_invoices: number;
+                payments: number;
+                packages: number;
+                unused_credits: number;
+                /** @description Sessions already marked */
+                sessions: number;
+            };
         };
         BiometricInput: {
             /** Format: date */
@@ -8287,6 +8676,8 @@ export interface components {
         PublicInvoice: {
             number?: string;
             business_name?: string;
+            /** @description A short-lived address; absent without a logo */
+            logo_url?: string;
             client_name?: string;
             status?: components["schemas"]["InvoiceStatus"];
             currency?: string;
@@ -8655,7 +9046,7 @@ export interface components {
             drawn?: boolean;
         };
         /** @enum {string} */
-        MediaKind: "progress_photo" | "receipt" | "signature" | "form_check_video" | "exercise_demo" | "other";
+        MediaKind: "progress_photo" | "receipt" | "signature" | "form_check_video" | "exercise_demo" | "logo" | "other";
         MediaObject: {
             /** Format: uuid */
             id?: string;

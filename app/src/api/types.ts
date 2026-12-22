@@ -63,6 +63,7 @@ export type OperationType =
   | 'client.create'
   | 'client.update'
   | 'biometrics.record'
+  | 'biometrics.delete'
   | 'goal.save'
   | 'goal.status'
   | 'note.save'

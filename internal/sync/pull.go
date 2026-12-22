@@ -41,6 +41,10 @@ type collection struct {
 // Rows are never hard-deleted from these tables; a removal sets deleted_at,
 // which bumps server_seq, so the client sees the row again and drops it
 // locally. That is why no separate tombstone table exists.
+//
+// Erasing a client is the exception: their rows are really deleted, and
+// clients.erased_at is what tells a device to drop everything it holds about
+// them (internal/erasure).
 var collections = []collection{
 	// The practice's own row: what the device needs to draw the week, bound
 	// a booking and know whether it may send. Targets and automations stay on
@@ -50,7 +54,7 @@ var collections = []collection{
 		session_timeout_days, buffer_minutes, allow_overdraft, no_show_is_billable,
 		low_balance_threshold, plan, plan_status, trial_ends_at, plan_renews_on,
 		cancel_at_period_end, vat_registered, trn, vat_rate_bp, prices_include_vat,
-		onboarded_at, invoice_due_days, invoice_note, cancellation_policy, updated_at`},
+		onboarded_at, invoice_due_days, invoice_note, cancellation_policy, logo_media_id, updated_at`},
 
 	// How clients pay. Not new to a device — every issued invoice's snapshot
 	// carries a copy — but the live rows are what the settings screen edits.
@@ -63,12 +67,17 @@ var collections = []collection{
 	// A client's tags ride on the client row: changing them touches it.
 	{"clients", "clients", `id, full_name, email, phone, date_of_birth, status::text AS status,
 		emergency_contact_name, emergency_contact_phone, allow_overdraft,
-		default_rate_minor, notes, created_at, updated_at, deleted_at,
+		default_rate_minor, notes, created_at, updated_at, deleted_at, erased_at,
 		(SELECT coalesce(jsonb_agg(ct.tag_id ORDER BY ct.tag_id), '[]'::jsonb)
 		   FROM client_tags ct WHERE ct.client_id = clients.id) AS tag_ids`},
 
 	{"biometric_entries", "biometric_entries", `id, client_id, measured_on, weight_grams,
 		body_fat_bp, circumferences, notes, created_at, updated_at, deleted_at`},
+
+	// Which progress photos exist. The pictures are fetched one at a time
+	// through short-lived addresses, and never sync.
+	{"progress_photos", "progress_photos", `id, client_id, media_id, pose, taken_on,
+		created_at, updated_at, deleted_at`},
 
 	{"client_goals", "client_goals", `id, client_id, kind, metric, direction, title,
 		exercise_id, site, distance_metres, custom_unit, baseline_value, target_value,

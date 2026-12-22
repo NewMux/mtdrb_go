@@ -340,45 +340,40 @@ export async function createClient(
   );
 }
 
-/** Records a measurement. */
-export async function recordBiometrics(
-  db: Database,
-  clientId: string,
-  input: {
-    measuredOn?: Date;
-    weightGrams?: number;
-    bodyFatBP?: number;
-    circumferences?: Record<string, number>;
-    notes?: string;
-  },
-): Promise<string> {
-  const measuredOn = localDay(input.measuredOn);
+export interface ReadingInput {
+  measuredOn?: Date;
+  weightGrams?: number;
+  bodyFatBP?: number;
+  circumferences?: Record<string, number>;
+  notes?: string;
+}
 
-  return act(
-    db,
-    'biometrics.record',
-    (id) => ({
-      id,
-      client_id: clientId,
-      measured_on: measuredOn,
-      weight_grams: input.weightGrams ?? null,
-      body_fat_bp: input.bodyFatBP ?? null,
-      circumferences: input.circumferences ?? {},
-      notes: input.notes ?? '',
-    }),
-    async (id) => {
-      await db.execute(
-        `INSERT INTO biometric_entries
-           (id, client_id, measured_on, weight_grams, body_fat_bp, circumferences, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [
-          id, clientId, measuredOn,
-          input.weightGrams ?? null, input.bodyFatBP ?? null,
-          JSON.stringify(input.circumferences ?? {}), input.notes ?? '',
-        ],
-      );
-    },
+/** Writes a measurement and queues it. For use inside a transaction. */
+export async function putReading(db: Database, id: string, clientId: string, input: ReadingInput): Promise<void> {
+  const at = new Date();
+  const row = {
+    id,
+    client_id: clientId,
+    measured_on: localDay(input.measuredOn),
+    weight_grams: input.weightGrams ?? null,
+    body_fat_bp: input.bodyFatBP ?? null,
+    circumferences: input.circumferences ?? {},
+    notes: input.notes ?? '',
+  };
+  await db.execute(
+    `INSERT INTO biometric_entries
+       (id, client_id, measured_on, weight_grams, body_fat_bp, circumferences, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [id, clientId, row.measured_on, row.weight_grams, row.body_fat_bp, JSON.stringify(row.circumferences), row.notes],
   );
+  await enqueue(db, id, 'biometrics.record', row, at);
+}
+
+/** Records a measurement. */
+export async function recordBiometrics(db: Database, clientId: string, input: ReadingInput): Promise<string> {
+  const id = newId();
+  await db.transaction(() => putReading(db, id, clientId, input));
+  return id;
 }
 
 /**

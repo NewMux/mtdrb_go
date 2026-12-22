@@ -15,6 +15,9 @@ import * as outbox from '@/sync/outbox';
 import type { OutboxEntry } from '@/sync/outbox';
 import { ErrorCode } from '@/api/types';
 import { dropRefused } from '@/features/expenses';
+import { discardPhoto, failedPhotos, retryPhoto, type FailedPhoto } from '@/features/photos';
+import { useT } from '@/i18n';
+import { photoFiles } from '@/lib/photo-files';
 import { DEMO, useApp } from '@/state/app';
 import {
   Banner, Body, Button, Card, EmptyState, HStack, IconBubble, Section, T, VStack,
@@ -25,11 +28,14 @@ import { space } from '@/ui/theme';
 export default function SyncScreen() {
   const { db, sync, syncNow, touch } = useApp();
   const [failed, setFailed] = useState<OutboxEntry[]>([]);
+  const [photos, setPhotos] = useState<FailedPhoto[]>([]);
+  const { t, date } = useT();
   const status = describeSync(sync);
 
   const load = useCallback(async () => {
     if (!db) return;
     setFailed(await outbox.needsAttention(db));
+    setPhotos(await failedPhotos(db));
   }, [db]);
 
   useEffect(() => { void load(); }, [load, sync.pending, sync.failed]);
@@ -50,6 +56,13 @@ export default function SyncScreen() {
     await dropRefused(db, entry);
     await load();
     touch();
+  };
+
+  const afterPhoto = async (work: Promise<void>, send: boolean) => {
+    await work;
+    await load();
+    touch();
+    if (send) void syncNow();
   };
 
   return (
@@ -89,8 +102,8 @@ export default function SyncScreen() {
         <Banner style={{ marginHorizontal: space.lg, marginTop: space.lg }} tone="red" message={sync.error} />
       ) : null}
 
-      <Section title="Refused" plain footer={failed.length ? 'The server said no to these. Nothing else is held up behind them.' : undefined}>
-        {failed.length === 0 ? (
+      <Section title="Refused" plain footer={failed.length || photos.length ? 'The server said no to these. Nothing else is held up behind them.' : undefined}>
+        {failed.length === 0 && photos.length === 0 ? (
           <Card><EmptyState icon="checkCircle" hue="green" title="Nothing refused" message="Everything the server has seen, it accepted." /></Card>
         ) : (
           <VStack gap={space.md}>
@@ -101,6 +114,18 @@ export default function SyncScreen() {
                 <HStack gap={space.sm} style={{ marginTop: space.md }}>
                   <Button label="Try Again" variant="tinted" size="medium" style={{ flex: 1 }} full onPress={() => { void retry(entry); }} />
                   <Button label="Discard" variant="destructive" size="medium" onPress={() => { void discard(entry); }} />
+                </HStack>
+              </Card>
+            ))}
+            {photos.map((p) => (
+              <Card key={p.id}>
+                <T variant="headline">{p.clientName
+                  ? t('photos.failedNamed', { name: p.clientName, date: date(p.takenOn, 'short') })
+                  : t('photos.failedUnnamed', { date: date(p.takenOn, 'short') })}</T>
+                <T variant="subhead" tone="red" style={{ marginTop: 4 }}>{t(`photos.problems.${p.problem as 'refused'}`)}</T>
+                <HStack gap={space.sm} style={{ marginTop: space.md }}>
+                  <Button label={t('photos.retry')} variant="tinted" size="medium" style={{ flex: 1 }} full onPress={() => { void afterPhoto(retryPhoto(db!, p.id), true); }} />
+                  <Button label={t('photos.discard')} variant="destructive" size="medium" onPress={() => { void afterPhoto(discardPhoto(db!, photoFiles, p.id), false); }} />
                 </HStack>
               </Card>
             ))}
@@ -141,6 +166,7 @@ function describeOperation(entry: OutboxEntry): string {
         : entry.data.status === 'active' && Object.keys(entry.data).length === 2 ? 'Bringing a client back'
         : 'Updating a client';
     case 'biometrics.record': return 'Recording a measurement';
+    case 'biometrics.delete': return 'Deleting a measurement';
     case 'goal.save':
       return entry.data.deleted
         ? `Deleting the goal "${String(entry.data.title ?? '')}"`

@@ -42,13 +42,13 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 358 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 349 offline (the day tests in two time zones), plus 14 against a live server |
-| Production Go | ~28,200 lines |
-| Test Go | ~16,300 lines |
-| Migrations | 24, each verified to roll back and reapply |
-| Tables | 46, every one under forced row-level security |
-| Client routes | 56, on Expo SDK 54 |
+| Server tests | 366 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 369 offline (the day tests in two time zones), plus 15 against a live server |
+| Production Go | ~29,100 lines |
+| Test Go | ~16,900 lines |
+| Migrations | 25, each verified to roll back and reapply |
+| Tables | 47, every one under forced row-level security |
+| Client routes | 60, on Expo SDK 54 |
 
 ### What the merge leaves open
 
@@ -71,6 +71,46 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    it yet.
 
 ---
+
+## Progress photos, measurements, the logo and erasing a client (2026-12-22)
+
+The server had taken circumferences and photographs for months, and the app
+could do neither: it asked for a waist once, at intake, and never showed it.
+
+- **Measurements.** Weight, body fat, five standard places and any the trainer
+  names ("left calf"), on any day. Each place has a chart and its change since
+  the first reading. A mistake is corrected by replacing the reading, offline
+  (`biometrics.delete`). Goals can aim at a trainer's own place, and the
+  monthly report lists those that moved. The server now refuses an entry with
+  nothing in it, a length over 3 m, and one place named twice.
+- **Progress photos.** Front, side and back, two side by side with a slider for
+  the two days, and what the scale and tape said around them. Taking one works
+  with no signal: the picture waits in a queue of its own on the device, is
+  sent when there is a connection, and is deleted from the device once
+  storage has it. A refused one shows on the Sync screen. Changing or deleting
+  a stored photo needs a connection, because deleting removes the file.
+- **Private to the practice.** Photos are on no shared page, including the
+  report. A portal session cannot list, open or delete them (row-level
+  security, not a filter). Sync carries no addresses, and the device keeps no
+  copy of a stored photo.
+- **The logo.** Set by the owner in Practice Profile, printed on shared
+  invoices, old ones too. The file it replaces is deleted.
+- **Erase Client**, the owner's, online only, for a client who asks to be
+  deleted. It removes the person: contact and medical details, files,
+  measurements, training, notes, signatures, shared pages, drafts, and the
+  words typed on their invoices, payments and attendance, including copies in
+  the sync and idempotency records. Issued invoices, payments, packages and
+  delivered sessions stay under "Erased client", and no ledger entry changes.
+  It works with an unpaid invoice or unused sessions, because a privacy
+  request cannot wait for them, and says so first. Other devices forget the
+  client at their next sync, and work they had queued about them is refused.
+
+Kept by an erasure, and said on the screen: package names, invoice lines,
+reasons typed on corrections, saved places and group sessions' notes. The
+demo shows drawings marked "Sample" in place of photos.
+
+Not here: photos cannot be cropped or aligned, and a photo sent by a client
+through the portal has no screen yet (there is no portal app).
 
 ## Share links: workout recap and monthly report (2026-12-22)
 
@@ -103,7 +143,7 @@ included, so an old workout's records vanished once they were beaten. It now
 compares with what came before.
 
 Not here: the pages are in English whatever the app's language, photos are not
-in the report, and there is no PDF of either page yet.
+in the report (they are private to the practice), and there is no PDF of either page yet.
 
 ## The business side (2026-12-22)
 
@@ -227,8 +267,8 @@ signing out left the practice's clients on the phone.
 - **A form row** lets its input give way, so labels no longer wrap and units no
   longer run off the card on the web.
 
-Not in this slice: a logo (the media service has no kind for it and the app has
-no upload path until progress photos), and choosing a language (with Arabic).
+Not in this slice: choosing a language (with Arabic). The logo came with
+progress photos.
 
 ---
 
@@ -401,8 +441,8 @@ Decisions taken without asking, as the owner asked:
 - A PAR-Q waiting on clearance counts as done for intake (the client
   answered) and is flagged on its own.
 - Archiving is a status, not removal: the books reference archived clients.
-  Erasing one client for a privacy request is not built, on the server or in
-  the app; G9 covered deleting the whole account.
+  Erasing one client for a privacy request is a separate, owner-only action
+  (see "Progress photos, measurements, the logo and erasing a client").
 - The app's tag screens come with notes and injuries (G8); the server, the
   sync collections and the device's mirror are ready for them.
 
@@ -1127,7 +1167,8 @@ In order. The product decisions they follow are in
 10. ~~**Business**~~ done: reports, expenses, invoices, CSV, the price list in
     Sell a Package.
 11. ~~**Share links**~~ done: a workout recap and a monthly progress report.
-12. **Progress photos and measurements.**
+12. ~~**Progress photos and measurements**~~ done, with the invoice logo and
+    erasing a client.
 13. **Arabic and right to left** across the redesign.
 14. **Accessibility and resilience.**
 15. **Retention insights, an ICS feed, recurring invoices.**
