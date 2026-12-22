@@ -12,7 +12,7 @@
  * sessions and invoices are in the books.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
@@ -21,7 +21,7 @@ import { birthInput, parseBirthDate } from '@/features/intake';
 import { clientDetail, emailInUse, type ClientDetail } from '@/features/queries';
 import { useT } from '@/i18n';
 import { useApp } from '@/state/app';
-import { useAction, useAttempt } from '@/state/notice';
+import { useAction, useAttempt, useLoad } from '@/state/notice';
 import { Banner, Body, Button, FieldRow, ListRow, Section, Segmented, Spacer, T } from '@/ui/components';
 import { moneyInput, parseMoney } from '@/ui/format';
 import { useIsOwner } from '@/ui/settings';
@@ -63,16 +63,14 @@ export default function EditClientScreen() {
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  useLoad(async () => {
     if (!db || !id) return;
-    void attempt(async () => {
-      const c = await clientDetail(db, id);
-      if (!c) return;
-      const f = formOf(c, currency);
-      setOriginal(f);
-      setForm(f);
-    });
-  }, [db, id, currency, attempt]);
+    const c = await clientDetail(db, id);
+    if (!c) return;
+    const f = formOf(c, currency);
+    setOriginal(f);
+    setForm(f);
+  }, [db, id, currency]);
 
   if (!form || !original) return <Body><Spacer /></Body>;
 

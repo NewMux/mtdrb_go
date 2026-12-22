@@ -111,7 +111,7 @@ export default function DayScreen() {
         <View style={{ paddingHorizontal: space.lg, marginTop: space.lg }}>
           <Button
             label={t('dayEditor.add')} icon="plus" variant="tinted" full
-            onPress={() => { void flush().then(() => router.push({ pathname: '/exercises', params: { program, day: dayId } })); }}
+            onPress={() => { void attempt(async () => { await flush(); router.push({ pathname: '/exercises', params: { program, day: dayId } }); }); }}
           />
         </View>
         <T variant="footnote" tone="label2" align="center" style={{ marginTop: space.md, paddingHorizontal: space.xl }}>

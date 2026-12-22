@@ -1,13 +1,14 @@
 /** One expense: what it was, its receipt, and voiding it if it was a mistake. */
 
 import React, { useCallback, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { describeError } from '@/api/describe';
 import { attachReceipt, expenseById, voidExpense } from '@/features/expenses';
 import { receiptUrl } from '@/features/receipts';
 import { useT } from '@/i18n';
+import { openOutside } from '@/lib/send-message';
 import { DEMO, useApp, useQuery } from '@/state/app';
 import { categoryLabel, instrumentLabel } from '@/ui/business';
 import { Banner, Body, Button, Card, EmptyState, HStack, ListRow, Section, T, Tag, tap } from '@/ui/components';
@@ -47,7 +48,7 @@ export default function ExpenseScreen() {
   };
   const view = () => attempt(async () => {
     const url = await receiptUrl(api, e.receiptMediaId!);
-    if (url) await Linking.openURL(url); else setNote(t('expenses.receiptGone'));
+    if (url) await openOutside(url); else setNote(t('expenses.receiptGone'));
   });
   const voidIt = () => attempt(async () => {
     if (!db) return;

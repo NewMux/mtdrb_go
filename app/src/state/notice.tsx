@@ -10,7 +10,7 @@
  * otherwise looks exactly like a list with nothing in it.
  */
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { describeError } from '@/api/describe';
 import { useT } from '@/i18n';
@@ -83,6 +83,31 @@ export function useAction(): { busy: boolean; run: (work: () => unknown) => Prom
   gate.current ??= oneAtATime(setBusy);
   const run = useCallback((work: () => unknown) => gate.current!(() => attempting(work)), [attempting]);
   return { busy, run };
+}
+
+/**
+ * Reads something once into a form, where `useQuery` would keep overwriting
+ * what is being typed. A read that fails says so with Try Again, because a
+ * form waiting for it has nothing else to show. `gone` answers whether the
+ * screen, or this attempt, has been left behind.
+ */
+export function useLoad(work: (gone: () => boolean) => Promise<unknown>, deps: React.DependencyList): void {
+  const [error, setError] = useState<Error | null>(null);
+  const [tries, setTries] = useState(0);
+  const latest = useRef(work);
+  latest.current = work;
+  useEffect(() => {
+    let left = false;
+    latest.current(() => left).then(
+      () => { if (!left) setError(null); },
+      (cause: unknown) => { if (!left) setError(cause instanceof Error ? cause : new Error(String(cause))); },
+    );
+    return () => { left = true; };
+    // The caller's list decides when it reads again, as with useQuery.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tries, ...deps]);
+  const retry = useCallback(() => setTries((n) => n + 1), []);
+  useReadFailure(useId(), error, retry);
 }
 
 /** Puts a failed read on the screen's notice while it is failing. */

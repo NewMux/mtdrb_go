@@ -85,6 +85,38 @@ describe('every control', () => {
   });
 });
 
+/**
+ * Work started and forgotten: `void save().then(next)` loses the failure, and
+ * the trainer sees a button that did nothing. It goes through useAttempt.
+ */
+function unheard(code: string): string[] {
+  const src = ts.createSourceFile('a.tsx', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const out: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isVoidExpression(node) && ts.isCallExpression(node.expression) && ts.isPropertyAccessExpression(node.expression.expression)) {
+      const { expression: on, name } = node.expression.expression;
+      const lost = (name.text === 'then' && node.expression.arguments.length < 2) || ['Share', 'Linking', 'Clipboard'].includes(on.getText(src));
+      if (lost) out.push(`${src.getLineAndCharacterOfPosition(node.getStart(src)).line + 1}: ${node.getText(src).slice(0, 60)}`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(src);
+  return out;
+}
+
+describe('a press that fails', () => {
+  it('is never started and forgotten', () => {
+    expect(FILES.flatMap(({ file, code }) => unheard(code).map((p) => `${file}:${p}`))).toEqual([]);
+  });
+
+  it('would be caught if it were', () => {
+    expect(unheard('void flush().then(() => go())')).toHaveLength(1);
+    expect(unheard('void Share.share({ message })')).toHaveLength(1);
+    expect(unheard('void attempt(() => Share.share({ message }))')).toEqual([]);
+    expect(unheard('void load().then(show, () => undefined); void load().then(show).catch(log)')).toEqual([]);
+  });
+});
+
 describe('every screen', () => {
   it('gives a header button the same inset, on either side', () => {
     const bare = FILES.flatMap(({ file, code }) => [...code.matchAll(/headerRight: \(\) => \(?\s*<(\w+)/g)]

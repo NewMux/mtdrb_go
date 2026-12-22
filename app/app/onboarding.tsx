@@ -18,7 +18,7 @@
  * hours and payment-details pages main lacked.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,7 +37,7 @@ import { cleanHours, normaliseTime, weekOrder, type Interval } from '@/features/
 import { useT, type TKey } from '@/i18n';
 import { currencyForCountry, deviceCountry, deviceTimeZone } from '@/lib/locale';
 import { DEMO, useApp } from '@/state/app';
-import { useAttempt } from '@/state/notice';
+import { useAttempt, useLoad } from '@/state/notice';
 import {
   Banner, Button, Card, Field, FieldRow, HStack, IconTile, ListRow, ProgressBar, Section, Segmented,
   Spacer, T, ToggleRow, VStack,
@@ -127,65 +127,60 @@ export default function OnboardingScreen() {
 
   // Start from, in order: what was typed last time, the server's settings
   // (when there is signal), the mirrored row, and what the device says.
-  useEffect(() => {
+  useLoad(async (gone) => {
     if (!db) return;
-    let cancelled = false;
-    void attempt(async () => {
-      const saved = await loadDraft<Draft>(db);
-      const local = await practiceSettings(db);
-      const banks = (await paymentMethods(db)).filter((m) => m.kind === 'bank_transfer');
-      const bank = banks.find((m) => m.id === saved.methodId) ?? banks[0];
-      const remote = DEMO ? null : await api.get<Settings>('/v1/settings').catch(() => null);
-      const country = saved.country ?? remote?.country ?? local?.country ?? deviceCountry() ?? null;
-      const weekStart = remote?.week_start ?? local?.week_start ?? defaultWeekStart(country);
-      const name = account?.display_name ?? '';
-      const fresh: Draft = {
-        business: remote?.business_name ?? local?.business_name ?? '',
-        country,
-        currency: remote?.currency ?? local?.currency ?? account?.currency ?? 'USD',
-        timezone: remote?.timezone ?? deviceTimeZone() ?? local?.timezone ?? 'UTC',
-        registered: remote?.vat_registered ?? false,
-        trn: remote?.trn ?? '',
-        rate: percent(remote?.vat_rate_bp ?? defaultVatRate(country ?? '')),
-        inclusive: remote?.prices_include_vat ?? true,
-        hours: (remote?.working_hours && Object.keys(remote.working_hours).length > 0)
-          ? Object.fromEntries(Object.entries(remote.working_hours).map(([d, list]) => [d, list[0] as Interval]))
-          : defaultHours(weekStart),
-        place: t('onboarding.placeDefault'),
-        placeKind: 'studio',
-        offerName: t('onboarding.offerDefault'),
-        offerSessions: '10',
-        offerPrice: '',
-        offerDays: '90',
-        holder: name,
-        bank: '',
-        iban: '',
-        instructions: '',
-        clientName: '',
-        clientPhone: '',
-        clientGoal: '',
-      };
-      if (cancelled) return;
-      setLocked(remote?.currency_locked ?? false);
-      // The bank details saved on this device win over a draft left half way
-      // through: Settings may have changed or removed them since, and the old
-      // answers must not go back over an IBAN that was corrected.
-      setDraftState({
-        ...fresh, ...saved,
-        methodId: bank?.id,
-        methodDetails: bank?.details,
-        ...(bank ? {
-          holder: bank.details?.account_holder ?? '',
-          bank: bank.details?.bank_name ?? '',
-          iban: formatIban(bank.details?.iban ?? ''),
-          instructions: bank.instructions,
-        } : {}),
-      });
-      setStep(await savedStep(db));
+    const saved = await loadDraft<Draft>(db);
+    const local = await practiceSettings(db);
+    const banks = (await paymentMethods(db)).filter((m) => m.kind === 'bank_transfer');
+    const bank = banks.find((m) => m.id === saved.methodId) ?? banks[0];
+    const remote = DEMO ? null : await api.get<Settings>('/v1/settings').catch(() => null);
+    const country = saved.country ?? remote?.country ?? local?.country ?? deviceCountry() ?? null;
+    const weekStart = remote?.week_start ?? local?.week_start ?? defaultWeekStart(country);
+    const name = account?.display_name ?? '';
+    const fresh: Draft = {
+      business: remote?.business_name ?? local?.business_name ?? '',
+      country,
+      currency: remote?.currency ?? local?.currency ?? account?.currency ?? 'USD',
+      timezone: remote?.timezone ?? deviceTimeZone() ?? local?.timezone ?? 'UTC',
+      registered: remote?.vat_registered ?? false,
+      trn: remote?.trn ?? '',
+      rate: percent(remote?.vat_rate_bp ?? defaultVatRate(country ?? '')),
+      inclusive: remote?.prices_include_vat ?? true,
+      hours: (remote?.working_hours && Object.keys(remote.working_hours).length > 0)
+        ? Object.fromEntries(Object.entries(remote.working_hours).map(([d, list]) => [d, list[0] as Interval]))
+        : defaultHours(weekStart),
+      place: t('onboarding.placeDefault'),
+      placeKind: 'studio',
+      offerName: t('onboarding.offerDefault'),
+      offerSessions: '10',
+      offerPrice: '',
+      offerDays: '90',
+      holder: name,
+      bank: '',
+      iban: '',
+      instructions: '',
+      clientName: '',
+      clientPhone: '',
+      clientGoal: '',
+    };
+    if (gone()) return;
+    setLocked(remote?.currency_locked ?? false);
+    // The bank details saved on this device win over a draft left half way
+    // through: Settings may have changed or removed them since, and the old
+    // answers must not go back over an IBAN that was corrected.
+    setDraftState({
+      ...fresh, ...saved,
+      methodId: bank?.id,
+      methodDetails: bank?.details,
+      ...(bank ? {
+        holder: bank.details?.account_holder ?? '',
+        bank: bank.details?.bank_name ?? '',
+        iban: formatIban(bank.details?.iban ?? ''),
+        instructions: bank.instructions,
+      } : {}),
     });
-    return () => { cancelled = true; };
+    setStep(await savedStep(db));
     // Once, on arrival.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [db]);
 
   const set = (patch: Partial<Draft>) => {

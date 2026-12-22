@@ -129,6 +129,13 @@ describe('clients who have gone quiet', () => {
     expect(await inactiveClients(db, 14, NOW)).toMatchObject([{ id: 'c1', days: 15 }]);
   });
 
+  it('compares days, not clocks: an evening session is not later than the next day\'s workout', async () => {
+    // In New York 21:00 on the 1st is already the 2nd in UTC.
+    await session('c1', at(1, 21), 'completed');
+    await workout('w1', 'c1', '2026-12-02');
+    expect(await inactiveClients(db, 14, NOW)).toMatchObject([{ id: 'c1', days: 14, last: '2026-12-02' }]);
+  });
+
   it('leaves out anyone booked, archived, or never seen', async () => {
     await workout('w1', 'c1', '2026-11-01');
     await session('c1', at(20), 'scheduled');

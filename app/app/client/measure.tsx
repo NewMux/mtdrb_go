@@ -6,7 +6,7 @@
  * is replaced rather than edited in place (features/measurements.ts).
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
@@ -16,7 +16,7 @@ import { bodyReadings, correctReading, MAX_SITE_NAME, parseBodyWeight, parseSite
 import { useT } from '@/i18n';
 import { localDay, parseDay } from '@/lib/day';
 import { useApp } from '@/state/app';
-import { useAction, useAttempt } from '@/state/notice';
+import { useAction, useLoad } from '@/state/notice';
 import { Body, Button, FieldRow, Section, Spacer, T, tap } from '@/ui/components';
 import { DateRow } from '@/ui/date-picker';
 import { parseBodyFat, unitLabel } from '@/ui/format';
@@ -35,27 +35,24 @@ export default function MeasureScreen() {
   const [before, setBefore] = useState<{ reading: BodyReading; form: Form } | null>(null);
   const [form, setForm] = useState<Form>({ day: localDay(), weight: '', fat: '', sites: {}, notes: '' });
   const [place, setPlace] = useState('');
-  const attempt = useAttempt();
   const { busy, run } = useAction();
 
-  useEffect(() => {
+  useLoad(async () => {
     if (!db) return;
-    void attempt(async () => {
-      const readings = await bodyReadings(db, client);
-      setPlaces(sitesOf(readings));
-      const reading = readings.find((r) => r.id === entry);
-      if (!reading) return;
-      const filled: Form = {
-        day: reading.measuredOn,
-        weight: valueText('body_weight', reading.weightGrams, units),
-        fat: valueText('body_fat', reading.bodyFatBP, units),
-        sites: Object.fromEntries(Object.entries(reading.circumferences).map(([s, mm]) => [s, valueText('circumference', mm, units)])),
-        notes: reading.notes,
-      };
-      setBefore({ reading, form: filled });
-      setForm(filled);
-    });
-  }, [db, client, entry, units, attempt]);
+    const readings = await bodyReadings(db, client);
+    setPlaces(sitesOf(readings));
+    const reading = readings.find((r) => r.id === entry);
+    if (!reading) return;
+    const filled: Form = {
+      day: reading.measuredOn,
+      weight: valueText('body_weight', reading.weightGrams, units),
+      fat: valueText('body_fat', reading.bodyFatBP, units),
+      sites: Object.fromEntries(Object.entries(reading.circumferences).map(([s, mm]) => [s, valueText('circumference', mm, units)])),
+      notes: reading.notes,
+    };
+    setBefore({ reading, form: filled });
+    setForm(filled);
+  }, [db, client, entry, units]);
 
   if (!places) return <Body><Spacer /></Body>;
 

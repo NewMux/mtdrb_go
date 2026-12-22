@@ -12,7 +12,7 @@
  * and closing it halfway loses nothing that was already confirmed.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
@@ -26,7 +26,7 @@ import {
 import { clientDetail, emailInUse } from '@/features/queries';
 import { useT, type TKey } from '@/i18n';
 import { useApp } from '@/state/app';
-import { useAttempt } from '@/state/notice';
+import { useLoad } from '@/state/notice';
 import {
   Banner, Body, Button, FieldRow, HStack, IconTile, ListRow, ProgressBar, Section, Spacer, T,
 } from '@/ui/components';
@@ -75,38 +75,33 @@ export default function IntakeScreen() {
     waiverId: null, title: t('intake.waiver.defaultTitle'), body: t('intake.waiver.defaultBody'),
     version: null, agreed: false, signedName: '', strokes: [],
   });
-  const attempt = useAttempt();
   const [weight, setWeight] = useState('');
   const [bodyFat, setBodyFat] = useState('');
   const [sites, setSites] = useState<Record<(typeof SITES)[number], string>>({ waist: '', hips: '', chest: '', arm: '', thigh: '' });
 
   // Resuming: start from what is on file, so Continue on an unchanged
   // contact page writes nothing.
-  useEffect(() => {
+  useLoad(async () => {
     if (!db || !params.client) return;
-    void attempt(async () => {
-      const c = await clientDetail(db, params.client!);
-      if (!c) return;
-      const loaded: Contact = {
-        fullName: c.fullName, phone: c.phone ?? '', email: c.email ?? '',
-        birth: birthInput(c.dateOfBirth),
-        emergencyName: c.emergencyContactName ?? '', emergencyPhone: c.emergencyContactPhone ?? '',
-      };
-      setContact(loaded);
-      setSavedContact(loaded);
-      setWaiver((w) => ({ ...w, signedName: w.signedName || c.fullName }));
-      setHasGoal((await listGoals(db, params.client!)).some((g) => g.status === 'active'));
-    });
-  }, [db, params.client, attempt]);
+    const c = await clientDetail(db, params.client!);
+    if (!c) return;
+    const loaded: Contact = {
+      fullName: c.fullName, phone: c.phone ?? '', email: c.email ?? '',
+      birth: birthInput(c.dateOfBirth),
+      emergencyName: c.emergencyContactName ?? '', emergencyPhone: c.emergencyContactPhone ?? '',
+    };
+    setContact(loaded);
+    setSavedContact(loaded);
+    setWaiver((w) => ({ ...w, signedName: w.signedName || c.fullName }));
+    setHasGoal((await listGoals(db, params.client!)).some((g) => g.status === 'active'));
+  }, [db, params.client]);
 
   // The practice's waiver, when it has one: the client signs that text.
-  useEffect(() => {
+  useLoad(async () => {
     if (!db) return;
-    void attempt(async () => {
-      const w = await activeWaiver(db);
-      if (w) setWaiver((d) => ({ ...d, waiverId: w.id, title: w.title, body: w.body, version: w.version }));
-    });
-  }, [db, attempt]);
+    const w = await activeWaiver(db);
+    if (w) setWaiver((d) => ({ ...d, waiverId: w.id, title: w.title, body: w.body, version: w.version }));
+  }, [db]);
 
   const index = INTAKE_STEPS.indexOf(step);
   const total = INTAKE_STEPS.length;

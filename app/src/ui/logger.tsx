@@ -77,7 +77,7 @@ export function SetRow({ set, position, units, open, onEdit, onToggle }: {
         accessibilityLabel={t('logger.setDoneA11y', { set: name })}
         onPress={onToggle} style={s.tickArea}
       >
-        <View style={[s.tick, { backgroundColor: done ? c.green : c.fill2 }]}>
+        <View style={[s.tick, { backgroundColor: done ? c.solid.green : c.fill2 }]}>
           <Icon name="check" size={16} color={done ? '#FFF' : c.label3} />
         </View>
       </Pressable>

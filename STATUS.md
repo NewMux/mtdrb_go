@@ -43,7 +43,7 @@ leaves:
 | | |
 |---|---|
 | Server tests | 366 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 493 offline (all of them again in New York and Dubai), plus 15 against a live server |
+| Client tests | 496 offline (all of them again in New York and Dubai), plus 15 against a live server |
 | Production Go | ~29,100 lines |
 | Test Go | ~16,900 lines |
 | Migrations | 26, each verified to roll back and reapply |

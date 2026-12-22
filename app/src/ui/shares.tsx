@@ -13,6 +13,7 @@ import type { Units } from '@/features/goals';
 import { useT } from '@/i18n';
 import { shipped } from '@/i18n/library';
 import { DEMO, useApp } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { Banner, Button, ListRow, Section, tap } from './components';
 import { load } from './format';
 import { ActionSheet } from './sheet';
@@ -41,6 +42,7 @@ export function ShareActions({
   const i18n = useT();
   const { t } = i18n;
   const router = useRouter();
+  const attempt = useAttempt();
   const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -99,7 +101,7 @@ export function ShareActions({
           {
             label: t('shares.more'), icon: 'share',
             // After this sheet has gone: iOS will not present one over another.
-            onPress: () => { const o = outgoing; if (o) setTimeout(() => { void Share.share({ message: o.text }); }, 300); },
+            onPress: () => { const o = outgoing; if (o) setTimeout(() => { void attempt(() => Share.share({ message: o.text })); }, 300); },
           },
         ]}
       />

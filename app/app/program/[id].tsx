@@ -89,6 +89,9 @@ function Builder({ id, fresh }: { id: string; fresh: boolean }) {
 
   const removeBlock = (blockId: string) => update((d) => ({ ...d, blocks: d.blocks.filter((b) => b.id !== blockId) }));
 
+  /** Saves what is waiting, then opens the next screen, which reads it back. */
+  const saveThen = (next: () => void) => { void attempt(async () => { await flush(); next(); }); };
+
   const duplicate = () => attempt(async () => {
     if (!db) return;
     await flush();
@@ -178,7 +181,7 @@ function Builder({ id, fresh }: { id: string; fresh: boolean }) {
                     ? day.prescriptions.map((p) => shipped(p.exercise_name ?? '')).join(t('common.listSeparator'))
                     : t('programs.noExercises')}
                   value={day.prescriptions.length ? String(day.prescriptions.length) : undefined}
-                  onPress={() => { void flush().then(() => router.push({ pathname: '/program/day', params: { program: id, day: day.id } })); }}
+                  onPress={() => { saveThen(() => router.push({ pathname: '/program/day', params: { program: id, day: day.id } })); }}
                 />
               ))}
               <ListRow icon="plus" hue="tint" title={t('programs.addDay')} titleTone="tint" accessory="none" onPress={() => addDay(block.id)} />
@@ -195,10 +198,10 @@ function Builder({ id, fresh }: { id: string; fresh: boolean }) {
           <Button label={t('programs.addBlock')} icon="layers" variant="gray" full onPress={addBlock} />
         </View>
 
-        <Section title={t('programs.clients')} action={t('programs.assign')} onAction={() => { void flush().then(() => router.push({ pathname: '/program/assign', params: { program: id } })); }}>
+        <Section title={t('programs.clients')} action={t('programs.assign')} onAction={() => { saveThen(() => router.push({ pathname: '/program/assign', params: { program: id } })); }}>
           {(clients.data ?? []).length === 0 ? (
             <ListRow first icon="personAdd" hue="green" title={t('programs.assignTo')} titleTone="tint" accessory="none"
-              onPress={() => { void flush().then(() => router.push({ pathname: '/program/assign', params: { program: id } })); }} />
+              onPress={() => { saveThen(() => router.push({ pathname: '/program/assign', params: { program: id } })); }} />
           ) : (clients.data ?? []).map((cl, i) => (
             <ListRow key={cl.id} first={i === 0} leading={<Avatar name={cl.fullName} size={32} />} title={cl.fullName}
               subtitle={t('programs.since', { date: dateText(parseDay(cl.startsOn), { day: 'numeric', month: 'short' }) })}

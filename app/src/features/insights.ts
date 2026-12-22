@@ -164,12 +164,12 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
  * are the day they were for the trainer.
  */
 export async function inactiveClients(db: Database, days: number, now = new Date()) {
-  const rows = await db.select<{ id: string; fullName: string; last: string | null }>(
+  const rows = await db.select<{ id: string; fullName: string; seen: string | null; trained: string | null }>(
     `SELECT c.id, c.full_name AS fullName,
-            max(coalesce((SELECT max(s.starts_at) FROM session_attendees sa JOIN sessions s ON s.id = sa.session_id
-                           WHERE sa.client_id = c.id AND sa.status = 'completed'), ''),
-                coalesce((SELECT max(w.performed_on) FROM workout_sessions w
-                           WHERE w.client_id = c.id AND w.deleted_at IS NULL), '')) AS last
+            (SELECT max(s.starts_at) FROM session_attendees sa JOIN sessions s ON s.id = sa.session_id
+              WHERE sa.client_id = c.id AND sa.status = 'completed') AS seen,
+            (SELECT max(w.performed_on) FROM workout_sessions w
+              WHERE w.client_id = c.id AND w.deleted_at IS NULL) AS trained
        FROM clients c
       WHERE c.deleted_at IS NULL AND c.status = 'active'
         AND NOT EXISTS (SELECT 1 FROM session_attendees sa JOIN sessions s ON s.id = sa.session_id
@@ -177,8 +177,13 @@ export async function inactiveClients(db: Database, days: number, now = new Date
     [now.toISOString()],
   );
   return rows
+    // Compared as days, not in SQL as text: an evening session in New York is
+    // already tomorrow in UTC, and would beat a workout done the day after it.
+    .map(({ id, fullName, seen, trained }) => ({
+      id, fullName, last: [seen, trained].flatMap((x) => (x ? [localDay(parseDay(x))] : [])).sort().pop() ?? '',
+    }))
     .filter((r) => r.last)
-    .map((r) => ({ ...r, days: -daysUntil(localDay(parseDay(r.last!)), now) }))
+    .map((r) => ({ ...r, days: -daysUntil(r.last, now) }))
     .filter((r) => r.days >= days)
     .sort((a, b) => b.days - a.days);
 }

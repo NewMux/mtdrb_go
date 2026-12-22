@@ -8,7 +8,7 @@
  * it go.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View } from 'react-native';
 
 import * as outbox from '@/sync/outbox';
@@ -21,7 +21,7 @@ import { discardPhoto, failedPhotos, retryPhoto, type FailedPhoto } from '@/feat
 import { useT, type I18n } from '@/i18n';
 import { photoFiles } from '@/lib/photo-files';
 import { DEMO, useApp } from '@/state/app';
-import { useAttempt } from '@/state/notice';
+import { useAttempt, useLoad } from '@/state/notice';
 import {
   Banner, Body, Button, Card, EmptyState, HStack, IconBubble, Section, T, VStack,
 } from '@/ui/components';
@@ -44,7 +44,7 @@ export default function SyncScreen() {
     setPhotos(await failedPhotos(db));
   }, [db]);
 
-  useEffect(() => { void attempt(load); }, [attempt, load, sync.pending, sync.failed]);
+  useLoad(load, [load, sync.pending, sync.failed]);
 
   const retry = (entry: OutboxEntry) => attempt(async () => {
     if (!db) return;
