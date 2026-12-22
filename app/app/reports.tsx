@@ -43,11 +43,14 @@ function periodName(unit: PeriodUnit, period: Period, { t, date }: I18n): string
 /** The report for a period: from the server, or from the demo's own rows. */
 function useReport(period: Period) {
   const { api, db, revision } = useApp();
-  const [report, setReport] = useState<Report | null>(null);
+  const [answer, setAnswer] = useState<{ of: string; report: Report } | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const { from, to } = period;
+  // Kept with the period it answers: while the next one loads, the last one's
+  // figures under the new name would be wrong.
+  const report = answer?.of === `${from}/${to}` ? answer.report : null;
 
   useEffect(() => {
     if (!db) return;
@@ -55,9 +58,8 @@ function useReport(period: Period) {
     setLoading(true);
     const wanted = { from, to, current: false };
     (DEMO ? reportFromDevice(db, wanted) : fetchReport(api, wanted))
-      .then((r) => { if (!cancelled) { setReport(r); setFailure(null); } })
-      // The last period's figures under this period's name would be wrong.
-      .catch((cause: unknown) => { if (!cancelled) { setReport(null); setFailure(cause); } })
+      .then((r) => { if (!cancelled) { setAnswer({ of: `${from}/${to}`, report: r }); setFailure(null); } })
+      .catch((cause: unknown) => { if (!cancelled) { setAnswer(null); setFailure(cause); } })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [api, db, from, to, attempt, revision]);
@@ -92,7 +94,7 @@ export default function ReportsScreen() {
       </View>
 
       {report ? <Figures report={report} />
-        : loading ? <ActivityIndicator color={c.label2} style={{ marginTop: space.xxl }} />
+        : loading || !failure ? <ActivityIndicator color={c.label2} style={{ marginTop: space.xxl }} />
         : failure instanceof NetworkError
           ? <EmptyState icon="offline" hue="gray" title={t('reports.offlineTitle')} message={t('reports.offline')} action={t('common.retry')} onAction={reload} />
           : <EmptyState icon="warning" hue="orange" title={t('reports.failed')} message={describeError(failure, i18n)} action={t('common.retry')} onAction={reload} />}

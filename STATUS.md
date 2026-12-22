@@ -42,8 +42,8 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 342 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 329 offline (the day tests in two time zones), plus 13 against a live server |
+| Server tests | 343 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 330 offline (the day tests in two time zones), plus 13 against a live server |
 | Production Go | ~26,400 lines |
 | Test Go | ~15,600 lines |
 | Migrations | 23, each verified to roll back and reapply |
@@ -100,6 +100,8 @@ price list.
   Due date and expiry can be changed; "Paid now" queues a payment once the
   invoice exists. Offers sold by time (monthly, online coaching) are listed but
   not sold in the app yet: an invoice line there needs a period, not credits.
+  A price quoted "plus VAT" is charged with the tax added when the practice is
+  registered; the invoice still shows one figure, not a VAT line.
 
 The demo works its reports out from its own rows, so they agree with the rest
 of the demo. It has no ledger, so it shows no balance check and makes no files.

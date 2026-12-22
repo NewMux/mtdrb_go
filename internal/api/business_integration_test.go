@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/csv"
 	"net/http"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/media"
 	"github.com/NewMux/mtdrb_go/internal/platform/clock"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/testsupport"
 )
 
 // oneAMInDubai is 01:00 on 1 June in Dubai and still 31 May in UTC: the hour
@@ -288,6 +290,27 @@ func TestExportsAgreeWithTheReports(t *testing.T) {
 	if len(sessions) != 1 || sessions[0]["date"] != "2026-05-10" || sessions[0]["start_time"] != "09:00" ||
 		sessions[0]["attendance"] != "completed" || sessions[0]["credits_used"] != "1" {
 		t.Errorf("sessions are not in the practice's own time: %v", sessions)
+	}
+}
+
+// Voiding is a moment, and the file names the day it was where the practice is.
+func TestAVoidInvoiceIsExportedOnThePracticesDay(t *testing.T) {
+	b := newBooks(t)
+	draft := b.must(http.StatusCreated, http.MethodPost, "/v1/invoices", b.token, map[string]any{
+		"client_id": b.clientID,
+		"lines":     []map[string]any{{"kind": "service", "description": "Plan", "quantity": 1, "unit_price_minor": 700}},
+	})
+	path := "/v1/invoices/" + draft["id"].(string)
+	b.must(http.StatusOK, http.MethodPost, path+"/issue", b.token, map[string]any{"issue_date": "2026-05-20"})
+	b.must(http.StatusOK, http.MethodPost, path+"/void", b.token, map[string]any{"reason": "wrong client"})
+	if _, err := testsupport.OpenOwner(t).Raw().Exec(context.Background(),
+		`UPDATE invoices SET voided_at = $2 WHERE id = $1`, draft["id"], oneAMInDubai); err != nil {
+		t.Fatal(err)
+	}
+
+	_, rows := b.export("invoices.csv?from=2026-05-01&to=2026-05-31")
+	if len(rows) != 1 || rows[0]["status"] != "void" || rows[0]["voided_on"] != "2026-06-01" || rows[0]["balance"] != "0.00" {
+		t.Errorf("invoices = %v, want one void on 1 June in Dubai, owing nothing", rows)
 	}
 }
 

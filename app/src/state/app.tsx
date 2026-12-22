@@ -21,6 +21,7 @@ import { getMeta, setMeta, type Database } from '@/db/types';
 import { forgetWhenQuiet } from '@/db/forget';
 import { adoptDevice, checkNewPractice, claimDevice } from '@/db/owner';
 import { deviceTimeZone } from '@/lib/locale';
+import { clearSharedFiles } from '@/lib/share-file';
 import { isWeb, secureTokens } from '@/auth/tokens';
 import { synchronise, type SyncReport } from '@/sync/engine';
 import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
@@ -401,6 +402,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!db) return;
     signedIn.current = false;
     await forgetWhenQuiet(db, inFlight.current, () => signedIn.current);
+    // Exported files too. A file the system will not let go of must not stop
+    // the sign-out.
+    try { clearSharedFiles(); } catch { /* the system empties the cache */ }
     setAccount(null);
     setSync({ running: false, offline: false, lastSyncAt: null, pending: 0, failed: 0, error: null });
     touch();

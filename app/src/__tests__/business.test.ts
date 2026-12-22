@@ -9,7 +9,7 @@ import { migrate } from '@/db/migrate';
 import { seedDemo } from '@/demo/seed';
 import { recordPayment, reversePayment } from '@/features/actions';
 import { inFilter, invoiceDetail, isOverdue, listInvoices, saleKeeper, waitingPayments } from '@/features/billing';
-import { archiveOffer, listOffers, saveOffer, sellable } from '@/features/catalog';
+import { archiveOffer, chargedMinor, listOffers, saveOffer, sellable } from '@/features/catalog';
 import {
   addCategory, attachReceipt, dropRefused, expenseById, expenseCategories, listExpenses, recordExpense, spentByCategory, voidExpense,
 } from '@/features/expenses';
@@ -217,6 +217,14 @@ describe('the price list', () => {
     await archiveOffer(db, api, 'o1', true);
     expect(await listOffers(db)).toEqual([]);
     expect(await listOffers(db, true)).toHaveLength(1);
+  });
+
+  it('adds the tax to a price quoted without it, for a practice that charges it', () => {
+    const registered = { vatRegistered: true, vatRateBp: 1_000 };
+    expect(chargedMinor({ priceMinor: 35_005, priceIncludesVat: false }, registered)).toBe(38_506);
+    expect(chargedMinor({ priceMinor: 35_005, priceIncludesVat: true }, registered)).toBe(35_005);
+    expect(chargedMinor({ priceMinor: 35_005, priceIncludesVat: false }, { vatRegistered: false, vatRateBp: 1_000 })).toBe(35_005);
+    expect(chargedMinor({ priceMinor: 35_005, priceIncludesVat: false }, null)).toBe(35_005);
   });
 
   it('works on the device alone in the demo, and sells only packs of sessions', async () => {

@@ -74,7 +74,7 @@ func journal(ctx context.Context, tx pgx.Tx, _ reports.Practice, p reports.Perio
 // invoices is every invoice issued in the period, void ones included: a gap
 // in the numbering is the first thing a tax inspector asks about. A draft has
 // no number and is not a document yet.
-func invoices(ctx context.Context, tx pgx.Tx, _ reports.Practice, p reports.Period) ([]byte, error) {
+func invoices(ctx context.Context, tx pgx.Tx, practice reports.Practice, p reports.Period) ([]byte, error) {
 	s := newSheet("number", "client", "issue_date", "due_date", "status", "currency",
 		"total", "paid", "balance", "total_minor", "paid_minor", "balance_minor", "voided_on")
 	return collect(ctx, tx, "invoices", s, `
@@ -94,6 +94,10 @@ func invoices(ctx context.Context, tx pgx.Tx, _ reports.Practice, p reports.Peri
 			var total, paid int64
 			if err := rows.Scan(&number, &client, &issued, &due, &status, &currency, &total, &paid, &voided); err != nil {
 				return err
+			}
+			// A moment, not a date: the day it was in the practice's own zone.
+			if voided != nil {
+				*voided = voided.In(practice.Location)
 			}
 			balance := total - paid
 			if status == "void" {

@@ -119,10 +119,13 @@ export default function InvoiceScreen() {
           )}
         </Section>
 
-        {open ? (
+        {/* A paid invoice is still sent: it is the client's receipt. */}
+        {open || inv.status === 'settled' ? (
           <View style={{ paddingHorizontal: space.lg, marginTop: space.xl, gap: space.md }}>
-            <Button label={t('invoices.record')} icon="money" variant="filled" full
-              onPress={() => router.push({ pathname: '/payment', params: { invoice: inv.id } })} />
+            {open ? (
+              <Button label={t('invoices.record')} icon="money" variant="filled" full
+                onPress={() => router.push({ pathname: '/payment', params: { invoice: inv.id } })} />
+            ) : null}
             <Button label={t('invoices.share')} icon="share" variant="tinted" full busy={busy === 'share'} onPress={() => { void share(); }} />
             {note?.from === 'share' ? <Banner tone="orange" message={note.message} /> : null}
             <T variant="footnote" tone="label2" align="center">{t('invoices.shareHint')}</T>

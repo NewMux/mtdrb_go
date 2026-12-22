@@ -84,6 +84,18 @@ export function expiryFor(offer: Pick<LocalOffer, 'validityDays'>, soldOn: Date 
   return localDay(addLocalDays(soldOn, offer.validityDays));
 }
 
+/**
+ * What a client is charged for an offer. One quoted "plus VAT" by a practice
+ * registered for it has the tax put on here: an invoice carries one figure,
+ * so leaving it off would have the trainer pay it out of their own pocket.
+ */
+export function chargedMinor(
+  offer: Pick<LocalOffer, 'priceMinor' | 'priceIncludesVat'>, practice: { vatRegistered: boolean; vatRateBp: number } | null,
+): number {
+  if (offer.priceIncludesVat || !practice?.vatRegistered) return offer.priceMinor;
+  return offer.priceMinor + Math.round((offer.priceMinor * practice.vatRateBp) / 10_000);
+}
+
 /** What the sell screen can sell: a number of sessions, held until trained. */
 export function sellable(offers: readonly LocalOffer[]): LocalOffer[] {
   return offers.filter((o) => !o.archived && (o.credits ?? 0) > 0);

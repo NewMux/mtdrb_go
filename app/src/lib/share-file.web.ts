@@ -2,6 +2,9 @@
 
 import { withBom } from './bom';
 
+/** Nothing to clear: a browser keeps its downloads itself. */
+export function clearSharedFiles(): void {}
+
 export async function shareTextFile(name: string, text: string, mimeType = 'text/csv'): Promise<void> {
   const url = URL.createObjectURL(new Blob([withBom(text)], { type: `${mimeType};charset=utf-8` }));
   const link = document.createElement('a');

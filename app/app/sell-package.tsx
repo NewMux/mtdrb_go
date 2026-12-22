@@ -23,7 +23,7 @@ import { describeError } from '@/api/describe';
 import type { Invoice, PaymentInstrument, ShareLink } from '@/api/types';
 import { recordPayment } from '@/features/actions';
 import { saleKeeper, sellPackage } from '@/features/billing';
-import { expiryFor, listOffers, sellable, type LocalOffer } from '@/features/catalog';
+import { chargedMinor, expiryFor, listOffers, sellable, type LocalOffer } from '@/features/catalog';
 import { markInvoiceShared } from '@/features/onboarding';
 import { paymentMethods, practiceProfile } from '@/features/settings';
 import { useT } from '@/i18n';
@@ -52,7 +52,9 @@ export default function SellPackageScreen() {
   const practice = useQuery((d) => practiceProfile(d), []);
   // The form's defaults come from both, so it waits the instant they take.
   if (!offers || (!practice.data && practice.loading)) return <Body><View /></Body>;
-  return <SellForm offers={sellable(offers)} dueDays={practice.data?.invoiceDueDays ?? null} />;
+  // Priced as the client will be charged, tax included.
+  const priced = sellable(offers).map((o) => ({ ...o, priceMinor: chargedMinor(o, practice.data) }));
+  return <SellForm offers={priced} dueDays={practice.data?.invoiceDueDays ?? null} />;
 }
 
 function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number | null }) {
@@ -62,10 +64,14 @@ function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number |
   const i18n = useT();
   const { t } = i18n;
   const owner = useIsOwner();
+  const practice = useQuery((d) => practiceProfile(d), []).data;
   const methods = useQuery((d) => paymentMethods(d), []).data;
   const currency = account?.currency ?? 'EUR';
 
-  const [offer, setOffer] = useState<LocalOffer | null>(null);
+  // By id, not by copy: the price can be changed from the price list while
+  // this form waits underneath, and the old one must not be what is sold.
+  const [offerId, setOfferId] = useState<string | null>(null);
+  const offer = offers.find((o) => o.id === offerId) ?? null;
   const [custom, setCustom] = useState(offers.length === 0);
   const [description, setDescription] = useState(() => t('sell.packName', { count: 10 }));
   const [credits, setCredits] = useState('10');
@@ -86,7 +92,7 @@ function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number |
   const ready = chosen && total !== null && creditCount !== null && creditCount >= 1 && (offer !== null || description.trim() !== '');
 
   const choose = (o: LocalOffer) => {
-    setOffer(o);
+    setOfferId(o.id);
     setCustom(false);
     setExpiresOn(expiryFor(o));
   };
@@ -208,11 +214,12 @@ function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number |
               subtitle={[
                 t('packages.sessions', { count: o.credits ?? 0 }),
                 o.validityDays ? t('packages.validFor', { count: o.validityDays }) : null, o.sessionTypeName,
+                o.priceIncludesVat ? null : practice?.vatRegistered ? t('packages.inclVat') : null,
               ].filter(Boolean).join(' · ')}
               accessory={offer?.id === o.id ? 'check' : 'none'} onPress={() => choose(o)} />
           ))}
           <ListRow title={t('sell.custom')} accessory={custom ? 'check' : 'none'}
-            onPress={() => { setOffer(null); setCustom(true); setExpiresOn(null); }} />
+            onPress={() => { setOfferId(null); setCustom(true); setExpiresOn(null); }} />
         </Section>
       ) : null}
 
