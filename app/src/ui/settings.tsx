@@ -10,7 +10,9 @@ import { useRouter } from 'expo-router';
 import type { SettingsPatch } from '@/api/account';
 import { describeError } from '@/api/describe';
 import { COUNTRIES } from '@/features/onboarding';
-import { DEFAULT_LOW_BALANCE, lowBalanceThreshold, practiceProfile, saveSettings, type PracticeProfile } from '@/features/settings';
+import {
+  DEFAULT_INACTIVE_DAYS, DEFAULT_LOW_BALANCE, inactiveAfterDays, lowBalanceThreshold, practiceProfile, saveSettings, type PracticeProfile,
+} from '@/features/settings';
 import { useT, type I18n, type TKey } from '@/i18n';
 import { DEMO, useApp, useQuery } from '@/state/app';
 import { Banner, Body, Button, EmptyState, tap } from './components';
@@ -25,6 +27,11 @@ export function useIsOwner(): boolean {
 /** Credits left at which this practice calls a client low (Settings → Policies). */
 export function useLowBalance(): number {
   return useQuery((db) => lowBalanceThreshold(db), []).data ?? DEFAULT_LOW_BALANCE;
+}
+
+/** Days without training after which this practice calls a client inactive (Settings → Policies). */
+export function useInactiveAfter(): number {
+  return useQuery((db) => inactiveAfterDays(db), []).data ?? DEFAULT_INACTIVE_DAYS;
 }
 
 /**

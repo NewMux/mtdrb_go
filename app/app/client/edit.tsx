@@ -30,11 +30,12 @@ import { space } from '@/ui/theme';
 
 type Status = NonNullable<ClientPatch['status']>;
 type Overdraft = 'default' | 'allow' | 'deny';
+type Reads = 'default' | 'en' | 'ar';
 
 interface Form {
   fullName: string; phone: string; email: string; birth: string;
   emergencyName: string; emergencyPhone: string;
-  status: Status; rate: string; overdraft: Overdraft;
+  status: Status; rate: string; overdraft: Overdraft; language: Reads;
 }
 
 function formOf(c: ClientDetail, currency: string): Form {
@@ -45,6 +46,7 @@ function formOf(c: ClientDetail, currency: string): Form {
     status: (['lead', 'active', 'paused', 'archived'].includes(c.status) ? c.status : 'active') as Status,
     rate: c.defaultRateMinor === null ? '' : moneyInput(c.defaultRateMinor, currency),
     overdraft: c.allowOverdraft === null ? 'default' : c.allowOverdraft ? 'allow' : 'deny',
+    language: c.language ?? 'default',
   };
 }
 
@@ -92,6 +94,7 @@ export default function EditClientScreen() {
     if (changed('status')) p.status = f.status;
     if (changed('rate')) p.defaultRateMinor = rate ?? null;
     if (changed('overdraft')) p.allowOverdraft = f.overdraft === 'default' ? null : f.overdraft === 'allow';
+    if (changed('language')) p.language = f.language === 'default' ? null : f.language;
     return p;
   };
 
@@ -125,6 +128,8 @@ export default function EditClientScreen() {
   const statuses = (['active', 'paused', 'lead', 'archived'] as const).map((value) => ({ value, label: t(`editClient.statuses.${value}`) }));
   const overdrafts = (['default', 'allow', 'deny'] as const).map((value) => ({ value, label: t(`editClient.overdraftOptions.${value}`) }));
 
+  const languages = (['default', 'en', 'ar'] as const).map((value) => ({ value, label: t(`editClient.languages.${value}`) }));
+
   return (
     <Body keyboard>
       <Section title={t('editClient.details')}>
@@ -139,6 +144,10 @@ export default function EditClientScreen() {
       <Section title={t('intake.contact.emergency')} footer={t('intake.contact.emergencyFooter')}>
         <FieldRow first label={t('intake.contact.emergencyName')} value={form.emergencyName} onChangeText={(emergencyName) => set({ emergencyName })} autoCapitalize="words" />
         <FieldRow label={t('intake.contact.emergencyPhone')} value={form.emergencyPhone} onChangeText={(emergencyPhone) => set({ emergencyPhone })} keyboardType="phone-pad" figures />
+      </Section>
+
+      <Section title={t('editClient.language')} plain footer={t('editClient.languageFooter')}>
+        <Segmented options={languages} value={form.language} onChange={(language) => set({ language })} />
       </Section>
 
       <Section title={t('editClient.status')} plain footer={t('editClient.statusFooter')}>

@@ -24,6 +24,7 @@ import { bodyReadings, deleteReading, siteSeries, type BodyReading } from '@/fea
 import { buildMessage, MESSAGE_KINDS, type MessageKind } from '@/features/messages';
 import { openOutside, sendMessage } from '@/lib/send-message';
 import { clientPhotos } from '@/features/photos';
+import { listRecurring } from '@/features/recurring';
 import { nextSession } from '@/features/programs';
 import {
   clientDetail, clientPackages, clientPayments, outstandingInvoices, recentWorkouts,
@@ -37,6 +38,7 @@ import {
 } from '@/features/notes';
 import { daysUntil, i18nFor, ltr, useT, type I18n, type Locale, type TKey } from '@/i18n';
 import { shipped } from '@/i18n/library';
+import { localDay } from '@/lib/day';
 import { useApp, useQuery } from '@/state/app';
 import { useAttempt } from '@/state/notice';
 import { LineChart, Ring, Sparkline } from '@/ui/charts';
@@ -47,6 +49,7 @@ import {
 import { GoalCard } from '@/ui/goals';
 import { SiteCharts } from '@/ui/measurements';
 import { InjuryFlags, NoteBody, TagChips, severityHue, useInjuryLine } from '@/ui/notes';
+import { RecurringRow } from '@/ui/recurring';
 import { Icon, type IconName } from '@/ui/icon';
 import { ActionSheet } from '@/ui/sheet';
 import {
@@ -69,8 +72,8 @@ export default function ClientScreen() {
   const [messaging, setMessaging] = useState<'pick' | 'whatsapp' | 'sms' | null>(null);
   const { t, locale, number } = useT();
   const { fontScale } = useWindowDimensions();
-  /** What the messages are written in: the client's language, which starts out as the app's. */
-  const [writing, setWriting] = useState<Locale>(locale);
+  /** A language picked for the messages here, over the one the client reads. */
+  const [chosen, setWriting] = useState<Locale | null>(null);
   const [goalMenu, setGoalMenu] = useState<GoalWithProgress | null>(null);
   const [celebrating, setCelebrating] = useState<GoalWithProgress | null>(null);
   const [deleting, setDeleting] = useState<GoalWithProgress | null>(null);
@@ -99,6 +102,7 @@ export default function ClientScreen() {
   useFocusEffect(useCallback(() => { reload(); }, [reload]));
 
   const profile = client.data;
+  const writing = chosen ?? profile?.reads ?? locale;
   const currency = account?.currency ?? 'EUR';
 
   const train = () => attempt(async () => {
@@ -146,6 +150,7 @@ export default function ClientScreen() {
     creditsRemaining: profile.creditsRemaining,
     nextSession: upcoming.data?.[0] ? upcoming.data[0].startsAt : null,
     owed: owed > 0 ? { minor: owed, currency } : null,
+    nextExpiry: profile.nextExpiry && profile.nextExpiry >= localDay() ? profile.nextExpiry : null,
   };
 
   // The stand-in for a trainer with no name on file is a word of the message,
@@ -457,7 +462,7 @@ export default function ClientScreen() {
         message={t('clientProfile.chooseMessageBody')}
         onClose={() => setMessaging(null)}
         actions={[
-          ...MESSAGE_KINDS.filter((kind) => kind !== 'goal' || messageCtx.goalTitle).map((kind) => {
+          ...MESSAGE_KINDS.filter((kind) => (kind !== 'goal' || messageCtx.goalTitle) && (kind !== 'expiring' || messageCtx.nextExpiry)).map((kind) => {
             const text = write(kind);
             const channel = messaging === 'sms' ? 'sms' : 'whatsapp';
             return { label: t(`messages.labels.${kind}`), detail: text, onPress: () => { void send(channel, text); } };
@@ -896,6 +901,10 @@ function BillingTab({ clientId, currency, onSell, onPay }: { clientId: string; c
     void syncNow();
   });
 
+  const repeating = useQuery((d) => listRecurring(d, clientId), [clientId]);
+  useFocusEffect(useCallback(() => { repeating.reload(); }, [repeating.reload]));
+  const router = useRouter();
+
   return (
     <>
       <Section title={t('clientProfile.packages')} action={t('clientProfile.sell')} onAction={onSell}>
@@ -934,6 +943,12 @@ function BillingTab({ clientId, currency, onSell, onPay }: { clientId: string; c
             onPress={() => onPay(inv.id)}
           />
         ))}
+      </Section>
+
+      <Section title={t('recurring.row')}>
+        {(repeating.data ?? []).map((r, i) => <RecurringRow key={r.id} item={r} first={i === 0} named={false} />)}
+        <ListRow first={(repeating.data ?? []).length === 0} icon="plus" title={t('recurring.addFor')}
+          onPress={() => router.push({ pathname: '/recurring/edit', params: { client: clientId } })} />
       </Section>
 
       <Section title={t('clientProfile.payments')}>

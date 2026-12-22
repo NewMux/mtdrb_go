@@ -401,7 +401,7 @@ export function IconBubble({ icon, hue = 'tint', size = 36 }: { icon: IconName; 
  */
 export function ListRow({
   title, subtitle, value, valueTone = 'label2', icon, hue, leading, trailing, action, accessory,
-  onPress, first, destructive, titleTone, lines = 2, accessibilityLabel, accessibilityHint,
+  onPress, first, destructive, titleTone, lines = 2, subtitleLines = 2, accessibilityLabel, accessibilityHint,
 }: {
   title: string;
   subtitle?: string;
@@ -424,6 +424,7 @@ export function ListRow({
   destructive?: boolean;
   titleTone?: Tone;
   lines?: number;
+  subtitleLines?: number;
   /** Instead of the row's own words, which are read out in order without it. */
   accessibilityLabel?: string;
   /** What pressing it does, where the words alone do not say. */
@@ -441,7 +442,7 @@ export function ListRow({
       <View style={[s.main, !first && s.separator, !first && { marginStart: 0 }]}>
         <View style={{ flex: 1, paddingVertical: 10 }}>
           <T variant="body" tone={destructive ? 'red' : titleTone ?? 'label'} lines={lines}>{title}</T>
-          {subtitle ? <T variant="subhead" tone="label2" lines={2}>{subtitle}</T> : null}
+          {subtitle ? <T variant="subhead" tone="label2" lines={subtitleLines}>{subtitle}</T> : null}
         </View>
         {value ? <T variant="body" tone={valueTone} lines={1} style={s.value}>{value}</T> : null}
         {trailing}

@@ -12,6 +12,7 @@
  */
 
 import { ApiClient } from '@/api/client';
+import type { Schema } from '@/api/conformance';
 import type { Invoice } from '@/api/types';
 import {
   completeWorkout, createClient, logSet, markAttendance, recordBiometrics, recordPayment, saveTag, setClientArchived, setClientTags,
@@ -21,7 +22,7 @@ import {
   activeWaiver, clearParq, hasSigned, latestParq, PARQ_QUESTIONS, publishWaiver, signWaiver, submitParq,
   type ParqAnswers,
 } from '@/features/intake';
-import { sellPackage } from '@/features/billing';
+import { invoiceDetail, isUnfinished, listInvoices, sellPackage } from '@/features/billing';
 import { eraseClient } from '@/features/erasure';
 import { goalById, goalProgress, saveGoal, setGoalStatus } from '@/features/goals';
 import { TEMPLATES } from '@/features/library';
@@ -36,6 +37,8 @@ import {
 import { clientPhotos, queuePhoto, uploadPhotos, type PhotoFiles } from '@/features/photos';
 import { assignProgram, copyTemplate, getProgram, nextSession, saveProgram, workoutPlan } from '@/features/programs';
 import { clientDetail, outstandingInvoices, todaysRoster, workoutSets } from '@/features/queries';
+import { listRecurring, pauseRecurring, recurringById, saveRecurring } from '@/features/recurring';
+import { atRisk, practiceInsights } from '@/features/retention';
 import { progressReport, revokeShareLink, shareLinks, shareRecap, shareReport, workoutRecap } from '@/features/shares';
 import {
   allSessionTypes, archiveSessionType, paymentMethods, practiceProfile, savePaymentMethod, saveSessionType, saveSettings,
@@ -485,6 +488,56 @@ describeLive('against a live server', () => {
     await revokeShareLink(api, sent.id);
     expect((await open(sent.url)).status).toBe(404);
     expect((await shareLinks(api, clientId)).map((l) => l.id)).toEqual([report.id]);
+  });
+
+  it('makes a repeating invoice arranged offline, with VAT split when it is issued', async () => {
+    expect(await saveSettings(db, api, { country: 'AE', vat_registered: true, vat_rate_bp: 500, trn: '100123456700003' })).toEqual({ status: 'saved' });
+    // The server's day, not this machine's, is the one invoices are dated by.
+    const today = (await api.get<Schema<'Insights'>>('/v1/insights')).to;
+    const terms = {
+      clientId, currency, notes: '', cadence: 'monthly' as const, every: 1, startsOn: today, endsOn: null, dueDays: 7, paymentMethodId: null,
+      lines: [{ kind: 'service' as const, description: 'Monthly coaching', quantity: 1, unit_price_minor: 18_000 }],
+    };
+    const checked = await saveRecurring(db, { ...terms, autoIssue: false }, undefined, today);
+    const itself = await saveRecurring(db, { ...terms, autoIssue: true }, undefined, today);
+    expect(await synchronise(db, api)).toMatchObject({ rejected: 0, conflicts: 0 });
+
+    const made = (await listInvoices(db)).filter((i) => i.recurringId);
+    expect(made.map((i) => [i.recurringId, isUnfinished(i), i.totalMinor]).sort()).toEqual([[checked, true, 18_000], [itself, false, 18_000]].sort());
+    const issued = await invoiceDetail(db, made.find((i) => i.recurringId === itself)!.id);
+    expect(issued).toMatchObject({ netMinor: 17_143, vatMinor: 857, vatRateBp: 500, vatNumber: '100123456700003' });
+
+    // Both sides count the next one the same way.
+    const mine = (await listRecurring(db, clientId)).map((r) => [r.id, r.lastRunOn, r.nextRunOn]);
+    const { recurring_invoices: theirs } = await api.get<{ recurring_invoices: Schema<'RecurringInvoice'>[] }>('/v1/recurring-invoices');
+    expect(mine.sort()).toEqual(theirs.map((r) => [r.id, r.last_run_on, r.next_run_on]).sort());
+    const now = (await recurringById(db, itself))!;
+    await saveRecurring(db, { ...now, every: 2 }, itself, today);
+    const guess = (await recurringById(db, itself))!.nextRunOn;
+    await pauseRecurring(db, (await recurringById(db, checked))!, true, today);
+    expect(await synchronise(db, api)).toMatchObject({ rejected: 0, conflicts: 0 });
+    expect(await recurringById(db, itself)).toMatchObject({ every: 2, nextRunOn: guess });
+    expect((await recurringById(db, checked))?.paused).toBe(true);
+  });
+
+  it('says the same about the practice as the server does', async () => {
+    await synchronise(db, api);
+    const theirs = await api.get<Schema<'Insights'>>('/v1/insights?months=3');
+    const mine = await practiceInsights(db, 3);
+    expect(mine.months.map((m) => [m.month, m.clients, m.returned, m.previous])).toEqual(theirs.months.map((m) => [m.month, m.clients, m.returned, m.previous]));
+    expect(mine.lifetime).toEqual({ averageDays: theirs.lifetime.average_days, clients: theirs.lifetime.clients });
+    expect([mine.attendance.completed, mine.attendance.noShows]).toEqual([theirs.attendance.completed, theirs.attendance.no_shows]);
+    expect(mine.busiest).toEqual(theirs.busiest_hours);
+    expect((await atRisk(db)).map((c) => [c.id, c.reasons])).toEqual(theirs.at_risk.map((c) => [c.client_id, c.reasons]));
+  });
+
+  it('writes to a client in the language they read', async () => {
+    await updateClient(db, clientId, { language: 'ar' });
+    await synchronise(db, api);
+    expect((await clientDetail(db, clientId))?.language).toBe('ar');
+    await updateClient(db, clientId, { language: null });
+    await synchronise(db, api);
+    expect(await clientDetail(db, clientId)).toMatchObject({ language: null, reads: 'en' });
   });
 
   it('keeps the books balanced through all of it', async () => {

@@ -85,7 +85,10 @@ export type OperationType =
   | 'payment_method.save'
   | 'payment_method.archive'
   | 'program.save'
-  | 'program.assign';
+  | 'program.assign'
+  | 'recurring_invoice.save'
+  | 'recurring_invoice.pause'
+  | 'recurring_invoice.delete';
 
 export interface PushOperation {
   id: string;

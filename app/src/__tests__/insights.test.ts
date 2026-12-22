@@ -7,7 +7,7 @@
  */
 
 import {
-  adherence, clientFlags, collectedByMonth, inactiveClients, isPersonalRecord, liftRecords, nudges, practiceStats,
+  adherence, clientFlags, collectedByMonth, isPersonalRecord, liftRecords, nudges, practiceStats,
   recentPayments, weekGlance,
 } from '@/features/insights';
 import { inFilter, isUnfinished, listInvoices } from '@/features/billing';
@@ -55,6 +55,24 @@ describe('nudges', () => {
 
   it('has nothing to say on a quiet day', async () => {
     expect(await kinds()).toEqual([]);
+  });
+
+  it('says what a repeating invoice drafted apart from a sale that dropped', async () => {
+    await invoice('i1', 'c1', 'draft', 20_000);
+    await invoice('i2', 'c2', 'draft', 30_000);
+    await db.execute(`UPDATE invoices SET recurring_invoice_id = 'r1' WHERE id = 'i2'`);
+    const drafts = (await nudges(db, 2, NOW)).filter((x) => x.kind === 'draft');
+    expect(drafts.map((d) => [d.invoiceId, d.title])).toEqual([
+      ['i2', 'Check the invoice for Morgan Hale'], ['i1', 'Finish the sale to Dana Rivers'],
+    ]);
+  });
+
+  it('mentions a pack about to end once, and not to someone already asked to renew', async () => {
+    await db.execute(`UPDATE packages SET expires_at = '2026-12-20'`);
+    await db.execute(`UPDATE packages SET credits_remaining = 1 WHERE id = 'full1'`);
+    const said = await nudges(db, 2, NOW);
+    expect(said.map((x) => [x.kind, x.clientId])).toEqual([['renew', 'c1'], ['expiring', 'c2']]);
+    expect(said[1]!.title).toBe('Morgan Hale’s pack ends in 4 days');
   });
 
   it('counts sessions that ended unmarked this past week, and no others', async () => {
@@ -112,37 +130,6 @@ describe('a dropped sale', () => {
     const draft = rows.find((r) => r.id === 'i1')!;
     expect((['open', 'overdue', 'paid', 'void', 'all'] as const).filter((f) => inFilter(draft, f, '2026-12-16'))).toEqual(['all']);
     expect(rows.filter(isUnfinished).map((r) => r.id)).toEqual(['i1']);
-  });
-});
-
-describe('clients who have gone quiet', () => {
-  it('counts whole days on the wall, whatever the zone', async () => {
-    await workout('w1', 'c1', '2026-12-02');
-    expect(await inactiveClients(db, 14, new Date(2026, 11, 16, 0, 30))).toMatchObject([{ id: 'c1', days: 14 }]);
-    expect(await inactiveClients(db, 14, new Date(2026, 11, 16, 23, 30))).toMatchObject([{ id: 'c1', days: 14 }]);
-    expect(await inactiveClients(db, 14, new Date(2026, 11, 15, 23, 30))).toEqual([]);
-  });
-
-  it('counts from the last session or workout, whichever is later', async () => {
-    await workout('w1', 'c1', '2026-11-01');
-    await session('c1', at(1, 20), 'completed');
-    expect(await inactiveClients(db, 14, NOW)).toMatchObject([{ id: 'c1', days: 15 }]);
-  });
-
-  it('compares days, not clocks: an evening session is not later than the next day\'s workout', async () => {
-    // In New York 21:00 on the 1st is already the 2nd in UTC.
-    await session('c1', at(1, 21), 'completed');
-    await workout('w1', 'c1', '2026-12-02');
-    expect(await inactiveClients(db, 14, NOW)).toMatchObject([{ id: 'c1', days: 14, last: '2026-12-02' }]);
-  });
-
-  it('leaves out anyone booked, archived, or never seen', async () => {
-    await workout('w1', 'c1', '2026-11-01');
-    await session('c1', at(20), 'scheduled');
-    expect(await inactiveClients(db, 14, NOW)).toEqual([]);
-    await workout('w2', 'c2', '2026-11-01');
-    await db.execute(`UPDATE clients SET status = 'archived' WHERE id = 'c2'`);
-    expect(await inactiveClients(db, 14, NOW)).toEqual([]);
   });
 });
 

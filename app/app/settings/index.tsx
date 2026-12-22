@@ -81,6 +81,7 @@ export default function SettingsScreen() {
         <ListRow icon="calendar" hue="purple" title={t('settings.typesRow')} value={types ? i18n.number(types.filter((x) => !x.archived).length) : undefined} onPress={() => go('/settings/session-types')} />
         <ListRow icon="clock" hue="indigo" title={t('settings.scheduleRow')} value={daysOpen > 0 ? t('settings.daysOpen', { count: daysOpen }) : undefined} onPress={() => go('/settings/schedule')} />
         <ListRow icon="shield" hue="orange" title={t('settings.policiesRow')} onPress={() => go('/settings/policies')} />
+        {owner ? <ListRow icon="link" hue="red" title={t('settings.calendarRow')} onPress={() => go('/settings/calendar')} /> : null}
         {owner ? (
           <ListRow
             icon="sparkles"

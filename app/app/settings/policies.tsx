@@ -20,6 +20,7 @@ function PoliciesForm({ start, canEdit }: { start: PracticeProfile; canEdit: boo
   const { t, number } = useT();
   const form = useSaveSettings();
   const [threshold, setThreshold] = useState(start.lowBalanceThreshold);
+  const [inactive, setInactive] = useState(start.inactiveAfterDays);
   const [overdraft, setOverdraft] = useState(start.allowOverdraft);
   const [noShow, setNoShow] = useState(start.noShowIsBillable);
   const [policy, setPolicy] = useState(start.cancellationPolicy);
@@ -28,6 +29,7 @@ function PoliciesForm({ start, canEdit }: { start: PracticeProfile; canEdit: boo
   // offline) do not undo each other.
   const patch: SettingsPatch = {};
   if (threshold !== start.lowBalanceThreshold) patch.low_balance_threshold = threshold;
+  if (inactive !== start.inactiveAfterDays) patch.automations = { inactive_after_days: inactive };
   if (overdraft !== start.allowOverdraft) patch.allow_overdraft = overdraft;
   if (noShow !== start.noShowIsBillable) patch.no_show_is_billable = noShow;
   if (policy.trim() !== start.cancellationPolicy) patch.cancellation_policy = policy.trim();
@@ -36,6 +38,11 @@ function PoliciesForm({ start, canEdit }: { start: PracticeProfile; canEdit: boo
     <>
       <Section title={t('business.renewal')} footer={t('business.lowBalanceHint')} plain>
         <Stepper label={t('business.lowBalance')} value={threshold} onChange={(v) => setThreshold(Math.min(v, 100))} format={(v) => number(v)} />
+      </Section>
+
+      <Section footer={t('business.inactiveAfterHint')} plain>
+        <Stepper label={t('business.inactiveAfter')} value={inactive} min={1} onChange={(v) => setInactive(Math.min(v, 365))}
+          format={(v) => t('counts.days', { count: v })} />
       </Section>
 
       <Section title={t('business.credits')}>

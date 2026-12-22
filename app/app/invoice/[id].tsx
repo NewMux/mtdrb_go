@@ -16,13 +16,13 @@ import type { Invoice, InvoiceLine } from '@/api/types';
 import { reversePayment } from '@/features/actions';
 import { invoiceDetail, isOpen, issueDraft, shareInvoice, voidInvoice, type InvoicePayment } from '@/features/billing';
 import { markInvoiceShared } from '@/features/onboarding';
-import { useT } from '@/i18n';
+import { ltr, useT } from '@/i18n';
 import { cancelled } from '@/lib/attempt';
 import { DEMO, useApp, useQuery, useRemote } from '@/state/app';
 import { useAttempt } from '@/state/notice';
 import { AmountTag, instrumentIcon, instrumentLabel, InvoiceTag } from '@/ui/business';
 import { Avatar, Banner, Body, Button, Card, EmptyState, HStack, ListRow, ProgressBar, Section, T, Tag, tap, VStack } from '@/ui/components';
-import { money } from '@/ui/format';
+import { money, ratePercent } from '@/ui/format';
 import { ActionSheet } from '@/ui/sheet';
 import { space } from '@/ui/theme';
 
@@ -30,7 +30,7 @@ export default function InvoiceScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { api, db, account, sync, touch, syncNow } = useApp();
   const i18n = useT();
-  const { t, date, due } = i18n;
+  const { t, date, due, number } = i18n;
   const router = useRouter();
 
   const invoice = useQuery((d) => invoiceDetail(d, id), [id]);
@@ -106,7 +106,7 @@ export default function InvoiceScreen() {
         </Card>
 
         <View style={{ marginHorizontal: space.lg, gap: space.md, marginTop: inv.waitingMinor > 0 || draft ? space.lg : 0 }}>
-          {draft ? <Banner tone="orange" message={t('invoices.draftBody')} /> : null}
+          {draft ? <Banner tone="orange" message={t(inv.recurringId ? 'invoices.readyBody' : 'invoices.draftBody')} /> : null}
           {inv.waitingMinor > 0 ? <Banner tone="gray" icon="sync" message={t('invoices.waiting', { amount: money(inv.waitingMinor, currency) })} /> : null}
         </View>
 
@@ -120,6 +120,10 @@ export default function InvoiceScreen() {
             <ListRow title={t('invoices.dueOn')} subtitle={open ? due(inv.dueDate) || undefined : undefined}
               value={inv.dueDate ? date(inv.dueDate, 'dayMonth') : t('invoices.noDue')} />
           )}
+          {inv.recurringId ? (
+            <ListRow icon="repeat" hue="indigo" title={t('invoices.repeats')}
+              onPress={() => router.push({ pathname: '/recurring/edit', params: { id: inv.recurringId! } })} />
+          ) : null}
         </Section>
 
         {/* A paid invoice is still sent: it is the client's receipt. */}
@@ -156,6 +160,16 @@ export default function InvoiceScreen() {
             <ListRow first title={lines.loading ? t('common.loading') : t('invoices.itemsOffline')} titleTone="label2" lines={3} />
           )}
         </Section>
+
+        {/* As frozen at issue, so it is the same here and on the client's copy. */}
+        {inv.vatMinor !== null && inv.netMinor !== null ? (
+          <Section>
+            <ListRow first title={t('invoices.net')} value={money(inv.netMinor, currency)} valueTone="label" />
+            <ListRow title={t('invoices.vat', { rate: ratePercent(inv.vatRateBp ?? 0, number) })} value={money(inv.vatMinor, currency)} valueTone="label" />
+            <ListRow title={t('invoices.total')} value={money(inv.totalMinor, currency)} valueTone="label" />
+            {inv.vatNumber ? <ListRow title={t('invoices.vatNumber')} value={ltr(inv.vatNumber)} /> : null}
+          </Section>
+        ) : null}
 
         {draft || inv.status === 'void' ? null : (
           <Section title={t('invoices.payments')}>

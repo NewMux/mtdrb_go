@@ -34,6 +34,8 @@ export interface PracticeProfile {
   allowOverdraft: boolean;
   noShowIsBillable: boolean;
   lowBalanceThreshold: number;
+  /** Days without training before a client counts as inactive. */
+  inactiveAfterDays: number;
   sessionTimeoutDays: number | null;
   vatRegistered: boolean;
   trn: string;
@@ -48,6 +50,8 @@ export interface PracticeProfile {
 
 /** Credits left at or below which a client is due a renewal, unless changed. */
 export const DEFAULT_LOW_BALANCE = 2;
+/** Stands in for a practice that has not said, as on the server (internal/insights). */
+export const DEFAULT_INACTIVE_DAYS = 21;
 
 function parseHours(raw: string | null): WorkingHours {
   if (!raw) return {};
@@ -83,6 +87,7 @@ export async function practiceProfile(db: Database): Promise<PracticeProfile | n
     allowOverdraft: number('allow_overdraft', 0) === 1,
     noShowIsBillable: number('no_show_is_billable', 0) === 1,
     lowBalanceThreshold: number('low_balance_threshold', DEFAULT_LOW_BALANCE),
+    inactiveAfterDays: number('inactive_after_days', 0) || DEFAULT_INACTIVE_DAYS,
     sessionTimeoutDays: nullable('session_timeout_days'),
     vatRegistered: number('vat_registered', 0) === 1,
     trn: text('trn'),
@@ -120,6 +125,12 @@ export async function withPracticeCurrency<A extends { currency: string }>(db: D
 export async function lowBalanceThreshold(db: Database): Promise<number> {
   const row = await db.selectOne<{ n: number | null }>('SELECT low_balance_threshold AS n FROM settings LIMIT 1');
   return row?.n ?? DEFAULT_LOW_BALANCE;
+}
+
+/** How long without training makes a client inactive, everywhere on this device. */
+export async function inactiveAfterDays(db: Database): Promise<number> {
+  const row = await db.selectOne<{ n: number | null }>('SELECT inactive_after_days AS n FROM settings LIMIT 1');
+  return row?.n || DEFAULT_INACTIVE_DAYS;
 }
 
 export type SaveOutcome =

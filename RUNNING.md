@@ -48,11 +48,26 @@ expense receipts and the invoice logo) is the only feature that needs it — not
 make worker   # scheduled jobs, against the local stack
 ```
 
-Today it retires packs whose expiry date has passed, a quarter past midnight
-in each practice's own time zone, moving their unused value out of Deferred
-Revenue. Run as many as you like: one leads (a Postgres advisory lock) and
+It retires packs whose expiry date has passed, a quarter past midnight in each
+practice's own time zone, moving their unused value out of Deferred Revenue;
+makes the invoices that repeat, at six in the practice's morning; and does the
+housekeeping and the purge of deleted practices. Run as many as you like: one leads (a Postgres advisory lock) and
 every job claims its run in `job_runs`, so nothing happens twice. It needs
 only `DATABASE_URL`; `JOB_INTERVAL` (default `1m`) is how often it looks.
+
+### The calendar feed
+
+Settings → Calendar Feed (the owner, with signal) makes a private address for
+Apple, Google or Outlook to subscribe to. It is built on `PUBLIC_BASE_URL`, and
+is shown once: only its hash is stored. To look at one:
+
+```bash
+curl -s -X POST http://localhost:8080/v1/settings/calendar-feed \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"include_client_names": false}'    # the answer's "url" opens as text/calendar
+```
+
+Google fetches the address itself, so it cannot subscribe to `localhost`.
 
 ### Email, plans and the admin tool
 

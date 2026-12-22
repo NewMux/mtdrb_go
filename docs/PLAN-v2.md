@@ -64,7 +64,7 @@ progress reports. These are read-only pages, not a client app.
 - Semi-private and small-group sessions with per-attendee outcomes ✅.
 - Conflict warning using the existing buffer constraint ✅.
 - Availability and working hours 🆕, used to suggest open slots when booking.
-- **Device calendar export** 🆕 (ICS feed subscribed from Google or Apple):
+- **Device calendar export** ✅ (ICS feed subscribed from Google or Apple):
   one-way, read-only. Two-way sync stays out of scope.
 
 ### C. Clients (CRM) ♻️
@@ -130,11 +130,10 @@ progress reports. These are read-only pages, not a client app.
   - **CSV/tax export** ✅ per period.
 - Packages and pricing catalogue ✅: define "10-pack €500" once, sell it in two taps.
 - Invoice PDF ✅ (ADR 0006) and WhatsApp share ✅.
-- **Recurring invoice drafts and package-expiry sweeps**: needs the worker
-  (STATUS.md item 1) 🆕.
+- **Recurring invoice drafts and package-expiry sweeps** ✅, on the worker.
 
-### H. Retention and insights 🆕
-- **At-risk list:** low credits ✅, inactive N days, falling attendance, pack
+### H. Retention and insights ✅
+- **At-risk list:** low credits, inactive N days, falling attendance, pack
   expiring soon.
 - **Practice insights:** retention rate, average client lifetime, revenue per
   client, busiest hours, no-show rate. Small, honest charts, not a chart wall.
@@ -251,11 +250,11 @@ Each could be a later tier. Teams in particular is the natural "$40 Studio plan"
 | 6 | Business | **Done** — Overview, Invoices, Payments and Expenses; reports from the ledger (profit and loss, cash, ageing, prepaid, six months, balance check); offline expenses with categories, receipts and voids; CSV files per period; price list managed in Settings and sold in two taps with due date, expiry and paid-at-sale; server ops, endpoints + tests. Locations and offers sold by time are not in the app yet |
 | 7 | Intake, goals, notes, injuries, tags | **Goals and intake done** — goal records with progress from the log, weigh-ins and attendance; a six-step intake (contact, goal, PAR-Q with clearance, waiver with a drawn signature, measurements, first package or programme) that works offline and resumes from the profile; edit, pause and archive a client; erase one for a privacy request, keeping the books; PAR-Q, waivers and tags over sync, server ops + tests. **Notes, injuries and tags done** — a dated notes timeline (note, check-in, session; pinned; linked to a workout), an injury log (area, side, severity, active/recovering/resolved, dates, movement patterns and exercises to avoid) that flags contraindicated exercises in the logger and Assign Program and comes back as warnings from the server's assignment, tag chips, a tag manager and a roster tag filter, and a session-prep card on Today; ADR 0007 |
 | 8 | Share links | **Done** — a workout recap and a monthly progress report behind revocable, expiring links; previewed on the device before sending, sent over WhatsApp, SMS or the share sheet, listed and closed from the client's profile; a recap also goes out as plain text with no signal; server endpoints + tests. Photos stay out of the report: they are private to the practice. The PDF of the same page is not started |
-| 9 | Worker | **Partly** — main's worker merged: leader lock, idempotent claims, pack expiry at each practice's midnight, housekeeping, account purge. Recurring invoices and insights not yet |
+| 9 | Worker | **Done** — leader lock, idempotent claims, pack expiry at each practice's midnight, repeating invoices at six in its morning, housekeeping, account purge. Insights are worked out when asked for and need no job |
 | 11 | First-run onboarding | **Done** — welcome pages, sign-up split from sign-in, an 8-page practice set-up wizard that works offline after sign-up, a "Get Set Up" checklist on Today |
-| 12 | Arabic and right to left | **Done** — every screen, error and message in both languages, a mirrored layout, System / English / العربية, dates, money and units for the language, the exercise library and templates in Arabic, client messages in either; tests that fail on English in a screen, a missing key or a one-sided style. The pages clients open are still in English |
+| 12 | Arabic and right to left | **Done** — every screen, error and message in both languages, a mirrored layout, System / English / العربية, dates, money and units for the language, the exercise library and templates in Arabic, client messages in either; tests that fail on English in a screen, a missing key or a one-sided style. The invoice, recap and report pages clients open follow the client's language, or the practice's. The hosted legal pages are in English until a person translates them |
 | 13 | Accessibility and resilience | **Done** — 44 pt targets (56 pt in the logger), a role and a name on every control, AA contrast in both themes, text up to 130%, Reduce Motion; an error boundary per screen, one way to say a failure, failed reads with Try Again; dropped sales surfaced; tests run either side of UTC. Not yet heard with VoiceOver or TalkBack on a phone |
-| 10 | Insights, templates, settings, ICS | **Settings done** — practice, logo on invoices, payment details, session types, hours and policies editable offline; password, two-step sign-in, devices, forgot password, delete account, legal links. Insights and the ICS feed not started |
+| 10 | Insights, templates, settings, ICS | **Done** — clients at risk, retention, average stay, no-shows, busiest hours and money per client; an "expiring pack" message; a private, revocable calendar address; settings: practice, logo on invoices, payment details, session types, hours and policies editable offline; password, two-step sign-in, devices, forgot password, delete account, legal links |
 
 Money and sync defects found in the audit are **fixed**: replayed operations
 apply once, reversed payments do not count as paid and can be made from the

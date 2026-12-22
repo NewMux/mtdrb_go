@@ -125,12 +125,14 @@ export type InvoiceFilter = 'open' | 'overdue' | 'paid' | 'void' | 'all';
 export interface InvoiceRow extends InvoiceSummary {
   clientId: string;
   issueDate: string | null;
+  /** The repeating invoice that made it, if one did. */
+  recurringId: string | null;
 }
 
 const INVOICE_ROW = `
   SELECT i.id, i.client_id AS clientId, i.number, coalesce(c.full_name, '') AS clientName, i.status,
          coalesce(i.currency, '') AS currency, i.total_minor AS totalMinor, ${PAID_MINOR} AS paidMinor,
-         i.issue_date AS issueDate, i.due_date AS dueDate`;
+         i.issue_date AS issueDate, i.due_date AS dueDate, i.recurring_invoice_id AS recurringId`;
 
 /**
  * Every invoice on the device, newest number first, with whether each is open
@@ -164,8 +166,8 @@ export function inFilter(inv: InvoiceRow, filter: InvoiceFilter, today: string):
 }
 
 /**
- * A sale that was drafted and never issued, because the connection dropped or
- * the app was closed between the two. It has no number and nothing is owed, so
+ * An invoice drafted and not issued: a sale whose connection dropped between
+ * the two, or a repeating invoice left for the trainer to check. It has no number and nothing is owed, so
  * none of the filters above but "all" holds it; the screens show it on its own
  * until the trainer finishes it or discards it.
  */
@@ -187,6 +189,14 @@ export interface InvoiceDetail extends InvoiceRow {
   notes: string;
   issuedAt: string | null;
   voidedAt: string | null;
+  /**
+   * VAT as it was frozen at issue. All null on a draft, on an invoice issued
+   * by a practice not registered for it, and on one from before it was kept.
+   */
+  netMinor: number | null;
+  vatMinor: number | null;
+  vatRateBp: number | null;
+  vatNumber: string | null;
   /** What was sold, as the packs it created. Service lines are the server's to list. */
   packs: { name: string; credits: number; remaining: number; unitPriceMinor: number; expiresAt: string | null }[];
   payments: InvoicePayment[];
@@ -196,7 +206,8 @@ export interface InvoiceDetail extends InvoiceRow {
 
 export async function invoiceDetail(db: Database, id: string): Promise<InvoiceDetail | null> {
   const row = await db.selectOne<Omit<InvoiceDetail, 'packs' | 'payments' | 'waitingMinor'>>(
-    `${INVOICE_ROW}, coalesce(i.notes, '') AS notes, i.issued_at AS issuedAt, i.voided_at AS voidedAt
+    `${INVOICE_ROW}, coalesce(i.notes, '') AS notes, i.issued_at AS issuedAt, i.voided_at AS voidedAt,
+            i.net_minor AS netMinor, i.vat_minor AS vatMinor, i.vat_rate_bp AS vatRateBp, i.vat_number AS vatNumber
        FROM invoices i LEFT JOIN clients c ON c.id = i.client_id WHERE i.id = ? AND i.deleted_at IS NULL`,
     [id],
   );

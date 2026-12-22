@@ -15,6 +15,7 @@
 
 import type { Database } from '@/db/types';
 import type { AttendanceStatus, OperationType, PaymentInstrument } from '@/api/types';
+import type { Locale } from '@/i18n';
 import { enqueue } from '@/sync/outbox';
 import { PAID_MINOR, previousSets } from './queries';
 import { newId } from '@/lib/id';
@@ -436,6 +437,8 @@ export interface ClientPatch {
   /** Null follows the practice's own setting. */
   allowOverdraft?: boolean | null;
   defaultRateMinor?: number | null;
+  /** What they read, for messages and the pages they open; null follows the practice's. */
+  language?: Locale | null;
   notes?: string;
 }
 
@@ -449,6 +452,7 @@ const PATCH_COLUMNS: [keyof ClientPatch, string][] = [
   ['emergencyContactPhone', 'emergency_contact_phone'],
   ['allowOverdraft', 'allow_overdraft'],
   ['defaultRateMinor', 'default_rate_minor'],
+  ['language', 'language'],
   ['notes', 'notes'],
 ];
 

@@ -15,7 +15,7 @@ import { Avatar, Body, EmptyState, ListRow, SearchField, Section, Tag } from '@/
 import { space } from '@/ui/theme';
 
 export default function PickClientScreen() {
-  const { next } = useLocalSearchParams<{ next: 'workout' | 'sell' }>();
+  const { next } = useLocalSearchParams<{ next: 'workout' | 'sell' | 'recurring' }>();
   const { db, touch } = useApp();
   const router = useRouter();
   const { t } = useT();
@@ -29,6 +29,8 @@ export default function PickClientScreen() {
       const { id: workoutId, created } = await openOrStartWorkout(db, id);
       if (created) touch();
       router.replace({ pathname: '/workout/[id]', params: { id: workoutId, client: id, name } });
+    } else if (next === 'recurring') {
+      router.replace({ pathname: '/recurring/edit', params: { client: id } });
     } else {
       router.replace({ pathname: '/sell-package', params: { client: id, name } });
     }
@@ -36,7 +38,7 @@ export default function PickClientScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: next === 'workout' ? t('home.startWorkout') : t('titles.sell') }} />
+      <Stack.Screen options={{ title: next === 'workout' ? t('home.startWorkout') : next === 'recurring' ? t('titles.recurringEdit') : t('titles.sell') }} />
       <Body keyboard>
         <View style={{ paddingHorizontal: space.lg }}>
           <SearchField value={search} onChangeText={setSearch} placeholder={t('roster.find')} />

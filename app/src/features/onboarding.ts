@@ -207,7 +207,7 @@ const LOCAL_SETTINGS = [
   'business_name', 'currency', 'timezone', 'country', 'working_hours',
   'vat_registered', 'trn', 'vat_rate_bp', 'prices_include_vat', 'week_start',
   'buffer_minutes', 'allow_overdraft', 'no_show_is_billable', 'low_balance_threshold',
-  'session_timeout_days', 'invoice_due_days', 'invoice_note', 'cancellation_policy',
+  'session_timeout_days', 'invoice_due_days', 'invoice_note', 'cancellation_policy', 'inactive_after_days',
 ] as const;
 
 /**
@@ -240,6 +240,9 @@ function isSettingsPatch(request: Pick<SetupRequest, 'method' | 'path'>): boolea
 /** Writes a settings patch into the mirrored row, as the server will apply it. */
 export async function applySettingsLocally(db: Database, patch: Record<string, unknown>): Promise<void> {
   const body = { ...patch };
+  // The one follow-up setting a device keeps, in a column of its own.
+  const automations = body.automations as { inactive_after_days?: number } | undefined;
+  if (automations?.inactive_after_days !== undefined) body.inactive_after_days = automations.inactive_after_days;
   if (typeof body.country === 'string') {
     // The server fills these in from a country only when the country changes
     // and the same change does not name them; the mirror does the same, so
@@ -273,7 +276,8 @@ async function restoreMirror(db: Database, api: ApiClient): Promise<void> {
   } catch {
     return;
   }
-  await applySettingsLocally(db, pick(server, LOCAL_SETTINGS));
+  const kept = server.automations as { inactive_after_days?: number } | undefined;
+  await applySettingsLocally(db, { ...pick(server, LOCAL_SETTINGS), inactive_after_days: kept?.inactive_after_days ?? 0 });
   for (const waiting of await readQueue(db)) {
     if (isSettingsPatch(waiting)) await applySettingsLocally(db, waiting.body);
   }

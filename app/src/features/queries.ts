@@ -8,6 +8,7 @@
 
 import type { Database } from '@/db/types';
 import type { AttendanceStatus } from '@/api/types';
+import type { Locale } from '@/i18n';
 import { libraryMatch } from '@/i18n/library';
 
 export interface RosterEntry {
@@ -268,6 +269,10 @@ export interface ClientDetail extends ClientSummary {
   defaultRateMinor: number | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
+  /** What they read; null follows the practice's. */
+  language: Locale | null;
+  /** That language, or the practice's: what the pages they open are in (internal/platform/pagelang). */
+  reads: Locale | null;
   /** The soonest pack expiry with credits left on it, or null. */
   nextExpiry: string | null;
 }
@@ -279,7 +284,8 @@ export async function clientDetail(db: Database, id: string): Promise<ClientDeta
             c.date_of_birth AS dateOfBirth, coalesce(c.notes, '') AS notes,
             c.allow_overdraft AS allowOverdraft, c.default_rate_minor AS defaultRateMinor,
             c.emergency_contact_name AS emergencyContactName,
-            c.emergency_contact_phone AS emergencyContactPhone,
+            c.emergency_contact_phone AS emergencyContactPhone, c.language,
+            coalesce(c.language, (SELECT CASE WHEN s.document_language = 'ar' THEN 'ar' ELSE s.language END FROM settings s LIMIT 1)) AS reads,
             coalesce((SELECT sum(p.credits_remaining) FROM packages p
                        WHERE p.client_id = c.id AND p.status IN ('active','exhausted')), 0) AS creditsRemaining,
             (SELECT min(p.expires_at) FROM packages p

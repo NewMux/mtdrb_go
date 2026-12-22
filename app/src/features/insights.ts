@@ -12,17 +12,17 @@
 import { lowBalanceThreshold } from './settings';
 import type { Database } from '@/db/types';
 import { currentI18n } from '@/i18n';
-import { daysUntil } from '@/i18n/format';
 import { addLocalDays, localDay, parseDay } from '@/lib/day';
 import { dateText, money } from '@/ui/format';
 import { goalAlerts, goalTitle } from './goals';
+import { atRisk, type Risk } from './retention';
 import { lowBalanceClients, PAID_MINOR, STANDING_PAYMENT, type LowBalanceClient } from './queries';
 
 /* ─────────────────────────────── today ─────────────────────────────── */
 
 export interface Nudge {
   key: string;
-  kind: 'renew' | 'overdue' | 'inactive' | 'unmarked' | 'clearance' | 'goal_reached' | 'goal_behind' | 'draft';
+  kind: 'renew' | 'overdue' | 'inactive' | 'unmarked' | 'clearance' | 'goal_reached' | 'goal_behind' | 'draft' | 'falling' | 'expiring';
   title: string;
   detail: string;
   clientId?: string;
@@ -72,24 +72,40 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
     });
   }
 
-  // A sale that dropped before it was issued: the client has no invoice and no
-  // sessions, and nothing else on this screen would say so.
-  const drafts = await db.select<{ id: string; clientName: string; total: number; currency: string }>(
-    `SELECT i.id, coalesce(c.full_name, '') AS clientName, i.total_minor AS total, coalesce(i.currency, '') AS currency
+  // Drafts: a sale that dropped before it was issued, or one a repeating
+  // invoice made for the trainer to check. Neither client has an invoice yet,
+  // and nothing else on this screen would say so.
+  const drafts = await db.select<{ id: string; clientName: string; total: number; currency: string; repeats: number }>(
+    `SELECT i.id, coalesce(c.full_name, '') AS clientName, i.total_minor AS total, coalesce(i.currency, '') AS currency,
+            i.recurring_invoice_id IS NOT NULL AS repeats
        FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
       WHERE i.deleted_at IS NULL AND i.status = 'draft' ORDER BY i.created_at DESC, i.id`,
   );
-  if (drafts.length === 1) {
-    const d = drafts[0]!;
+  const ready = drafts.filter((d) => d.repeats);
+  const unfinished = drafts.filter((d) => !d.repeats);
+  if (ready.length === 1) {
+    const d = ready[0]!;
+    out.push({
+      key: `draft-${d.id}`, kind: 'draft', invoiceId: d.id, count: 1,
+      title: t('nudges.ready', { name: d.clientName }), detail: t('nudges.readyBody', { amount: money(d.total, d.currency) }),
+    });
+  } else if (ready.length > 1) {
+    out.push({
+      key: 'drafts-ready', kind: 'draft', count: ready.length,
+      title: t('nudges.readyMany', { count: ready.length }), detail: t('nudges.readyManyBody'),
+    });
+  }
+  if (unfinished.length === 1) {
+    const d = unfinished[0]!;
     out.push({
       key: `draft-${d.id}`, kind: 'draft', invoiceId: d.id, count: 1,
       title: t('nudges.draft', { name: d.clientName }),
       detail: t('nudges.draftBody', { amount: money(d.total, d.currency) }),
     });
-  } else if (drafts.length > 1) {
+  } else if (unfinished.length > 1) {
     out.push({
-      key: 'drafts', kind: 'draft', count: drafts.length,
-      title: t('nudges.drafts', { count: drafts.length }), detail: t('nudges.draftsBody'),
+      key: 'drafts', kind: 'draft', count: unfinished.length,
+      title: t('nudges.drafts', { count: unfinished.length }), detail: t('nudges.draftsBody'),
     });
   }
 
@@ -108,12 +124,31 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
     });
   }
 
-  const inactive = await inactiveClients(db, 14, now);
-  for (const c of inactive.slice(0, 2)) {
+  // Then who may be drifting away. Running low is already said above.
+  const risks = await atRisk(db, now);
+  const each = <K extends Risk['kind']>(kind: K) =>
+    risks.flatMap((c) => c.reasons.flatMap((r) => (r.kind === kind ? [{ ...c, r: r as Extract<Risk, { kind: K }> }] : [])));
+  for (const c of each('inactive').sort((a, b) => b.r.days - a.r.days).slice(0, 2)) {
     out.push({
       key: `inactive-${c.id}`, kind: 'inactive', clientId: c.id,
-      title: t('nudges.inactive', { name: c.fullName, count: c.days }),
+      title: t('nudges.inactive', { name: c.name, count: c.r.days }),
       detail: t('nudges.inactiveBody'),
+    });
+  }
+  for (const c of each('falling_attendance').slice(0, 2)) {
+    out.push({
+      key: `falling-${c.id}`, kind: 'falling', clientId: c.id,
+      title: t('nudges.falling', { name: c.name }),
+      detail: t('nudges.fallingBody', { recent: c.r.recent, previous: c.r.previous }),
+    });
+  }
+  // One nudge about a pack is enough: someone already asked to renew is not asked twice.
+  const renewing = new Set(low.map((c) => c.id));
+  for (const c of each('pack_expiring').filter((x) => !renewing.has(x.id)).sort((a, b) => a.r.days - b.r.days).slice(0, 2)) {
+    out.push({
+      key: `expiring-${c.id}`, kind: 'expiring', clientId: c.id,
+      title: c.r.days === 0 ? t('nudges.expiringToday', { name: c.name }) : t('nudges.expiring', { name: c.name, count: c.r.days }),
+      detail: t('nudges.expiringBody', { sessions: t('counts.sessionsLeft', { count: c.r.credits }) }),
     });
   }
 
@@ -156,36 +191,6 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
   }
 
   return out;
-}
-
-/**
- * Active clients with history but nothing done or booked for `days` days,
- * counted on the wall: a workout is a day and a session an instant, and both
- * are the day they were for the trainer.
- */
-export async function inactiveClients(db: Database, days: number, now = new Date()) {
-  const rows = await db.select<{ id: string; fullName: string; seen: string | null; trained: string | null }>(
-    `SELECT c.id, c.full_name AS fullName,
-            (SELECT max(s.starts_at) FROM session_attendees sa JOIN sessions s ON s.id = sa.session_id
-              WHERE sa.client_id = c.id AND sa.status = 'completed') AS seen,
-            (SELECT max(w.performed_on) FROM workout_sessions w
-              WHERE w.client_id = c.id AND w.deleted_at IS NULL) AS trained
-       FROM clients c
-      WHERE c.deleted_at IS NULL AND c.status = 'active'
-        AND NOT EXISTS (SELECT 1 FROM session_attendees sa JOIN sessions s ON s.id = sa.session_id
-                         WHERE sa.client_id = c.id AND s.starts_at >= ? AND coalesce(s.status,'') != 'cancelled')`,
-    [now.toISOString()],
-  );
-  return rows
-    // Compared as days, not in SQL as text: an evening session in New York is
-    // already tomorrow in UTC, and would beat a workout done the day after it.
-    .map(({ id, fullName, seen, trained }) => ({
-      id, fullName, last: [seen, trained].flatMap((x) => (x ? [localDay(parseDay(x))] : [])).sort().pop() ?? '',
-    }))
-    .filter((r) => r.last)
-    .map((r) => ({ ...r, days: -daysUntil(r.last, now) }))
-    .filter((r) => r.days >= days)
-    .sort((a, b) => b.days - a.days);
 }
 
 export interface WeekGlance {

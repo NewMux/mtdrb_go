@@ -17,6 +17,7 @@ import { NetworkError } from '@/api/client';
 import { describeError, describeRefusal } from '@/api/describe';
 import { ErrorCode } from '@/api/types';
 import { dropRefused } from '@/features/expenses';
+import { dropRefusedRecurring } from '@/features/recurring';
 import { discardPhoto, failedPhotos, retryPhoto, type FailedPhoto } from '@/features/photos';
 import { useT, type I18n } from '@/i18n';
 import { photoFiles } from '@/lib/photo-files';
@@ -60,6 +61,7 @@ export default function SyncScreen() {
     if (!db) return;
     await outbox.discard(db, entry.id);
     await dropRefused(db, entry);
+    await dropRefusedRecurring(db, entry);
     await load();
     touch();
   });
@@ -206,6 +208,9 @@ function describeOperation(entry: OutboxEntry, t: I18n['t']): string {
     case 'program.save':
       return t(entry.error_code === ErrorCode.StaleProgram ? 'outboxScreen.ops.programStale' : 'outboxScreen.ops.programSave', named('name'));
     case 'program.assign': return t('outboxScreen.ops.programAssign');
+    case 'recurring_invoice.save': return t('outboxScreen.ops.recurringSave');
+    case 'recurring_invoice.pause': return t(data.paused ? 'outboxScreen.ops.recurringPause' : 'outboxScreen.ops.recurringResume');
+    case 'recurring_invoice.delete': return t('outboxScreen.ops.recurringDelete');
     default: return t('outboxScreen.ops.unknown');
   }
 }

@@ -18,7 +18,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { parseTagIds } from '@/features/actions';
 import { listTags, tagHue } from '@/features/notes';
 import { rosterOverview, type RosterClient } from '@/features/queries';
-import { ltr, useT, type I18n } from '@/i18n';
+import { daysUntil, ltr, useT, type I18n } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import {
   Avatar, Card, ChipBar, EmptyState, IconButton, ListRow, Page, SearchField, Section, Spacer, T, Tag,
@@ -26,12 +26,10 @@ import {
 import { inTab } from '@/ui/screen';
 import { SyncBadge } from '@/ui/sync-badge';
 import { shortDate } from '@/ui/format';
-import { useLowBalance } from '@/ui/settings';
+import { useInactiveAfter, useLowBalance } from '@/ui/settings';
 import { space } from '@/ui/theme';
 
 type Filter = 'all' | 'low' | 'quiet' | 'noplan' | 'archived';
-
-const QUIET_DAYS = 14;
 
 export default inTab(ClientsScreen);
 
@@ -45,6 +43,7 @@ function ClientsScreen() {
   const [tag, setTag] = useState<string>('any');
 
   const lowBalance = useLowBalance();
+  const inactiveAfter = useInactiveAfter();
   const clients = useQuery((db) => rosterOverview(db, search, { includeArchived: true }), [search]);
   const tags = useQuery((db) => listTags(db), []);
   useFocusEffect(useCallback(() => { clients.reload(); tags.reload(); }, [clients.reload, tags.reload]));
@@ -57,13 +56,13 @@ function ClientsScreen() {
   const archived = useMemo(() => everyone.filter((c) => c.status === 'archived'), [everyone]);
   const counts = useMemo(() => ({
     low: all.filter((c) => isLow(c, lowBalance)).length,
-    quiet: all.filter(isQuiet).length,
+    quiet: all.filter((c) => isQuiet(c, inactiveAfter)).length,
     noplan: all.filter((c) => !c.programName).length,
-  }), [all, lowBalance]);
+  }), [all, lowBalance, inactiveAfter]);
 
   const tagged = (c: RosterClient) => activeTag === 'any' || parseTagIds(c.tagIds).includes(activeTag);
   const rows = (filter === 'archived' ? archived : all.filter((c) =>
-    filter === 'low' ? isLow(c, lowBalance) : filter === 'quiet' ? isQuiet(c) : filter === 'noplan' ? !c.programName : true))
+    filter === 'low' ? isLow(c, lowBalance) : filter === 'quiet' ? isQuiet(c, inactiveAfter) : filter === 'noplan' ? !c.programName : true))
     .filter(tagged);
 
   return (
@@ -162,10 +161,11 @@ function ClientsScreen() {
 
 function isLow(c: RosterClient, threshold: number) { return c.creditsRemaining <= threshold; }
 
-function isQuiet(c: RosterClient) {
+/** The same clients the "hasn't trained" nudge is about, counted in days on the wall. */
+function isQuiet(c: RosterClient, inactiveAfter: number) {
   if (c.nextSession) return false;
   if (!c.lastTrained) return false;
-  return (Date.now() - new Date(c.lastTrained).getTime()) / 86_400_000 >= QUIET_DAYS;
+  return -daysUntil(c.lastTrained) >= inactiveAfter;
 }
 
 function describe(c: RosterClient, t: I18n['t']): string {

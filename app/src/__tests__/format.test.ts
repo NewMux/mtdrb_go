@@ -2,10 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { i18nFor } from '@/i18n';
-
 import {
   money, moneyInput, load, rpe, bodyFat, rest, repRange, currencyExponent,
-  parseLoad, parseMoney, parseRpe, parseReps, parseBodyFat, normaliseNumber,
+  parseLoad, parseMoney, parseRpe, parseReps, parseBodyFat, normaliseNumber, ratePercent,
 } from '@/ui/format';
 
 /** The vectors the Go formatter is held to, so a receipt and the app agree. */
@@ -168,6 +167,11 @@ describe('parsing what a trainer types', () => {
     // The Arabic thousands separator carries no value.
     expect(parseMoney('١٬٢٥٠', 'AED')).toBe(125_000);
     expect(parseBodyFat('١٥٫٥')).toBe(1550);
+  });
+
+  it('gives a VAT rate decimals only where it has some', () => {
+    const { number } = i18nFor('en', 'latn');
+    expect([500, 1500, 750, 1925].map((bp) => ratePercent(bp, number))).toEqual(['5', '15', '7.5', '19.25']);
   });
 
   it('converts pounds for a trainer working in them', () => {

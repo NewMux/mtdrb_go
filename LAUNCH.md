@@ -166,7 +166,10 @@ support, or ask the owner to do it.
 - pack expiry, just after midnight in each practice's own time zone;
 - housekeeping at 03:00, which deletes expired sessions, reset links and
   old idempotency keys;
-- the purge of deleted practices at 04:00.
+- the purge of deleted practices at 04:00;
+- repeating invoices at 06:00 in each practice's own time zone. They are
+  drafted, or issued where the trainer asked for that; nothing is sent to a
+  client.
 
 Several workers can run at once; one leads.
 

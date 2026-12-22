@@ -67,6 +67,14 @@ describe('saving settings', () => {
     expect(await practiceProfile(db)).toMatchObject({ cancellationPolicy: '24 hours', invoiceDueDays: 14 });
   });
 
+  it('takes how long is too long at once, and 21 days until someone says', async () => {
+    expect((await practiceProfile(db))?.inactiveAfterDays).toBe(21);
+    const { api, calls } = client(() => ({ status: 200, body: {} }));
+    await saveSettings(db, api, { automations: { inactive_after_days: 10 } });
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ automations: { inactive_after_days: 10 } });
+    expect((await practiceProfile(db))?.inactiveAfterDays).toBe(10);
+  });
+
   it('keeps it on the device without signal, counted as work not yet sent', async () => {
     const { api } = client(() => { throw new TypeError('network'); });
     expect(await saveSettings(db, api, { low_balance_threshold: 4 })).toEqual({ status: 'queued' });

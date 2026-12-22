@@ -350,3 +350,7 @@ function gap(): string {
 function trimZeros(s: string): string {
   return s.includes('.') ? s.replace(/\.?0+$/, '') : s;
 }
+
+/** Basis points as a percentage, with decimals only where there are some: 5, 7.5. */
+export const ratePercent = (bp: number, number: (n: number, digits?: number) => string): string =>
+  number(bp / 100, bp % 100 === 0 ? 0 : bp % 10 === 0 ? 1 : 2);

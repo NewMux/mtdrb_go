@@ -42,13 +42,13 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 366 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 496 offline (all of them again in New York and Dubai), plus 15 against a live server |
-| Production Go | ~29,100 lines |
-| Test Go | ~16,900 lines |
-| Migrations | 26, each verified to roll back and reapply |
-| Tables | 47, every one under forced row-level security |
-| Client routes | 60, on Expo SDK 54 |
+| Server tests | 394 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 533 offline (all of them again in New York and Dubai), plus 18 against a live server |
+| Production Go | ~31,500 lines |
+| Test Go | ~18,100 lines |
+| Migrations | 30, each verified to roll back and reapply |
+| Tables | 49, every one under forced row-level security |
+| Client routes | 64, on Expo SDK 54 |
 
 ### What the merge leaves open
 
@@ -71,6 +71,60 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    it yet.
 
 ---
+
+## Insights, repeating invoices, VAT and the calendar feed (2026-12-22)
+
+- **VAT on an invoice.** An invoice said only what the client pays, and all of
+  it was posted as revenue. For a practice registered for VAT, net, rate and
+  VAT are now frozen on each line and on the invoice when it is issued, with
+  the VAT number, and the VAT goes to a liability account of its own: never
+  revenue, never profit. One rule: prices include VAT, each line is split once
+  and rounded half up, and the invoice is the sum of its lines. The app's
+  invoice, the client's page and `invoices.csv` show it. Invoices already
+  issued, and practices not registered, are exactly as they were. A practice
+  that quotes "plus VAT" types its own price and the tax is added on selling.
+- **The pages a client opens are in their language**: the invoice, the workout
+  recap and the monthly report, in the client's language if one is picked on
+  their profile, else the practice's, right to left in Arabic, with the figures
+  and dates the app shows. Links already sent follow it. The one email there
+  is, the password reset, already had Arabic.
+- **Repeating invoices**: weekly or monthly, every 1 to 12, for sessions or
+  plain coaching, arranged offline. The worker makes each at six in the
+  practice's morning, and a date already due is made when the phone syncs. It
+  waits as a draft to check unless told to issue itself, and Today says so.
+  Pause, resume, end; a schedule moves in the same transaction that writes the
+  invoice, so none is made twice.
+- **Insights** (Business → Insights): clients who have gone quiet, come less
+  often, or are about to run out of sessions or time; who comes back month to
+  month, average stay, no-shows and late cancellations, busiest hours. Worked
+  out on the device, by the same definitions as `GET /v1/insights`. Money per
+  client is "earned" only when the server's ledger says so; without signal it
+  is "collected". Today's nudges and the roster filter use the same list, and
+  how long is too long is a setting (Settings → Policies, 21 days at first).
+- **Calendar feed** (Settings → Calendar Feed, owner): a private address for
+  Apple, Google or Outlook, shown once, replaceable and revocable. It names
+  nobody unless asked to.
+
+Decisions taken without asking:
+
+- Nothing is sent to a client automatically, not even an invoice that issues
+  itself: the trainer sends the link.
+- Dates missed while paused are not billed on resuming, and a start date long
+  ago does not bill the past. The 31st becomes the last day of a short month.
+- A client is at risk of falling away from three sessions in four weeks down
+  by a third or more; below that a week off would look like a trend.
+- "Quiet" moved from 14 days to 21, and is now the practice's to change.
+
+Not here, on purpose: this is a VAT figure on an invoice, **not e-invoicing
+under any country's rules**; ask an accountant what a practice must file. The
+hosted privacy and terms pages stay in English: legal text needs a human
+translator. The Arabic of the client pages should be read by a native speaker
+before launch, and the feed has not been subscribed to from a real calendar
+app, which needs a public address.
+
+The app and the server are held to the same dates and definitions by shared
+test cases and by the live run, which arranges an invoice offline, has the
+server make it with its VAT, and compares every insight on both sides.
 
 ## Accessibility and resilience (2026-12-22)
 
@@ -174,8 +228,8 @@ Decisions taken without asking, as the owner asked:
 form; `library.test.ts` on a library word with no Arabic. Nearly every screen
 was walked in the web demo in Arabic at 390 px, most in light and dark.
 
-Not here: the pages a client opens (invoice, recap, report), the hosted legal
-pages and emails are in English. Neither the restart nor the mirrored layout
+The pages a client opens followed later (see "Insights, repeating invoices,
+VAT and the calendar feed"); the hosted legal pages are in English. Neither the restart nor the mirrored layout
 has been seen on a real iPhone or Android phone: only the web build runs here.
 
 ## Progress photos, measurements, the logo and erasing a client (2026-12-22)
@@ -249,7 +303,8 @@ The workout summary compared a workout with every other one, later ones
 included, so an old workout's records vanished once they were beaten. It now
 compares with what came before.
 
-Not here: the pages are in English whatever the app's language, photos are not
+The pages have been in the client's language since (see "Insights, repeating
+invoices, VAT and the calendar feed"). Not here: photos are not
 in the report (they are private to the practice), and there is no PDF of either page yet.
 
 ## The business side (2026-12-22)
@@ -1274,11 +1329,12 @@ In order. The product decisions they follow are in
 11. ~~**Share links**~~ done: a workout recap and a monthly progress report.
 12. ~~**Progress photos and measurements**~~ done, with the invoice logo and
     erasing a client.
-13. ~~**Arabic and right to left**~~ done across the app. The pages a client
-    opens (invoice, recap, report) are still in English.
+13. ~~**Arabic and right to left**~~ done across the app and the pages a
+    client opens. The hosted legal pages need a human translator.
 14. ~~**Accessibility and resilience**~~ done on the web build and in the
     source. Still to do on a phone: a pass with VoiceOver and TalkBack.
-15. **Retention insights, an ICS feed, recurring invoices.**
+15. ~~**Retention insights, an ICS feed, recurring invoices**~~ done, with VAT
+    on invoices.
 
 Carried over from main: a payment provider (an App Store subscription, never
 a link to buy outside it), data export, sweeping abandoned uploads, rate

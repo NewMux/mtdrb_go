@@ -18,7 +18,7 @@
  * and waiting to be celebrated, achieved last month. Intake is mostly done,
  * with gaps for the profile to flag, and one client archived. The business
  * side has a price list, half a year of expenses with one entered twice and
- * voided, and an invoice issued by mistake.
+ * voided, an invoice issued by mistake, and two invoices that repeat.
  */
 
 import type { Database } from '@/db/types';
@@ -29,6 +29,7 @@ import { EXERCISE_LIBRARY, TEMPLATES } from '@/features/library';
 import { PARQ_QUESTIONS } from '@/features/intake';
 import { alternatives } from '@/features/logger';
 import { nextSession } from '@/features/programs';
+import { nextFrom, type Cadence, type RecurringLine } from '@/features/recurring';
 
 export const DEMO_ACCOUNT: Account = {
   user_id: 'demo-user',
@@ -700,6 +701,33 @@ const DEMO_OFFERS = [
   { name: 'New Year Starter', kind: 'session_pack', credits: 5, minor: 22_500, days: 60, archived: true },
 ];
 
+/**
+ * Two invoices that repeat, and a client who reads Arabic. A retainer due on
+ * the first of the month and a pack every four weeks: what each would bill is
+ * the person's own usual pack.
+ */
+async function seedRepeats(db: Database, now: Date): Promise<void> {
+  const idOf = async (name: string) => (await db.selectOne<{ id: string }>('SELECT id FROM clients WHERE full_name = ?', [name]))?.id;
+  await db.execute(`UPDATE clients SET language = 'ar' WHERE full_name = 'Aisha Kone'`);
+  const repeat = async (name: string, lines: RecurringLine[], cadence: Cadence, every: number, starts: Date, auto: boolean) => {
+    const client = await idOf(name);
+    if (!client) return;
+    const startsOn = ymd(starts);
+    const terms = { startsOn, cadence, every, endsOn: null };
+    const tomorrow = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+    await db.execute(
+      `INSERT INTO recurring_invoices (id, client_id, currency, lines, notes, cadence, every, starts_on, next_run_on, auto_issue, due_days, created_at, updated_at)
+       VALUES (?, ?, 'EUR', ?, '', ?, ?, ?, ?, ?, 14, ?, ?)`,
+      [newId(), client, JSON.stringify(lines), cadence, every, startsOn, nextFrom(terms, tomorrow), auto ? 1 : 0, iso(starts), iso(starts)],
+    );
+  };
+  // Neither has had its first date yet, so there is no made invoice to be missing.
+  await repeat('Dana Rivers', [{ kind: 'service', description: 'Monthly coaching', quantity: 1, unit_price_minor: 18_000 }],
+    'monthly', 1, new Date(now.getFullYear(), now.getMonth() + 1, 1, 9), true);
+  await repeat('Leo Martins', [{ kind: 'package', description: '10-session personal training package', quantity: 1, unit_price_minor: 50_000, package_credits: 10, credits_expire_days: 180 }],
+    'weekly', 4, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 9, 9), false);
+}
+
 /** The categories a practice starts with on the server (internal/ledger). */
 const EXPENSE_CATEGORIES: [string, string][] = [
   ['expense_floor_rent', 'Floor Rent'], ['expense_equipment', 'Equipment'], ['expense_certifications', 'Certifications'],
@@ -761,6 +789,8 @@ export async function seedBusiness(db: Database): Promise<void> {
     await spend(day(64), 8_990, 'expense_equipment', 'digital_wallet', 'Kit Shop', 'Two kettlebells');
     await spend(day(20), 6_500, own, 'bank_transfer', 'Music licensing office');
     await spend(day(3), 3_450, 'expense_equipment', 'cash', 'Kit Shop', 'Resistance bands');
+
+    await seedRepeats(db, now);
 
     // An invoice issued to the wrong person and voided: its number stays used.
     const tom = await db.selectOne<{ id: string }>(`SELECT id FROM clients WHERE full_name = 'Tom O''Brien'`);

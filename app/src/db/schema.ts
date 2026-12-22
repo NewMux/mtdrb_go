@@ -42,6 +42,7 @@ export const SYNC_TABLES = [
   'payment_methods',
   'expenses',
   'expense_categories',
+  'recurring_invoices',
 ] as const;
 
 export type SyncTable = (typeof SYNC_TABLES)[number];
@@ -466,6 +467,32 @@ export const UPGRADES: SchemaUpgrade[] = [
       `ALTER TABLE settings ADD COLUMN logo_media_id TEXT`,
     ],
     resync: ['progress_photos', 'settings', 'clients'],
+  },
+  {
+    // The VAT frozen on each invoice, invoices that repeat (their lines are
+    // JSON text, as on the server), the language a client reads, and how long
+    // without training makes one inactive.
+    version: 13,
+    statements: [
+      `ALTER TABLE invoices ADD COLUMN net_minor INTEGER`,
+      `ALTER TABLE invoices ADD COLUMN vat_minor INTEGER`,
+      `ALTER TABLE invoices ADD COLUMN vat_rate_bp INTEGER`,
+      `ALTER TABLE invoices ADD COLUMN vat_number TEXT`,
+      `ALTER TABLE invoices ADD COLUMN recurring_invoice_id TEXT`,
+      `ALTER TABLE clients ADD COLUMN language TEXT`,
+      `ALTER TABLE settings ADD COLUMN inactive_after_days INTEGER`,
+      `CREATE TABLE IF NOT EXISTS recurring_invoices (
+         id TEXT PRIMARY KEY NOT NULL, client_id TEXT NOT NULL,
+         currency TEXT, lines TEXT NOT NULL, notes TEXT,
+         cadence TEXT NOT NULL, every INTEGER NOT NULL DEFAULT 1,
+         starts_on TEXT NOT NULL, ends_on TEXT, next_run_on TEXT, last_run_on TEXT,
+         auto_issue INTEGER NOT NULL DEFAULT 0, due_days INTEGER, payment_method_id TEXT,
+         paused_at TEXT, problem TEXT,
+         created_at TEXT, updated_at TEXT, deleted_at TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS recurring_client_idx ON recurring_invoices (client_id)`,
+    ],
+    resync: ['invoices', 'clients', 'settings', 'recurring_invoices'],
   },
 ];
 

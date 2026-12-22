@@ -8,6 +8,7 @@ import { buildMessage, MESSAGE_KINDS, type MessageContext } from '@/features/mes
 const CLIENT: MessageContext = {
   firstName: 'Dana', trainerName: 'Sam', creditsRemaining: 2,
   nextSession: new Date(2026, 11, 17, 18, 30).toISOString(), owed: { minor: 30_000, currency: 'EUR' }, goalTitle: 'Back Squat 100 kg',
+  nextExpiry: '2026-12-28',
 };
 const BARE: MessageContext = { firstName: 'Dana', trainerName: 'Sam', creditsRemaining: 0 };
 
@@ -37,6 +38,11 @@ describe('messages', () => {
     const text = buildMessage('reminder', CLIENT, 'en');
     expect(text).toMatch(/17/);
     expect(text).toMatch(/18:30|6:30/);
+  });
+
+  it('gives the day a pack ends, in the language it is read in', () => {
+    expect(buildMessage('expiring', CLIENT, 'en')).toContain('28 December');
+    expect(buildMessage('expiring', CLIENT, 'ar')).toMatch(/28 ديسمبر/);
   });
 
   it('names the amount owed and the goal reached', () => {

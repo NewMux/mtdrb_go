@@ -419,16 +419,17 @@ const TIP_LIMIT = 4;
 
 const NUDGE_ICON: Record<Nudge['kind'], IconName> = {
   renew: 'cart', overdue: 'invoice', inactive: 'message', unmarked: 'checkCircle', clearance: 'shield',
-  goal_reached: 'trophy', goal_behind: 'target', draft: 'invoice',
+  goal_reached: 'trophy', goal_behind: 'target', draft: 'invoice', falling: 'down', expiring: 'hourglass',
 };
 /** Where pressing one goes, which its words do not say. */
 const HINT: Record<Nudge['kind'], TKey> = {
   renew: 'home.opensClient', overdue: 'home.opensInvoices', inactive: 'home.opensClient', unmarked: 'home.opensCalendar',
   clearance: 'home.opensClient', goal_reached: 'home.opensClient', goal_behind: 'home.opensClient', draft: 'home.opensInvoice',
+  falling: 'home.opensClient', expiring: 'home.opensClient',
 };
 const NUDGE_HUE: Record<Nudge['kind'], Hue> = {
   renew: 'orange', overdue: 'red', inactive: 'indigo', unmarked: 'green', clearance: 'pink',
-  goal_reached: 'green', goal_behind: 'orange', draft: 'orange',
+  goal_reached: 'green', goal_behind: 'orange', draft: 'orange', falling: 'indigo', expiring: 'orange',
 };
 
 /** "60m", narrow enough to sit under the start time. */

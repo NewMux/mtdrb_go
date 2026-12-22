@@ -18,11 +18,13 @@ export interface MessageContext {
   owed?: { minor: number; currency: string } | null;
   /** A goal just reached, for the congratulations message. */
   goalTitle?: string | null;
+  /** The day a pack with sessions left on it ends. */
+  nextExpiry?: string | null;
 }
 
-export type MessageKind = 'renewal' | 'reminder' | 'missed' | 'invoice' | 'goal' | 'progress';
+export type MessageKind = 'renewal' | 'reminder' | 'missed' | 'invoice' | 'goal' | 'progress' | 'expiring';
 
-export const MESSAGE_KINDS: readonly MessageKind[] = ['renewal', 'reminder', 'missed', 'invoice', 'goal', 'progress'];
+export const MESSAGE_KINDS: readonly MessageKind[] = ['renewal', 'expiring', 'reminder', 'missed', 'invoice', 'goal', 'progress'];
 
 /**
  * One message, in the language it will be read in.
@@ -37,6 +39,9 @@ export function buildMessage(kind: MessageKind, c: MessageContext, locale: Local
   switch (kind) {
     case 'renewal':
       return c.creditsRemaining > 0 ? t('messages.renewal', { ...who, count: c.creditsRemaining }) : t('messages.renewalOut', who);
+    // Only offered with a pack that is ending; without one there is nothing to say but "renew".
+    case 'expiring':
+      return c.nextExpiry ? t('messages.expiring', { ...who, date: date(c.nextExpiry, 'long') }) : buildMessage('renewal', c, locale);
     case 'reminder':
       return c.nextSession
         ? t('messages.reminder', { ...who, when: t('messages.at', { day: date(c.nextSession, 'long'), time: time(c.nextSession) }) })

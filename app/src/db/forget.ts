@@ -29,7 +29,7 @@ export async function forgetPractice(db: Database): Promise<void> {
 /** What is only ever about one client. Their invoices, payments, packages, credits and attendance are the books'. */
 const ABOUT_A_CLIENT = [
   'biometric_entries', 'progress_photos', 'photo_queue', 'client_goals', 'client_notes', 'client_injuries',
-  'parq_responses', 'waiver_signatures', 'program_assignments',
+  'parq_responses', 'waiver_signatures', 'program_assignments', 'recurring_invoices',
 ];
 
 /**
@@ -58,7 +58,9 @@ export async function forgetClient(db: Database, clientId: string): Promise<void
          OR (type = 'client.create' AND json_extract(data, '$.id') = ?1)
          OR json_extract(data, '$.workout_id') IN (${workouts})
          OR (type = 'goal.status' AND json_extract(data, '$.goal_id') IN (SELECT id FROM client_goals WHERE client_id = ?1))
-         OR (type = 'injury.status' AND json_extract(data, '$.injury_id') IN (SELECT id FROM client_injuries WHERE client_id = ?1))`,
+         OR (type = 'injury.status' AND json_extract(data, '$.injury_id') IN (SELECT id FROM client_injuries WHERE client_id = ?1))
+         OR (type IN ('recurring_invoice.pause', 'recurring_invoice.delete')
+             AND json_extract(data, '$.id') IN (SELECT id FROM recurring_invoices WHERE client_id = ?1))`,
     [clientId]);
   await db.execute(`DELETE FROM set_logs WHERE workout_session_id IN (${workouts})`, [clientId]);
   await db.execute(`DELETE FROM workout_exercises WHERE workout_session_id IN (${workouts})`, [clientId]);

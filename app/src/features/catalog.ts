@@ -86,8 +86,9 @@ export function expiryFor(offer: Pick<LocalOffer, 'validityDays'>, soldOn: Date 
 
 /**
  * What a client is charged for an offer. One quoted "plus VAT" by a practice
- * registered for it has the tax put on here: an invoice carries one figure,
- * so leaving it off would have the trainer pay it out of their own pocket.
+ * registered for it has the tax put on here: the prices on an invoice include
+ * VAT and it is split back out at issue, so leaving it off would have the
+ * trainer pay it out of their own pocket.
  */
 export function chargedMinor(
   offer: Pick<LocalOffer, 'priceMinor' | 'priceIncludesVat'>, practice: { vatRegistered: boolean; vatRateBp: number } | null,

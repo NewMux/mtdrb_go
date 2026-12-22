@@ -160,6 +160,9 @@ function Shell() {
         <Stack.Screen name="invoice/[id]" options={{ title: t('titles.invoice') }} />
         <Stack.Screen name="expense/new" options={{ title: t('titles.newExpense'), ...sheet }} />
         <Stack.Screen name="expense/[id]" options={{ title: t('titles.expense') }} />
+        <Stack.Screen name="recurring/index" options={{ title: t('titles.recurring') }} />
+        <Stack.Screen name="recurring/edit" options={{ title: t('titles.recurringEdit'), ...sheet }} />
+        <Stack.Screen name="insights" options={{ title: t('titles.insights') }} />
         <Stack.Screen name="reports" options={{ title: t('titles.reports') }} />
         <Stack.Screen name="session/new" options={{ title: t('titles.book'), ...sheet }} />
         <Stack.Screen name="session/[id]" options={{ title: t('titles.session'), ...sheet }} />
@@ -186,6 +189,7 @@ function Shell() {
         <Stack.Screen name="settings/session-type" options={{ title: t('titles.sessionType'), ...sheet }} />
         <Stack.Screen name="settings/schedule" options={{ title: t('titles.schedule') }} />
         <Stack.Screen name="settings/policies" options={{ title: t('titles.policies') }} />
+        <Stack.Screen name="settings/calendar" options={{ title: t('titles.calendarFeed') }} />
         <Stack.Screen name="settings/preferences" options={{ title: t('titles.preferences') }} />
         <Stack.Screen name="settings/security" options={{ title: t('titles.security') }} />
         <Stack.Screen name="settings/delete-account" options={{ title: t('titles.deleteAccount') }} />

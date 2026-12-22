@@ -134,6 +134,16 @@ describe('local queries', () => {
     expect(profile?.nextExpiry).toBe('2026-12-01');
   });
 
+  it('knows what the client reads: their own language, else the practice\'s', async () => {
+    expect((await clientDetail(db, 'c1'))?.reads).toBeNull();
+    await db.execute(`INSERT INTO settings (id, language, document_language) VALUES ('t', 'en', 'bilingual')`);
+    expect((await clientDetail(db, 'c1'))?.reads).toBe('en');
+    await db.execute(`UPDATE settings SET document_language = 'ar'`);
+    expect(await clientDetail(db, 'c1')).toMatchObject({ language: null, reads: 'ar' });
+    await db.execute(`UPDATE clients SET language = 'en' WHERE id = 'c1'`);
+    expect(await clientDetail(db, 'c1')).toMatchObject({ language: 'en', reads: 'en' });
+  });
+
   it('shows an overdrawn client as negative, not as zero', async () => {
     await db.execute(`INSERT INTO packages (id, client_id, credits_remaining, status)
       VALUES ('p9','c2',-2,'exhausted')`);

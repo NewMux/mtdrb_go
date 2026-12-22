@@ -24,7 +24,9 @@ import { inFilter, isOpen, isOverdue, isUnfinished, listInvoices, type InvoiceFi
 import { listExpenses, spentByCategory } from '@/features/expenses';
 import { collectedByMonth, practiceStats, recentPayments } from '@/features/insights';
 import { lowBalanceClients } from '@/features/queries';
+import { listRecurring } from '@/features/recurring';
 import { periodAt } from '@/features/reports';
+import { atRisk, mayLeave } from '@/features/retention';
 import { useT } from '@/i18n';
 import { localDay } from '@/lib/day';
 import { DEMO, useApp, useQuery } from '@/state/app';
@@ -97,6 +99,10 @@ function Overview({ reload }: { reload: number }) {
   const lowBalance = useLowBalance();
   const renewals = useQuery((db) => lowBalanceClients(db, lowBalance), [lowBalance]);
 
+  // Those running low have the list below; this counts who may be leaving.
+  const risks = useQuery((db) => atRisk(db), []);
+  const drifting = (risks.data ?? []).filter(mayLeave).length;
+
   const load = useCallback(async () => {
     if (DEMO) return;
     setLoading(true);
@@ -116,8 +122,8 @@ function Overview({ reload }: { reload: number }) {
 
   useEffect(() => { void load(); }, [load, revision, reload]);
   useFocusEffect(useCallback(() => {
-    invoices.reload(); months.reload(); stats.reload(); spent.reload(); renewals.reload();
-  }, [invoices.reload, months.reload, stats.reload, spent.reload, renewals.reload]));
+    invoices.reload(); months.reload(); stats.reload(); spent.reload(); renewals.reload(); risks.reload();
+  }, [invoices.reload, months.reload, stats.reload, spent.reload, renewals.reload, risks.reload]));
 
   const today = localDay();
   const open = (invoices.data ?? []).filter(isOpen);
@@ -177,7 +183,9 @@ function Overview({ reload }: { reload: number }) {
       </Section>
 
       <Section>
-        <ListRow first icon="trend" hue="green" title={t('books.reports')} subtitle={t('books.reportsBody')} onPress={() => router.push('/reports')} />
+        <ListRow first icon="clients" hue={drifting > 0 ? 'orange' : 'tint'} title={t('books.insights')}
+          subtitle={drifting > 0 ? t('books.atRisk', { count: drifting }) : t('books.insightsBody')} onPress={() => router.push('/insights')} />
+        <ListRow icon="trend" hue="green" title={t('books.reports')} subtitle={t('books.reportsBody')} onPress={() => router.push('/reports')} />
       </Section>
 
       {!summary && !failure && !DEMO && !loading ? (
@@ -208,29 +216,36 @@ function Overview({ reload }: { reload: number }) {
 }
 
 /**
- * Sales that were drafted and never issued. Each opens its invoice, which is
- * where it is issued or deleted: those ask the server, and say so if they fail.
+ * Drafts: what a repeating invoice made for the trainer to check, and sales
+ * that dropped before they were issued. Each opens its invoice, which is where
+ * it is issued or deleted: those ask the server, and say so if they fail.
  */
 function Unfinished({ invoices }: { invoices: InvoiceRow[] }) {
   const { account } = useApp();
   const { t } = useT();
   const router = useRouter();
   const drafts = invoices.filter(isUnfinished);
-  if (drafts.length === 0) return null;
+  const rows = (some: InvoiceRow[]) => some.map((inv, i) => (
+    <ListRow
+      key={inv.id}
+      first={i === 0}
+      leading={<Avatar name={inv.clientName} size={36} />}
+      title={inv.clientName}
+      subtitle={t('invoices.notIssued')}
+      trailing={<AmountTag amount={money(inv.totalMinor, inv.currency || account?.currency || 'EUR')} tag={<InvoiceTag invoice={inv} />} />}
+      onPress={() => router.push({ pathname: '/invoice/[id]', params: { id: inv.id } })}
+    />
+  ));
+  const [ready, dropped] = [drafts.filter((d) => d.recurringId), drafts.filter((d) => !d.recurringId)];
   return (
-    <Section title={t('invoices.unfinished', { count: drafts.length })} footer={t('invoices.unfinishedNote')}>
-      {drafts.map((inv, i) => (
-        <ListRow
-          key={inv.id}
-          first={i === 0}
-          leading={<Avatar name={inv.clientName} size={36} />}
-          title={inv.clientName}
-          subtitle={t('invoices.notIssued')}
-          trailing={<AmountTag amount={money(inv.totalMinor, inv.currency || account?.currency || 'EUR')} tag={<InvoiceTag invoice={inv} />} />}
-          onPress={() => router.push({ pathname: '/invoice/[id]', params: { id: inv.id } })}
-        />
-      ))}
-    </Section>
+    <>
+      {ready.length > 0 ? (
+        <Section title={t('invoices.ready', { count: ready.length })} footer={t('invoices.readyNote')}>{rows(ready)}</Section>
+      ) : null}
+      {dropped.length > 0 ? (
+        <Section title={t('invoices.unfinished', { count: dropped.length })} footer={t('invoices.unfinishedNote')}>{rows(dropped)}</Section>
+      ) : null}
+    </>
   );
 }
 
@@ -238,7 +253,7 @@ const FILTERS: InvoiceFilter[] = ['open', 'overdue', 'paid', 'void', 'all'];
 
 function Invoices() {
   const { account } = useApp();
-  const { t, due } = useT();
+  const { t, due, number } = useT();
   const router = useRouter();
   const [filter, setFilter] = useState<InvoiceFilter>('open');
   const [shown, setShown] = useState(PAGE);
@@ -253,9 +268,23 @@ function Invoices() {
     rows.sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'));
   }
   const sell = () => router.push({ pathname: '/client/pick', params: { next: 'sell' } });
+  const repeating = useQuery((db) => listRecurring(db), []);
+  useFocusEffect(useCallback(() => { repeating.reload(); }, [repeating.reload]));
+  const active = (repeating.data ?? []).filter((r) => !r.paused && r.nextRunOn !== null).length;
+  const repeats = (
+    <Section>
+      <ListRow first icon="repeat" hue="indigo" title={t('recurring.row')} subtitle={repeating.data?.length === 0 ? t('recurring.rowNone') : undefined}
+        value={active > 0 ? number(active) : undefined} onPress={() => router.push('/recurring')} />
+    </Section>
+  );
 
   if (invoices.data && all.length === 0) {
-    return <EmptyState icon="invoice" title={t('invoices.none')} message={t('invoices.noneBody')} action={t('invoices.sell')} onAction={sell} />;
+    return (
+      <>
+        <EmptyState icon="invoice" title={t('invoices.none')} message={t('invoices.noneBody')} action={t('invoices.sell')} onAction={sell} />
+        {repeats}
+      </>
+    );
   }
   return (
     <>
@@ -291,6 +320,7 @@ function Invoices() {
           <MoreRow hidden={rows.length - shown} onPress={() => setShown(shown + PAGE)} />
         </Section>
       )}
+      {repeats}
       <View style={{ paddingHorizontal: space.lg, marginTop: space.xl }}>
         <Button label={t('invoices.sell')} icon="cart" variant="tinted" full onPress={sell} />
       </View>

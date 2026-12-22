@@ -35,7 +35,7 @@ import {
   Avatar, Banner, Body, Button, Card, FieldRow, HStack, IconBubble, ListRow, Section, Segmented, T, tap, ToggleRow, VStack,
 } from '@/ui/components';
 import { DateRow } from '@/ui/date-picker';
-import { currencyExponent, money, moneyInput, parseMoney, parseReps } from '@/ui/format';
+import { currencyExponent, money, moneyInput, parseMoney, parseReps, ratePercent } from '@/ui/format';
 import { useIsOwner } from '@/ui/settings';
 import { space } from '@/ui/theme';
 
@@ -64,7 +64,7 @@ function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number |
   const router = useRouter();
   const i18n = useT();
   const attempt = useAttempt();
-  const { t } = i18n;
+  const { t, number } = i18n;
   const owner = useIsOwner();
   const practice = useQuery((d) => practiceProfile(d), []).data;
   const methods = useQuery((d) => paymentMethods(d), []).data;
@@ -89,7 +89,12 @@ function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number |
 
   const creditCount = offer ? offer.credits : parseReps(credits);
   const priceMinor = offer ? offer.priceMinor : parseMoney(price, currency);
-  const total = creditCount === null || priceMinor === null ? null : offer ? priceMinor : creditCount * priceMinor;
+  const typed = creditCount === null || priceMinor === null ? null : offer ? priceMinor : creditCount * priceMinor;
+  // The prices on an invoice include VAT. A practice that quotes "plus VAT"
+  // types its own price here, and the tax goes on the whole pack: on each
+  // session it would be rounded once for every one of them.
+  const plusVat = offer === null && practice?.vatRegistered === true && !practice.pricesIncludeVat;
+  const total = typed === null || !plusVat ? typed : chargedMinor({ priceMinor: typed, priceIncludesVat: false }, practice);
   const chosen = offer !== null || custom;
   const ready = chosen && total !== null && creditCount !== null && creditCount >= 1 && (offer !== null || description.trim() !== '');
 
@@ -109,6 +114,7 @@ function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number |
         clientId: client, credits: creditCount, currency, dueDate, expiresOn,
         ...(offer
           ? { description: offer.name, unitPriceMinor: 0, packPriceMinor: offer.priceMinor }
+          : plusVat ? { description: description.trim(), unitPriceMinor: 0, packPriceMinor: total }
           : { description: description.trim(), unitPriceMinor: priceMinor }),
       };
       const result = await sellPackage(api, sale, keyFor(sale));
@@ -274,6 +280,7 @@ function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number |
             <T variant="metricSmall">{!chosen || total === null ? '—' : money(total, currency)}</T>
           </HStack>
         </Card>
+        {plusVat && custom ? <T variant="footnote" tone="label2">{t('sell.plusVat', { rate: ratePercent(practice.vatRateBp, number) })}</T> : null}
         {error ? <Banner tone="red" message={error} /> : null}
         <Button
           label={paidNow ? t('sell.issueAndRecord') : t('sell.issue')}

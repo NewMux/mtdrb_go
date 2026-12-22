@@ -180,6 +180,12 @@ describe('invoices on the device', () => {
     expect((await waitingPayments(db)).get('b')).toBeUndefined();
   });
 
+  it('shows VAT as it was frozen, and none where none was kept', async () => {
+    await db.execute(`UPDATE invoices SET net_minor = 47619, vat_minor = 2381, vat_rate_bp = 500, vat_number = '100123456700003' WHERE id = 'a'`);
+    expect(await invoiceDetail(db, 'a')).toMatchObject({ netMinor: 47_619, vatMinor: 2_381, vatRateBp: 500, vatNumber: '100123456700003' });
+    expect(await invoiceDetail(db, 'b')).toMatchObject({ netMinor: null, vatMinor: null, vatRateBp: null, vatNumber: null, recurringId: null });
+  });
+
   it('keeps a payment taken back in the list, marked, and owes the money again', async () => {
     await db.execute(
       `INSERT INTO payments (id, invoice_id, amount_minor, currency, instrument, received_on) VALUES ('p1', 'b', 20000, 'EUR', 'cash', '2026-05-02')`,

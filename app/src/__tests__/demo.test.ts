@@ -5,6 +5,8 @@ import { migrate } from '@/db/migrate';
 import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
 import { needsSetup, setupChecklist } from '@/features/onboarding';
 import { localDay } from '@/lib/day';
+import { listRecurring } from '@/features/recurring';
+import { atRisk, practiceInsights } from '@/features/retention';
 
 /**
  * The demo builds its device the way a phone does — the versioned migrations
@@ -47,6 +49,21 @@ describe('the demo device', () => {
     // Everything but sharing an invoice, which needs a server to make the link.
     const list = await setupChecklist(db);
     expect(list.items.filter((i) => !i.done).map((i) => i.key)).toEqual(['invoice']);
+    db.close();
+  });
+
+  it('has something behind every insight, and invoices that repeat', async () => {
+    const db = new MemoryDatabase();
+    await seedDemo(db);
+    const repeats = await listRecurring(db);
+    expect(repeats.map((r) => r.clientName).sort()).toEqual(['Dana Rivers', 'Leo Martins']);
+    for (const r of repeats) expect(r.nextRunOn! > localDay()).toBe(true);
+    const risks = await atRisk(db);
+    expect(risks.find((c) => c.name === "Tom O'Brien")?.reasons[0]?.kind).toBe('inactive');
+    const i = await practiceInsights(db, 6);
+    expect(i.retention.of).toBeGreaterThan(0);
+    expect(i.busiest.length).toBeGreaterThan(0);
+    expect(i.collected.length).toBeGreaterThan(0);
     db.close();
   });
 
