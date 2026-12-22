@@ -643,6 +643,7 @@ function NotesTab({ clientId, firstName, background, onChanged }: {
 
 function TrainingTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb' }) {
   const router = useRouter();
+  const { t } = useT();
   const lifts = useQuery((d) => liftRecords(d, clientId, 6), [clientId]);
   const workouts = useQuery((d) => recentWorkouts(d, clientId, 8), [clientId]);
   const [open, setOpen] = useState<string | null>(null);
@@ -675,6 +676,10 @@ function TrainingTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
             value={w.status === 'completed' ? undefined : 'In progress'}
             valueTone="orange"
             onPress={() => router.push({ pathname: '/workout/[id]', params: { id: w.id, client: clientId } })}
+            trailing={w.status === 'completed' && w.setCount > 0 ? (
+              <IconButton icon="share" size={44} variant="gray" label={t('shares.shareWorkout', { date: shortDate(w.performedOn) })}
+                onPress={() => router.push({ pathname: '/workout/share', params: { id: w.id } })} />
+            ) : undefined}
           />
         ))}
       </Section>
@@ -721,6 +726,8 @@ function halfKg(grams: number): number {
 
 function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb' }) {
   const { db, touch, syncNow } = useApp();
+  const router = useRouter();
+  const { t } = useT();
   const history = useQuery((d) => biometricHistory(d, clientId, 24), [clientId]);
   const goals = useQuery((d) => listGoals(d, clientId), [clientId]);
   const [adding, setAdding] = useState(false);
@@ -753,6 +760,13 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
 
   return (
     <>
+      <Section title={t('shares.section')} footer={t('shares.sectionHint')}>
+        <ListRow first icon="trend" hue="indigo" title={t('shares.reportTitle')} subtitle={t('shares.reportRow')}
+          onPress={() => router.push({ pathname: '/client/report', params: { client: clientId } })} />
+        <ListRow icon="link" hue="tint" title={t('shares.linksTitle')} subtitle={t('shares.linksRow')}
+          onPress={() => router.push({ pathname: '/client/links', params: { client: clientId } })} />
+      </Section>
+
       <Section title="Body Weight" action={adding ? 'Cancel' : 'Add'} onAction={() => setAdding(!adding)} plain>
         {adding ? (
           <Card style={{ marginBottom: space.md }}>

@@ -2,17 +2,17 @@
  * The end of a workout: what was done, and anything worth celebrating.
  *
  * A client who sees their numbers go up keeps coming back, so the summary
- * can be sent to them as a message — a plain recap, no app or login needed.
+ * leads to a recap to send them: a page or a message, no app or login needed.
  */
 
 import React from 'react';
-import { Share, View } from 'react-native';
+import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { e1rm } from '@/features/insights';
 import { slotRecords } from '@/features/logger';
 import { workoutSets } from '@/features/queries';
+import { workoutRecords } from '@/features/shares';
 import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import { Body, Button, Card, HStack, IconBubble, ListRow, Section, T, VStack } from '@/ui/components';
@@ -30,29 +30,7 @@ export default function SummaryScreen() {
   const sets = useQuery((d) => workoutSets(d, id), [id]);
   const slots = useQuery((d) => slotRecords(d, id), [id]);
   const client = useQuery((d) => d.selectOne<{ client_id: string }>(`SELECT client_id FROM workout_sessions WHERE id = ?`, [id]), [id]);
-  const records = useQuery(async (d) => {
-    // Lifts where today's best estimated max beats every earlier session.
-    const today = (await workoutSets(d, id)).filter((x) => x.completed === 1 && x.isWarmup !== 1 && x.reps && x.loadGrams);
-    const w = await d.selectOne<{ client_id: string }>(`SELECT client_id FROM workout_sessions WHERE id = ?`, [id]);
-    if (!w) return [] as string[];
-    const out: string[] = [];
-    const byLift = new Map<string, { name: string; best: number }>();
-    for (const x of today) {
-      const est = e1rm(x.loadGrams!, x.reps!);
-      if (est > (byLift.get(x.exerciseId)?.best ?? 0)) byLift.set(x.exerciseId, { name: x.exerciseName, best: est });
-    }
-    for (const [exerciseId, v] of byLift) {
-      const prev = await d.selectOne<{ best: number | null; n: number }>(
-        `SELECT max(sl.load_grams * (1 + sl.reps / 30.0)) AS best, count(*) AS n
-           FROM set_logs sl JOIN workout_sessions ws ON ws.id = sl.workout_session_id
-          WHERE ws.client_id = ? AND sl.exercise_id = ? AND ws.id != ? AND sl.completed = 1 AND sl.is_warmup = 0
-            AND sl.reps BETWEEN 1 AND 12`,
-        [w.client_id, exerciseId, id],
-      );
-      if (prev && prev.n > 0 && v.best > (prev.best ?? 0) + 1) out.push(v.name);
-    }
-    return out;
-  }, [id]);
+  const records = useQuery((d) => workoutRecords(d, id), [id]);
 
   const done = (sets.data ?? []).filter((x) => x.completed === 1 && x.isWarmup !== 1);
   const volume = done.reduce((n, x) => n + (x.reps ?? 0) * (x.loadGrams ?? 0), 0);
@@ -63,25 +41,11 @@ export default function SummaryScreen() {
     if (x.loadGrams && (!cur.top || x.loadGrams > cur.top.load)) cur.top = { load: x.loadGrams, reps: x.reps ?? 0 };
     lifts.set(x.exerciseId, cur);
   }
-  // Seen here by the trainer, and left out of the message to the client: a
-  // coaching note is not written for them.
+  // Seen here by the trainer. The recap leaves them out unless asked: a
+  // coaching note is not written for the client.
   const notes = (slots.data ?? []).filter((x) => x.notes);
   const insteadOf = new Map((slots.data ?? []).flatMap((x) => (x.swappedFromName ? [[x.exerciseId, x.swappedFromName] as const] : [])));
   const prs = records.data ?? [];
-  const firstName = (name ?? '').split(' ')[0] || 'there';
-
-  const share = async () => {
-    const lines = [...lifts.values()].map((l) => `• ${l.name}: ${l.sets} sets${l.top ? `, top ${formatLoad(l.top.load, units)} × ${l.top.reps}` : ''}`);
-    const text = [
-      `Great session today, ${firstName}! 💪`,
-      '',
-      ...lines,
-      '',
-      `${done.length} sets · ${Math.round(volume / (units === 'kg' ? 1000 : 453.59237)).toLocaleString()} ${units} moved`,
-      prs.length ? `New personal best${prs.length > 1 ? 's' : ''}: ${prs.join(', ')} 🏆` : '',
-    ].filter((l, i, arr) => l !== '' || arr[i - 1] !== '').join('\n');
-    await Share.share({ message: text });
-  };
 
   return (
     <Body contentStyle={{ paddingTop: insets.top + space.xl }}>
@@ -106,7 +70,7 @@ export default function SummaryScreen() {
 
       {prs.length ? (
         <Section title="Personal Records">
-          {prs.map((p, i) => <ListRow key={p} first={i === 0} icon="trophy" hue="yellow" title={p} subtitle="Best estimated max ever" accessory="none" />)}
+          {prs.map((p, i) => <ListRow key={p.exercise} first={i === 0} icon="trophy" hue="yellow" title={p.exercise} subtitle="Best estimated max ever" accessory="none" />)}
         </Section>
       ) : null}
 
@@ -144,7 +108,8 @@ export default function SummaryScreen() {
       ) : null}
 
       <HStack gap={space.sm} style={{ paddingHorizontal: space.lg, marginTop: space.md }}>
-        <Button label="Send to Client" icon="share" variant="tinted" style={{ flex: 1 }} full onPress={() => { void share(); }} />
+        <Button label={t('shares.sendToClient')} icon="share" variant="tinted" style={{ flex: 1 }} full disabled={done.length === 0}
+          onPress={() => router.push({ pathname: '/workout/share', params: { id, ...(minutes ? { minutes } : {}) } })} />
         <Button label="Done" variant="filled" style={{ flex: 1 }} full onPress={() => router.back()} />
       </HStack>
     </Body>

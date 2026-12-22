@@ -28,6 +28,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/reports"
 	"github.com/NewMux/mtdrb_go/internal/scheduling"
 	"github.com/NewMux/mtdrb_go/internal/settings"
+	"github.com/NewMux/mtdrb_go/internal/shares"
 	"github.com/NewMux/mtdrb_go/internal/subscription"
 	"github.com/NewMux/mtdrb_go/internal/sync"
 )
@@ -89,6 +90,7 @@ type Services struct {
 	Scheduling  *scheduling.Service
 	Sync        *sync.Service
 	Dashboard   *dashboard.Service
+	Shares      *shares.Service
 
 	publicBaseURL string
 	authOptions   auth.HandlerOptions
@@ -140,6 +142,7 @@ func New(o Options) *Services {
 	}
 	s.Sync = sync.NewService(wall)
 	s.Dashboard = dashboard.NewService(s.Billing, s.Ledger, wall)
+	s.Shares = shares.NewService(wall)
 	return s
 }
 
@@ -178,6 +181,7 @@ func (s *Services) Handlers() api.Deps {
 			Programming: s.Programming,
 		}),
 		Dashboard:   dashboard.NewHandler(s.Dashboard, pool),
+		Shares:      shares.NewHandler(s.Shares, pool, s.publicBaseURL),
 		TokenIssuer: s.Issuer,
 	}
 	if s.Media != nil {

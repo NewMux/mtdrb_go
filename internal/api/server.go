@@ -27,6 +27,7 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/reports"
 	"github.com/NewMux/mtdrb_go/internal/scheduling"
 	"github.com/NewMux/mtdrb_go/internal/settings"
+	"github.com/NewMux/mtdrb_go/internal/shares"
 	"github.com/NewMux/mtdrb_go/internal/subscription"
 	"github.com/NewMux/mtdrb_go/internal/sync"
 )
@@ -55,6 +56,7 @@ type Deps struct {
 	Settings     *settings.Handler
 	Catalog      *catalog.Handler
 	Subscription *subscription.Handler
+	Shares       *shares.Handler
 	// TokenIssuer is used by the authentication middleware.
 	TokenIssuer *auth.TokenIssuer
 	// Clock decides when a trial has lapsed.
@@ -94,7 +96,7 @@ func (s *Server) routes(deps Deps) chi.Router {
 	r.Get("/healthz", s.healthz)
 	r.Get("/readyz", s.readyz)
 
-	// Shared invoice links. Mounted outside /v1 and outside authentication
+	// Shared invoices, workout recaps and progress reports. Mounted outside /v1 and outside authentication
 	// entirely: the whole point is that a client with no account can open the
 	// link their trainer sent them. Access is controlled by the unguessable
 	// token, and the payload is deliberately narrow.
@@ -102,8 +104,11 @@ func (s *Server) routes(deps Deps) chi.Router {
 	// The token cannot be guessed, but it can be tried: a caller walking
 	// random tokens gets a handful a minute, not thousands. A client opening
 	// the link their trainer sent never notices.
-	r.With(httpx.RateLimit(ratelimit.New(20, 3*time.Second, nil))).
-		Mount("/public", deps.Billing.PublicRoutes())
+	r.Route("/public", func(public chi.Router) {
+		public.Use(httpx.RateLimit(ratelimit.New(20, 3*time.Second, nil)))
+		public.Mount("/invoices", deps.Billing.PublicRoutes())
+		deps.Shares.RegisterPublic(public)
+	})
 
 	// The privacy policy and terms, at the stable URLs the store listings
 	// and the app link to.
@@ -122,12 +127,14 @@ func (s *Server) routes(deps Deps) chi.Router {
 			private.Use(auth.Authenticate(deps.TokenIssuer))
 
 			// What a lapsed account still needs: signing in and out, its
-			// security, its settings and the plan itself.
+			// security, its settings, the plan itself, and closing a page
+			// it once shared about a client.
 			private.Mount("/session", deps.Auth.AuthenticatedRoutes())
 			private.Group(func(trainer chi.Router) {
 				trainer.Use(httpx.RequireTrainer)
 				trainer.Mount("/settings", deps.Settings.Routes())
 				trainer.Mount("/subscription", deps.Subscription.Routes())
+				deps.Shares.RegisterRevoke(trainer)
 			})
 
 			// Everything below is read-only once a trial or plan has lapsed,
@@ -176,6 +183,7 @@ func (s *Server) routes(deps Deps) chi.Router {
 					trainer.Mount("/reports", deps.Reports.Routes())
 					trainer.Mount("/exports", deps.Exports.Routes())
 					trainer.Mount("/programs", deps.Programming.ProgramRoutes())
+					deps.Shares.RegisterTrainer(trainer)
 
 					// Trainer-only: it carries revenue and receivables, which a
 					// portal client must never see.

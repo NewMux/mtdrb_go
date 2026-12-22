@@ -5288,7 +5288,7 @@ export interface paths {
         };
         /**
          * A shared invoice
-         * @description The only unauthenticated surface that carries a practice's data. Serves HTML to a browser and JSON
+         * @description Serves HTML to a browser and JSON
          *     when `Accept` asks for it.
          *
          *     The payload is deliberately narrow — the bill and how to pay it, and
@@ -5314,6 +5314,361 @@ export interface paths {
                     content: {
                         "text/html": string;
                         "application/json": components["schemas"]["PublicInvoice"];
+                    };
+                };
+                /** @description No such link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workouts/{workoutID}/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workoutID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint a link to a workout's recap
+         * @description The recap is taken now and does not change afterwards: a note typed on
+         *     the workout next week never reaches a page already sent. The trainer's
+         *     own notes stay out unless `include_notes` asks for them.
+         *
+         *     The URL is returned **once**; only the token's hash is stored. Calling
+         *     again replaces the previous link to the same workout. The link closes
+         *     after 90 days, when revoked, or when the workout or client is deleted.
+         *     Trainer only, and only for a completed workout.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workoutID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The trainer's words to the client */
+                        message?: string;
+                        /** @default false */
+                        include_notes?: boolean;
+                        duration_minutes?: number | null;
+                        units?: components["schemas"]["DisplayUnits"];
+                    };
+                };
+            };
+            responses: {
+                /** @description The link */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NewShareLink"];
+                    };
+                };
+                /** @description No such workout */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description `invalid_state_transition`: the workout is not finished */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/progress-report/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint a link to a client's month
+         * @description Attendance, training totals, personal records, goals and how
+         *     measurements moved, each as it stood at the end of the month (or today,
+         *     for the month still running), in the practice's time zone. A snapshot,
+         *     like a recap; the link closes after a year, when revoked, or when the
+         *     client is deleted. Calling again replaces the previous link to the same
+         *     month.
+         *
+         *     Refused for a month that has not started or in which nothing was
+         *     recorded.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date
+                         * @description Any day in the month
+                         */
+                        month: string;
+                        message?: string;
+                        /**
+                         * @description Also decides goals on weight, body fat and circumferences.
+                         * @default true
+                         */
+                        include_measurements?: boolean;
+                        units?: components["schemas"]["DisplayUnits"];
+                    };
+                };
+            };
+            responses: {
+                /** @description The link */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NewShareLink"];
+                    };
+                };
+                /** @description No such client */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clients/{clientID}/share-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A client's links that still open
+         * @description Newest first. A link's address cannot be shown again, because it was never stored.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    clientID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Links */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            share_links: components["schemas"]["ShareLink"][];
+                        };
+                    };
+                };
+                /** @description No such client */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/share-links/{linkID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                linkID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Close a link
+         * @description The page stops opening at once and its stored copy is erased. Works on
+         *     a lapsed plan too: a trainer can always take back what they sent.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    linkID: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Closed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No open link with that id */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/workouts/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A shared workout recap
+         * @description HTML to a browser, JSON when `Accept` asks for it. A first name and the
+         *     workout, and nothing else about the client. Revoked, expired and forged
+         *     tokens are all the same 404. Rate limited per address.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The recap */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                        "application/json": components["schemas"]["WorkoutRecap"];
+                    };
+                };
+                /** @description No such link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/reports/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A shared progress report
+         * @description As the recap above, for a client's month.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                        "application/json": components["schemas"]["ProgressReport"];
                     };
                 };
                 /** @description No such link */
@@ -7957,6 +8312,137 @@ export interface components {
                 reference?: string;
                 methods?: components["schemas"]["PaymentMethod"][];
             };
+        };
+        /**
+         * @description What the page prints loads and weights in. Stored values stay in grams.
+         * @default kg
+         * @enum {string}
+         */
+        DisplayUnits: "kg" | "lb";
+        ShareLink: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "workout" | "progress_report";
+            /** Format: uuid */
+            client_id: string;
+            /** Format: uuid */
+            workout_id: string | null;
+            /**
+             * Format: date
+             * @description The workout's day, or the first of the month reported
+             */
+            day: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        NewShareLink: components["schemas"]["ShareLink"] & {
+            /** Format: uri */
+            url: string;
+            token: string;
+        };
+        /**
+         * @description A lift whose best estimated one-rep max (Epley, sets of 1 to 12) beat
+         *     everything before it. A first attempt is not a record.
+         */
+        PersonalRecord: {
+            exercise: string;
+            /** Format: int64 */
+            load_grams: number;
+            reps: number;
+            /** Format: int64 */
+            e1rm_grams: number;
+            /** Format: int64 */
+            previous_e1rm_grams: number;
+        };
+        WorkoutRecap: {
+            business_name: string;
+            client_first_name: string;
+            message: string;
+            units: components["schemas"]["DisplayUnits"];
+            /** Format: date */
+            performed_on: string;
+            duration_minutes: number | null;
+            /** @description Working sets done */
+            sets: number;
+            /** Format: int64 */
+            volume_grams: number;
+            /** @description In the order they were done. */
+            exercises: {
+                name: string;
+                /** @description Empty unless notes were included */
+                note: string;
+                sets: {
+                    reps: number | null;
+                    load_grams: number | null;
+                    note: string;
+                }[];
+            }[];
+            records: components["schemas"]["PersonalRecord"][];
+        };
+        ProgressReport: {
+            business_name: string;
+            client_first_name: string;
+            message: string;
+            units: components["schemas"]["DisplayUnits"];
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            /** @description False while the month was still running when it was shared */
+            complete: boolean;
+            attendance: {
+                attended: number;
+                /** @description Attended, missed or cancelled late */
+                counted: number;
+            };
+            training: {
+                workouts: number;
+                sets: number;
+                /** Format: int64 */
+                volume_grams: number;
+            };
+            records: components["schemas"]["PersonalRecord"][];
+            goals: components["schemas"]["ReportGoal"][];
+            measurements: components["schemas"]["ReportMeasurement"][];
+        };
+        /**
+         * @description A goal as it stood at the end of the period. Values are in the metric's
+         *     own integer unit, except `sessions_per_week`, an average to one decimal.
+         */
+        ReportGoal: {
+            title: string;
+            /** @enum {string} */
+            metric: "body_weight" | "body_fat" | "lift_1rm" | "sessions_per_week" | "circumference" | "distance_time" | "custom";
+            exercise: string | null;
+            site: string | null;
+            distance_metres: number | null;
+            custom_unit: string;
+            start: number | null;
+            current: number | null;
+            target: number | null;
+            percent: number | null;
+            /** Format: date */
+            target_date: string | null;
+            /** Format: date */
+            achieved_on: string | null;
+        };
+        /**
+         * @description From the last reading before the period, or the first in it, to the last
+         *     in it. `from` is null when there is only one reading.
+         */
+        ReportMeasurement: {
+            /** @enum {string} */
+            metric: "body_weight" | "body_fat" | "circumference";
+            site: string | null;
+            from: number | null;
+            /** Format: date */
+            from_on: string | null;
+            to: number;
+            /** Format: date */
+            to_on: string;
         };
         /**
          * @description Movement pattern, not muscle — how a coach checks a session is balanced.

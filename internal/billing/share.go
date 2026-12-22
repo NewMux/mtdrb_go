@@ -2,9 +2,6 @@ package billing
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"strings"
 	"time"
 
@@ -13,16 +10,14 @@ import (
 	"github.com/NewMux/mtdrb_go/internal/db"
 	"github.com/NewMux/mtdrb_go/internal/platform/errs"
 	"github.com/NewMux/mtdrb_go/internal/platform/ids"
+	"github.com/NewMux/mtdrb_go/internal/platform/sharetoken"
 )
 
 // A share link is how Journey B actually reaches the client: the trainer sends
 // a URL over WhatsApp, and the page at the other end shows the amount and the
-// bank details. It is the only unauthenticated surface in the product, so it
-// is built the same way as a refresh token — an unguessable secret of which
-// only the hash is stored, revocable, and returning a deliberately narrow
-// payload.
-
-const shareTokenBytes = 32
+// bank details. It is an unauthenticated surface, so it is built the same way
+// as a refresh token — an unguessable secret of which only the hash is stored,
+// revocable, and returning a deliberately narrow payload.
 
 // ShareLink is a freshly minted link to an invoice.
 type ShareLink struct {
@@ -31,16 +26,6 @@ type ShareLink struct {
 	URL       string    `json:"url"`
 	Token     string    `json:"token"`
 	CreatedAt time.Time `json:"created_at"`
-}
-
-// hashShareToken derives the stored form of a share token.
-//
-// A plain SHA-256 is right here for the same reason it is for refresh tokens:
-// the input is 32 bytes of cryptographic randomness, not a human-chosen
-// secret, so there is no dictionary to slow down.
-func hashShareToken(token string) []byte {
-	sum := sha256.Sum256([]byte(token))
-	return sum[:]
 }
 
 // CreateShareLink mints a shareable link for an issued invoice.
@@ -68,11 +53,10 @@ func (s *Service) CreateShareLink(ctx context.Context, tx pgx.Tx, invoiceID ids.
 			"a void invoice cannot be shared")
 	}
 
-	buf := make([]byte, shareTokenBytes)
-	if _, err := rand.Read(buf); err != nil {
+	token, err := sharetoken.New()
+	if err != nil {
 		return ShareLink{}, errs.Internal(err, "generate share token")
 	}
-	token := base64.RawURLEncoding.EncodeToString(buf)
 
 	var createdAt time.Time
 	if err := tx.QueryRow(ctx, `
@@ -80,7 +64,7 @@ func (s *Service) CreateShareLink(ctx context.Context, tx pgx.Tx, invoiceID ids.
 		   SET share_token_hash = $2, share_created_at = now(), share_revoked_at = NULL
 		 WHERE id = $1
 		RETURNING share_created_at`,
-		invoiceID, hashShareToken(token)).Scan(&createdAt); err != nil {
+		invoiceID, sharetoken.Hash(token)).Scan(&createdAt); err != nil {
 		return ShareLink{}, errs.Internal(err, "store share token")
 	}
 
@@ -154,7 +138,7 @@ func (s *Service) ResolveShareToken(ctx context.Context, pool *db.Pool, token st
 	}
 	err = pool.Raw().QueryRow(ctx,
 		`SELECT invoice_id, tenant_id FROM invoice_lookup_by_share_token($1)`,
-		hashShareToken(token)).Scan(&invoiceID, &tenantID)
+		sharetoken.Hash(token)).Scan(&invoiceID, &tenantID)
 	if err != nil {
 		if db.IsNoRows(err) {
 			// A revoked, forged or unknown token is a 404, never a 403: the

@@ -65,6 +65,10 @@ anything other than providing the service to the trainer who recorded it.</p>
 a hosting provider for the servers and database, an object-storage provider for files, an email
 provider for account emails, and an error-reporting service. Each practice’s records are kept
 apart from every other practice’s by the database itself, not only by our code.</p>
+<p>A trainer can send a client a link to an invoice, the recap of a workout or a monthly progress
+report. Anyone holding the link can open that page, so it shows only what the trainer chose to
+send. A recap or report carries a first name and never contact or medical details, search engines
+are told not to list it, and the trainer can close it at any time.</p>
 
 <h2>How long we keep it</h2>
 <ul>
@@ -74,6 +78,8 @@ apart from every other practice’s by the database itself, not only by our code
   permanently deleted {{.PurgeDays}} days later. The delay exists so a deletion made by mistake
   can be undone; write to us within it if that happens.</li>
   <li>Backups roll over: a permanently deleted practice is gone from them within a further 35 days.</li>
+  <li>The link to a workout recap closes after 90 days and to a progress report after a year, or
+  as soon as the trainer closes it.</li>
   <li>Expired sign-in sessions and reset links are deleted automatically.</li>
 </ul>
 

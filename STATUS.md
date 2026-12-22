@@ -42,13 +42,13 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 343 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 330 offline (the day tests in two time zones), plus 13 against a live server |
-| Production Go | ~26,400 lines |
-| Test Go | ~15,600 lines |
-| Migrations | 23, each verified to roll back and reapply |
-| Tables | 45, every one under forced row-level security |
-| Client routes | 53, on Expo SDK 54 |
+| Server tests | 358 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Client tests | 348 offline (the day tests in two time zones), plus 14 against a live server |
+| Production Go | ~28,200 lines |
+| Test Go | ~16,300 lines |
+| Migrations | 24, each verified to roll back and reapply |
+| Tables | 46, every one under forced row-level security |
+| Client routes | 56, on Expo SDK 54 |
 
 ### What the merge leaves open
 
@@ -71,6 +71,39 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    it yet.
 
 ---
+
+## Share links: workout recap and monthly report (2026-12-22)
+
+A client has no account, and what they could be sent was an invoice or a
+paragraph of text. Now a trainer can send two pages: the recap of a workout
+(sets, records, and their own notes only if asked for) and a month (sessions
+attended, training, records, goals, measurements, a comment).
+
+- **A page is a snapshot.** `share_links` holds what was on the page when it
+  was sent, so a note typed later never reaches a client who already has the
+  link. Figures in a report are as they stood at the end of that month.
+- **Private by construction.** The payload is assembled field by field: a
+  first name, never a surname, contact detail or anything medical. Notes are
+  off unless asked for; measurements can be left out, and goals about them go
+  too. Only the token's hash is stored, and shared-page tokens, invoices'
+  included, no longer reach the request log.
+- **They close.** After 90 days (recap) or a year (report), when revoked, when
+  sent again, or when the client, workout or practice is deleted. Revoking
+  erases the stored copy and works on a lapsed plan. Housekeeping removes
+  closed links after 30 days.
+- **In the app**: Send to Client on the workout summary, a share button on each
+  completed workout, and Monthly Report and Shared Links on the profile's
+  Progress tab. The preview is built on the device, so it works offline; the
+  link needs signal, and a recap can go out as plain text without it.
+- **One scenario, two builders.** The server's page and the app's preview are
+  both tested against `internal/shares/testdata/scenario.json`.
+
+The workout summary compared a workout with every other one, later ones
+included, so an old workout's records vanished once they were beaten. It now
+compares with what came before.
+
+Not here: the pages are in English whatever the app's language, photos are not
+in the report, and there is no PDF of either page yet.
 
 ## The business side (2026-12-22)
 
@@ -750,8 +783,8 @@ seeds.
 
 ### Next
 
-~~Financial reports screen~~ (done, see "The business side"); goals, injuries and tags in intake; share links
-for a workout recap and a monthly progress report. (The worker and sequenced
+~~Financial reports screen~~ (done, see "The business side"); goals, injuries and tags in intake; ~~share links
+for a workout recap and a monthly progress report~~ (done, see "Share links"). (The worker and sequenced
 session types, listed here before, arrived with the merge.)
 
 ---
@@ -921,7 +954,7 @@ available.
   non-transactional, so a rolled-back issue would leave a hole.
 - **Overdue is derived**, not stored. A stored flag needs a nightly job to
   stay truthful.
-- The share link is the only unauthenticated surface: 32 random bytes, only
+- The share link was the first unauthenticated surface: 32 random bytes, only
   the hash stored, revocable, with a payload assembled field by field so a
   field added later cannot leak by default.
 - **Idempotency** finally uses the table that had sat unused since M0.
@@ -1093,7 +1126,7 @@ In order. The product decisions they follow are in
 9. ~~**Logger**~~ done: swap exercise, edit and delete sets, notes.
 10. ~~**Business**~~ done: reports, expenses, invoices, CSV, the price list in
     Sell a Package.
-11. **Share links** for a workout recap and a monthly progress report.
+11. ~~**Share links**~~ done: a workout recap and a monthly progress report.
 12. **Progress photos and measurements.**
 13. **Arabic and right to left** across the redesign.
 14. **Accessibility and resilience.**

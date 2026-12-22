@@ -26,8 +26,9 @@ func (r *removedPrefixes) RemovePrefix(_ context.Context, prefix string) error {
 
 // busyPractice gives a practice some of everything the purge has to get past:
 // posted journal entries, a payment, an expense, credits, a logged set against the
-// shared exercise library, and a stored file.
-func (h *harness) busyPractice(token string) {
+// shared exercise library, a page sent to a client, and a stored file. It
+// returns the path of that page.
+func (h *harness) busyPractice(token string) string {
 	h.t.Helper()
 	invoiceID, _ := h.issueSharedInvoice(token)
 	if status, body := h.do(http.MethodPost, "/v1/invoices/"+invoiceID+"/payments", token, map[string]any{
@@ -57,19 +58,27 @@ func (h *harness) busyPractice(token string) {
 		map[string]any{"exercise_id": squat, "notes": "Narrower stance"}); status != http.StatusOK || body["notes"] != "Narrower stance" {
 		h.t.Fatalf("note on an exercise = %d %v", status, body)
 	}
+	if status, body := h.do(http.MethodPost, "/v1/workouts/"+workout["id"].(string)+"/complete", token, map[string]any{}); status != http.StatusOK {
+		h.t.Fatalf("complete workout = %d %v", status, body)
+	}
+	status, link := h.do(http.MethodPost, "/v1/workouts/"+workout["id"].(string)+"/share", token, map[string]any{})
+	if status != http.StatusCreated {
+		h.t.Fatalf("share workout = %d %v", status, link)
+	}
 	if status, body := h.do(http.MethodPost, "/v1/media/uploads", token, map[string]any{
 		"kind": "progress_photo", "content_type": "image/jpeg", "byte_size": 1000, "client_id": clientID,
 	}); status != http.StatusCreated {
 		h.t.Fatalf("upload = %d %v", status, body)
 	}
+	return path(link)
 }
 
 func TestDeletingAPracticeSignsEveryoneOutThenPurgesIt(t *testing.T) {
 	h := newHarness(t)
 	doomed := h.signupSession("owner@doomed.test")
-	h.busyPractice(doomed.access)
+	doomedPage := h.busyPractice(doomed.access)
 	kept := h.signupSession("owner@kept.test")
-	h.busyPractice(kept.access)
+	keptPage := h.busyPractice(kept.access)
 
 	// The wrong password deletes nothing.
 	status, body := h.do(http.MethodPost, "/v1/session/delete-account", doomed.access,
@@ -98,6 +107,14 @@ func TestDeletingAPracticeSignsEveryoneOutThenPurgesIt(t *testing.T) {
 		"refresh_token": doomed.refresh,
 	}); status != http.StatusUnauthorized {
 		t.Errorf("refresh after deletion = %d, want 401", status)
+	}
+
+	// The pages it sent its clients close with it.
+	if status, _ := h.do(http.MethodGet, doomedPage, "", nil); status != http.StatusNotFound {
+		t.Errorf("a deleted practice's shared page = %d, want 404", status)
+	}
+	if status, _ := h.do(http.MethodGet, keptPage, "", nil); status != http.StatusOK {
+		t.Errorf("the other practice's shared page = %d, want 200", status)
 	}
 
 	pool := testsupport.OpenApp(t)
@@ -129,7 +146,7 @@ func TestDeletingAPracticeSignsEveryoneOutThenPurgesIt(t *testing.T) {
 	}
 	owner := testsupport.OpenOwner(t)
 	for _, table := range []string{"tenants", "users", "journal_entries", "journal_lines", "accounts", "payments", "expenses",
-		"invoices", "credit_transactions", "set_logs", "workout_exercises", "media_objects", "clients", "refresh_tokens"} {
+		"invoices", "credit_transactions", "set_logs", "workout_exercises", "media_objects", "share_links", "clients", "refresh_tokens"} {
 		var left int
 		if err := owner.Raw().QueryRow(context.Background(),
 			`SELECT count(*) FROM `+table+` WHERE `+tenantColumn(table)+` = $1`, doomed.tenantID).Scan(&left); err != nil {

@@ -52,8 +52,12 @@ tags:
       The books, computed from the ledger when asked for. Not synced to
       devices: a report is only worth reading fresh.
   - name: Programming
+  - name: Sharing
+    description: |
+      Pages a trainer sends a client who has no account: a workout recap or a
+      monthly progress report. Each is a snapshot behind a revocable link.
   - name: Public
-    description: The unauthenticated shared-invoice link.
+    description: "The unauthenticated shared pages: an invoice, a workout recap, a progress report."
   - name: Catalogue
     description: |
       Where the practice works and what it sells. Both mirror to devices as
@@ -2506,7 +2510,7 @@ paths:
       tags: [Public]
       summary: A shared invoice
       description: |
-        The only unauthenticated surface that carries a practice's data. Serves HTML to a browser and JSON
+        Serves HTML to a browser and JSON
         when `Accept` asks for it.
 
         The payload is deliberately narrow — the bill and how to pay it, and
@@ -2523,6 +2527,156 @@ paths:
               schema: { $ref: "#/components/schemas/PublicInvoice" }
         "404": { description: No such link }
 
+
+  # -------------------------------------------------------------------------
+  # Share links
+  # -------------------------------------------------------------------------
+  /v1/workouts/{workoutID}/share:
+    parameters:
+      - { name: workoutID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Sharing]
+      summary: Mint a link to a workout's recap
+      description: |
+        The recap is taken now and does not change afterwards: a note typed on
+        the workout next week never reaches a page already sent. The trainer's
+        own notes stay out unless `include_notes` asks for them.
+
+        The URL is returned **once**; only the token's hash is stored. Calling
+        again replaces the previous link to the same workout. The link closes
+        after 90 days, when revoked, or when the workout or client is deleted.
+        Trainer only, and only for a completed workout.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message: { type: string, maxLength: 2000, description: The trainer's words to the client }
+                include_notes: { type: boolean, default: false }
+                duration_minutes: { type: integer, minimum: 1, maximum: 1440, nullable: true }
+                units: { $ref: "#/components/schemas/DisplayUnits" }
+      responses:
+        "201":
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewShareLink" }
+        "404": { description: No such workout }
+        "409": { description: "`invalid_state_transition`: the workout is not finished" }
+
+  /v1/clients/{clientID}/progress-report/share:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Sharing]
+      summary: Mint a link to a client's month
+      description: |
+        Attendance, training totals, personal records, goals and how
+        measurements moved, each as it stood at the end of the month (or today,
+        for the month still running), in the practice's time zone. A snapshot,
+        like a recap; the link closes after a year, when revoked, or when the
+        client is deleted. Calling again replaces the previous link to the same
+        month.
+
+        Refused for a month that has not started or in which nothing was
+        recorded.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [month]
+              properties:
+                month: { type: string, format: date, description: Any day in the month }
+                message: { type: string, maxLength: 2000 }
+                include_measurements:
+                  type: boolean
+                  default: true
+                  description: Also decides goals on weight, body fat and circumferences.
+                units: { $ref: "#/components/schemas/DisplayUnits" }
+      responses:
+        "201":
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewShareLink" }
+        "404": { description: No such client }
+
+  /v1/clients/{clientID}/share-links:
+    parameters:
+      - { name: clientID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Sharing]
+      summary: A client's links that still open
+      description: Newest first. A link's address cannot be shown again, because it was never stored.
+      responses:
+        "200":
+          description: Links
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [share_links]
+                properties:
+                  share_links:
+                    type: array
+                    items: { $ref: "#/components/schemas/ShareLink" }
+        "404": { description: No such client }
+
+  /v1/share-links/{linkID}:
+    parameters:
+      - { name: linkID, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Sharing]
+      summary: Close a link
+      description: |
+        The page stops opening at once and its stored copy is erased. Works on
+        a lapsed plan too: a trainer can always take back what they sent.
+      responses:
+        "204": { description: Closed }
+        "404": { description: No open link with that id }
+
+  /public/workouts/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Public]
+      summary: A shared workout recap
+      description: |
+        HTML to a browser, JSON when `Accept` asks for it. A first name and the
+        workout, and nothing else about the client. Revoked, expired and forged
+        tokens are all the same 404. Rate limited per address.
+      security: []
+      responses:
+        "200":
+          description: The recap
+          content:
+            text/html:
+              schema: { type: string }
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkoutRecap" }
+        "404": { description: No such link }
+
+  /public/reports/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Public]
+      summary: A shared progress report
+      description: As the recap above, for a client's month.
+      security: []
+      responses:
+        "200":
+          description: The report
+          content:
+            text/html:
+              schema: { type: string }
+            application/json:
+              schema: { $ref: "#/components/schemas/ProgressReport" }
+        "404": { description: No such link }
 
   # -------------------------------------------------------------------------
   # Clients: tags, readiness, waivers
@@ -4536,6 +4690,148 @@ components:
             methods:
               type: array
               items: { $ref: "#/components/schemas/PaymentMethod" }
+
+    DisplayUnits:
+      type: string
+      enum: [kg, lb]
+      default: kg
+      description: What the page prints loads and weights in. Stored values stay in grams.
+
+    ShareLink:
+      type: object
+      required: [id, kind, client_id, workout_id, day, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [workout, progress_report] }
+        client_id: { type: string, format: uuid }
+        workout_id: { type: string, format: uuid, nullable: true }
+        day: { type: string, format: date, description: "The workout's day, or the first of the month reported" }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+
+    NewShareLink:
+      allOf:
+        - $ref: "#/components/schemas/ShareLink"
+        - type: object
+          required: [url, token]
+          properties:
+            url: { type: string, format: uri }
+            token: { type: string }
+
+    PersonalRecord:
+      type: object
+      description: |
+        A lift whose best estimated one-rep max (Epley, sets of 1 to 12) beat
+        everything before it. A first attempt is not a record.
+      required: [exercise, load_grams, reps, e1rm_grams, previous_e1rm_grams]
+      properties:
+        exercise: { type: string }
+        load_grams: { type: integer, format: int64 }
+        reps: { type: integer }
+        e1rm_grams: { type: integer, format: int64 }
+        previous_e1rm_grams: { type: integer, format: int64 }
+
+    WorkoutRecap:
+      type: object
+      required: [business_name, client_first_name, message, units, performed_on, duration_minutes, sets, volume_grams, exercises, records]
+      properties:
+        business_name: { type: string }
+        client_first_name: { type: string }
+        message: { type: string }
+        units: { $ref: "#/components/schemas/DisplayUnits" }
+        performed_on: { type: string, format: date }
+        duration_minutes: { type: integer, nullable: true }
+        sets: { type: integer, description: Working sets done }
+        volume_grams: { type: integer, format: int64 }
+        exercises:
+          type: array
+          description: In the order they were done.
+          items:
+            type: object
+            required: [name, note, sets]
+            properties:
+              name: { type: string }
+              note: { type: string, description: Empty unless notes were included }
+              sets:
+                type: array
+                items:
+                  type: object
+                  required: [reps, load_grams, note]
+                  properties:
+                    reps: { type: integer, nullable: true }
+                    load_grams: { type: integer, nullable: true }
+                    note: { type: string }
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/PersonalRecord" }
+
+    ProgressReport:
+      type: object
+      required: [business_name, client_first_name, message, units, from, to, complete, attendance, training, records, goals, measurements]
+      properties:
+        business_name: { type: string }
+        client_first_name: { type: string }
+        message: { type: string }
+        units: { $ref: "#/components/schemas/DisplayUnits" }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        complete: { type: boolean, description: False while the month was still running when it was shared }
+        attendance:
+          type: object
+          required: [attended, counted]
+          properties:
+            attended: { type: integer }
+            counted: { type: integer, description: "Attended, missed or cancelled late" }
+        training:
+          type: object
+          required: [workouts, sets, volume_grams]
+          properties:
+            workouts: { type: integer }
+            sets: { type: integer }
+            volume_grams: { type: integer, format: int64 }
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/PersonalRecord" }
+        goals:
+          type: array
+          items: { $ref: "#/components/schemas/ReportGoal" }
+        measurements:
+          type: array
+          items: { $ref: "#/components/schemas/ReportMeasurement" }
+
+    ReportGoal:
+      type: object
+      description: |
+        A goal as it stood at the end of the period. Values are in the metric's
+        own integer unit, except `sessions_per_week`, an average to one decimal.
+      required: [title, metric, exercise, site, distance_metres, custom_unit, start, current, target, percent, target_date, achieved_on]
+      properties:
+        title: { type: string }
+        metric: { type: string, enum: [body_weight, body_fat, lift_1rm, sessions_per_week, circumference, distance_time, custom] }
+        exercise: { type: string, nullable: true }
+        site: { type: string, nullable: true }
+        distance_metres: { type: integer, nullable: true }
+        custom_unit: { type: string }
+        start: { type: number, nullable: true }
+        current: { type: number, nullable: true }
+        target: { type: number, nullable: true }
+        percent: { type: integer, minimum: 0, maximum: 100, nullable: true }
+        target_date: { type: string, format: date, nullable: true }
+        achieved_on: { type: string, format: date, nullable: true }
+
+    ReportMeasurement:
+      type: object
+      description: |
+        From the last reading before the period, or the first in it, to the last
+        in it. `from` is null when there is only one reading.
+      required: [metric, site, from, from_on, to, to_on]
+      properties:
+        metric: { type: string, enum: [body_weight, body_fat, circumference] }
+        site: { type: string, nullable: true }
+        from: { type: integer, nullable: true }
+        from_on: { type: string, format: date, nullable: true }
+        to: { type: integer }
+        to_on: { type: string, format: date }
 
     ExerciseCategory:
       type: string

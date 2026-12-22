@@ -68,14 +68,27 @@ func TestHousekeepingDeletesOnlyWhatHasStoppedMattering(t *testing.T) {
 	claim(at.Add(-120 * day))
 	claim(at.Add(-10 * day))
 
+	clientID := ids.New()
+	exec(`INSERT INTO clients (id, tenant_id, full_name) VALUES ($1, $2, 'Dana')`, clientID, tenantID)
+	link := func(month string, expires time.Time, revoked *time.Time) {
+		exec(`INSERT INTO share_links (id, tenant_id, client_id, kind, period_start, token_hash, payload, created_at, expires_at, revoked_at)
+		      VALUES ($1, $2, $3, 'progress_report', $4::date, $5, '{}', $6, $7, $8)`,
+			ids.New(), tenantID, clientID, month, []byte(ids.New().String()), at.Add(-400*day), expires, revoked)
+	}
+	long, recent := at.Add(-40*day), at.Add(-5*day)
+	link("2025-01-01", at.Add(-40*day), nil)     // gone: expired
+	link("2025-02-01", at.Add(100*day), &long)   // gone: revoked, whatever its expiry
+	link("2025-02-01", at.Add(100*day), &recent) // closed, but only just
+	link("2025-02-01", at.Add(100*day), nil)     // still opens
+
 	runner := jobs.NewRunner(testsupport.OpenApp(t), clock.Fixed{T: at},
 		slog.New(slog.NewTextHandler(io.Discard, nil)), time.Minute, jobs.Housekeeping())
 	report, err := runner.Tick(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Ran != 1 || report.Affected != 5 {
-		t.Fatalf("report = %+v, want one run deleting five rows", report)
+	if report.Ran != 1 || report.Affected != 7 {
+		t.Fatalf("report = %+v, want one run deleting seven rows", report)
 	}
 
 	count := func(table string) int {
@@ -86,7 +99,7 @@ func TestHousekeepingDeletesOnlyWhatHasStoppedMattering(t *testing.T) {
 		return n
 	}
 	// job_runs also holds today's housekeeping claim.
-	for table, want := range map[string]int{"refresh_tokens": 2, "password_resets": 1, "idempotency_keys": 1, "sync_applied_ops": 1, "job_runs": 2} {
+	for table, want := range map[string]int{"refresh_tokens": 2, "password_resets": 1, "idempotency_keys": 1, "sync_applied_ops": 1, "job_runs": 2, "share_links": 2} {
 		if got := count(table); got != want {
 			t.Errorf("%s: %d rows left, want %d", table, got, want)
 		}

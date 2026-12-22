@@ -1,0 +1,526 @@
+{
+  "about": "One client's history and what their shared pages must say about it. The server builds the pages (internal/shares) and the app builds the preview the trainer approves (app/src/features/shares.ts); both are tested against this file, so the two cannot drift apart. Figures after the month, warm-ups, unticked sets, missed goals and unfinished workouts are here to be left out.",
+  "now": "2026-12-10T12:00:00Z",
+  "month": "2026-11-01",
+  "business": "Rivera Strength",
+  "client": "Abdul Rahman Khalid",
+  "message": "Great month. Keep the squats deep.",
+  "first_names": {
+    "Dana Rivers": "Dana",
+    "  Leo  ": "Leo",
+    "Abdul Rahman Khalid": "Abdul Rahman",
+    "abu bakr": "abu bakr",
+    "عبد الله محمد": "عبد الله",
+    "أبو بكر سعيد": "أبو بكر",
+    "محمد علي": "محمد",
+    "Abdul": "Abdul",
+    "": ""
+  },
+  "sessions": [
+    {
+      "at": "2026-10-30T12:00:00Z",
+      "status": "completed"
+    },
+    {
+      "at": "2026-11-03T12:00:00Z",
+      "status": "completed"
+    },
+    {
+      "at": "2026-11-10T12:00:00Z",
+      "status": "no_show"
+    },
+    {
+      "at": "2026-11-12T12:00:00Z",
+      "status": "early_cancel"
+    },
+    {
+      "at": "2026-11-17T12:00:00Z",
+      "status": "late_cancel"
+    },
+    {
+      "at": "2026-11-24T12:00:00Z",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-01T12:00:00Z",
+      "status": "completed"
+    }
+  ],
+  "workouts": [
+    {
+      "on": "2026-10-20",
+      "status": "completed",
+      "sets": [
+        {
+          "exercise": "Back Squat",
+          "reps": 5,
+          "load": 100000
+        },
+        {
+          "exercise": "Bench Press",
+          "reps": 8,
+          "load": 60000
+        }
+      ]
+    },
+    {
+      "on": "2026-10-28",
+      "status": "completed",
+      "sets": [
+        {
+          "exercise": "Back Squat",
+          "reps": 6,
+          "load": 100000
+        }
+      ]
+    },
+    {
+      "on": "2026-11-05",
+      "status": "completed",
+      "sets": [
+        {
+          "exercise": "Back Squat",
+          "reps": 1,
+          "load": 140000,
+          "warmup": true
+        },
+        {
+          "exercise": "Back Squat",
+          "reps": 5,
+          "load": 105000
+        },
+        {
+          "exercise": "Back Squat",
+          "reps": 5,
+          "load": 105000
+        },
+        {
+          "exercise": "Pull-Up",
+          "reps": 10,
+          "load": null
+        },
+        {
+          "exercise": "Bench Press",
+          "reps": 8,
+          "load": 60000
+        },
+        {
+          "exercise": "Conventional Deadlift",
+          "reps": 1,
+          "load": 200000,
+          "done": false
+        }
+      ]
+    },
+    {
+      "on": "2026-11-19",
+      "status": "completed",
+      "shared": true,
+      "notes": {
+        "Back Squat": "Brace earlier",
+        "Pull-Up": "Skipped today"
+      },
+      "sets": [
+        {
+          "exercise": "Bench Press",
+          "reps": 6,
+          "load": 65000
+        },
+        {
+          "exercise": "Back Squat",
+          "reps": 3,
+          "load": 110000,
+          "note": "Slowed on the last rep"
+        },
+        {
+          "exercise": "Back Squat",
+          "reps": 20,
+          "load": 100000
+        },
+        {
+          "exercise": "Conventional Deadlift",
+          "reps": 3,
+          "load": 140000
+        }
+      ]
+    },
+    {
+      "on": "2026-11-25",
+      "status": "in_progress",
+      "sets": [
+        {
+          "exercise": "Back Squat",
+          "reps": 5,
+          "load": 60000
+        }
+      ]
+    },
+    {
+      "on": "2026-12-03",
+      "status": "completed",
+      "sets": [
+        {
+          "exercise": "Back Squat",
+          "reps": 3,
+          "load": 130000
+        }
+      ]
+    }
+  ],
+  "measurements": [
+    {
+      "on": "2026-10-10",
+      "weight": 88000,
+      "fat": 2400,
+      "sites": {
+        "waist": 950
+      }
+    },
+    {
+      "on": "2026-10-25",
+      "weight": 87200
+    },
+    {
+      "on": "2026-11-08",
+      "weight": 86500,
+      "sites": {
+        "waist": 930
+      }
+    },
+    {
+      "on": "2026-11-22",
+      "weight": 86100,
+      "sites": {
+        "hips": 1010
+      }
+    },
+    {
+      "on": "2026-12-02",
+      "weight": 85000,
+      "fat": 2200
+    }
+  ],
+  "goals": [
+    {
+      "title": "Train three times a week",
+      "kind": "general_health",
+      "metric": "sessions_per_week",
+      "direction": "increase",
+      "target": 3,
+      "starts": "2026-10-01"
+    },
+    {
+      "title": "Waist to 93 cm",
+      "kind": "lose_weight",
+      "metric": "circumference",
+      "direction": "decrease",
+      "site": "waist",
+      "target": 930,
+      "starts": "2026-10-02",
+      "status": "achieved",
+      "achieved_at": "2026-11-09T12:00:00Z"
+    },
+    {
+      "title": "Body fat to 22%",
+      "kind": "lose_weight",
+      "metric": "body_fat",
+      "direction": "decrease",
+      "target": 2200,
+      "starts": "2026-10-03",
+      "status": "achieved",
+      "achieved_at": "2026-12-03T12:00:00Z"
+    },
+    {
+      "title": "Lose 6 kg",
+      "kind": "lose_weight",
+      "metric": "body_weight",
+      "direction": "decrease",
+      "target": 82000,
+      "starts": "2026-10-12",
+      "due": "2027-03-01"
+    },
+    {
+      "title": "5 km under 27:30",
+      "kind": "endurance",
+      "metric": "distance_time",
+      "direction": "decrease",
+      "distance": 5000,
+      "baseline": 1920,
+      "target": 1650,
+      "current": 1750,
+      "current_on": "2026-12-05",
+      "starts": "2026-10-15"
+    },
+    {
+      "title": "Ten strict pull-ups",
+      "kind": "custom",
+      "metric": "custom",
+      "direction": "increase",
+      "unit": "reps",
+      "baseline": 2,
+      "target": 10,
+      "current": 6,
+      "current_on": "2026-11-20",
+      "starts": "2026-10-16"
+    },
+    {
+      "title": "Squat 125 kg",
+      "kind": "get_stronger",
+      "metric": "lift_1rm",
+      "direction": "increase",
+      "exercise": "Back Squat",
+      "target": 125000,
+      "starts": "2026-11-01",
+      "due": "2026-12-31"
+    },
+    {
+      "title": "Achieved long ago",
+      "kind": "custom",
+      "metric": "custom",
+      "direction": "increase",
+      "starts": "2026-09-01",
+      "status": "achieved",
+      "achieved_at": "2026-10-15T12:00:00Z"
+    },
+    {
+      "title": "Given up",
+      "kind": "custom",
+      "metric": "custom",
+      "direction": "increase",
+      "starts": "2026-09-02",
+      "status": "abandoned"
+    },
+    {
+      "title": "Next season",
+      "kind": "custom",
+      "metric": "custom",
+      "direction": "increase",
+      "starts": "2026-12-04"
+    }
+  ],
+  "report": {
+    "business_name": "Rivera Strength",
+    "client_first_name": "Abdul Rahman",
+    "message": "Great month. Keep the squats deep.",
+    "units": "kg",
+    "from": "2026-11-01",
+    "to": "2026-11-30",
+    "complete": true,
+    "attendance": {
+      "attended": 2,
+      "counted": 4
+    },
+    "training": {
+      "workouts": 2,
+      "sets": 8,
+      "volume_grams": 4670000
+    },
+    "records": [
+      {
+        "exercise": "Back Squat",
+        "load_grams": 105000,
+        "reps": 5,
+        "e1rm_grams": 122500,
+        "previous_e1rm_grams": 120000
+      },
+      {
+        "exercise": "Bench Press",
+        "load_grams": 65000,
+        "reps": 6,
+        "e1rm_grams": 78000,
+        "previous_e1rm_grams": 76000
+      }
+    ],
+    "goals": [
+      {
+        "title": "Train three times a week",
+        "metric": "sessions_per_week",
+        "exercise": null,
+        "site": null,
+        "distance_metres": null,
+        "custom_unit": "",
+        "start": null,
+        "current": 1,
+        "target": 3,
+        "percent": 33,
+        "target_date": null,
+        "achieved_on": null
+      },
+      {
+        "title": "Waist to 93 cm",
+        "metric": "circumference",
+        "exercise": null,
+        "site": "waist",
+        "distance_metres": null,
+        "custom_unit": "",
+        "start": 950,
+        "current": 930,
+        "target": 930,
+        "percent": 100,
+        "target_date": null,
+        "achieved_on": "2026-11-09"
+      },
+      {
+        "title": "Body fat to 22%",
+        "metric": "body_fat",
+        "exercise": null,
+        "site": null,
+        "distance_metres": null,
+        "custom_unit": "",
+        "start": 2400,
+        "current": 2400,
+        "target": 2200,
+        "percent": 0,
+        "target_date": null,
+        "achieved_on": null
+      },
+      {
+        "title": "Lose 6 kg",
+        "metric": "body_weight",
+        "exercise": null,
+        "site": null,
+        "distance_metres": null,
+        "custom_unit": "",
+        "start": 88000,
+        "current": 86100,
+        "target": 82000,
+        "percent": 31,
+        "target_date": "2027-03-01",
+        "achieved_on": null
+      },
+      {
+        "title": "5 km under 27:30",
+        "metric": "distance_time",
+        "exercise": null,
+        "site": null,
+        "distance_metres": 5000,
+        "custom_unit": "",
+        "start": 1920,
+        "current": null,
+        "target": 1650,
+        "percent": null,
+        "target_date": null,
+        "achieved_on": null
+      },
+      {
+        "title": "Ten strict pull-ups",
+        "metric": "custom",
+        "exercise": null,
+        "site": null,
+        "distance_metres": null,
+        "custom_unit": "reps",
+        "start": 2,
+        "current": 6,
+        "target": 10,
+        "percent": 50,
+        "target_date": null,
+        "achieved_on": null
+      },
+      {
+        "title": "Squat 125 kg",
+        "metric": "lift_1rm",
+        "exercise": "Back Squat",
+        "site": null,
+        "distance_metres": null,
+        "custom_unit": "",
+        "start": 120000,
+        "current": 122500,
+        "target": 125000,
+        "percent": 50,
+        "target_date": "2026-12-31",
+        "achieved_on": null
+      }
+    ],
+    "measurements": [
+      {
+        "metric": "body_weight",
+        "site": null,
+        "from": 87200,
+        "from_on": "2026-10-25",
+        "to": 86100,
+        "to_on": "2026-11-22"
+      },
+      {
+        "metric": "circumference",
+        "site": "waist",
+        "from": 950,
+        "from_on": "2026-10-10",
+        "to": 930,
+        "to_on": "2026-11-08"
+      },
+      {
+        "metric": "circumference",
+        "site": "hips",
+        "from": null,
+        "from_on": null,
+        "to": 1010,
+        "to_on": "2026-11-22"
+      }
+    ]
+  },
+  "goals_without_measurements": [
+    "Train three times a week",
+    "5 km under 27:30",
+    "Ten strict pull-ups",
+    "Squat 125 kg"
+  ],
+  "recap": {
+    "business_name": "Rivera Strength",
+    "client_first_name": "Abdul Rahman",
+    "message": "Great month. Keep the squats deep.",
+    "units": "kg",
+    "performed_on": "2026-11-19",
+    "duration_minutes": 52,
+    "sets": 4,
+    "volume_grams": 3140000,
+    "exercises": [
+      {
+        "name": "Bench Press",
+        "note": "",
+        "sets": [
+          {
+            "reps": 6,
+            "load_grams": 65000,
+            "note": ""
+          }
+        ]
+      },
+      {
+        "name": "Back Squat",
+        "note": "Brace earlier",
+        "sets": [
+          {
+            "reps": 3,
+            "load_grams": 110000,
+            "note": "Slowed on the last rep"
+          },
+          {
+            "reps": 20,
+            "load_grams": 100000,
+            "note": ""
+          }
+        ]
+      },
+      {
+        "name": "Conventional Deadlift",
+        "note": "",
+        "sets": [
+          {
+            "reps": 3,
+            "load_grams": 140000,
+            "note": ""
+          }
+        ]
+      }
+    ],
+    "records": [
+      {
+        "exercise": "Bench Press",
+        "load_grams": 65000,
+        "reps": 6,
+        "e1rm_grams": 78000,
+        "previous_e1rm_grams": 76000
+      }
+    ]
+  }
+}

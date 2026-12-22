@@ -32,11 +32,13 @@ import {
 } from '@/features/notes';
 import { assignProgram, copyTemplate, getProgram, nextSession, saveProgram, workoutPlan } from '@/features/programs';
 import { clientDetail, outstandingInvoices, todaysRoster, workoutSets } from '@/features/queries';
+import { progressReport, revokeShareLink, shareLinks, shareRecap, shareReport, workoutRecap } from '@/features/shares';
 import {
   allSessionTypes, archiveSessionType, paymentMethods, practiceProfile, savePaymentMethod, saveSessionType, saveSettings,
 } from '@/features/settings';
 import { bookSession, sessionsBetween } from '@/features/scheduling';
 import { openOrStartWorkout } from '@/features/workflow';
+import { localDay } from '@/lib/day';
 import { pull, synchronise } from '@/sync/engine';
 import * as outbox from '@/sync/outbox';
 import { MemoryDatabase, memoryTokens } from './support';
@@ -458,6 +460,27 @@ describeLive('against a live server', () => {
     } finally {
       other.close();
     }
+  });
+
+  it('sends the pages it previewed, and takes them back', async () => {
+    await synchronise(db, api);
+    const workout = await db.selectOne<{ id: string }>(
+      `SELECT w.id FROM workout_sessions w JOIN set_logs s ON s.workout_session_id = w.id
+        WHERE w.client_id = ? AND w.status = 'completed' AND s.completed = 1 AND s.is_warmup = 0 LIMIT 1`, [clientId]);
+    const open = (url: string) => fetch(url.replace(/^https?:\/\/[^/]+/, baseUrl as string), { headers: { Accept: 'application/json' } });
+
+    const recap = { message: 'Well done', includeNotes: true, minutes: 41, units: 'kg' as const };
+    const sent = await shareRecap(api, workout!.id, recap);
+    expect(await (await open(sent.url)).json()).toEqual(await workoutRecap(db, workout!.id, recap));
+
+    const month = { month: localDay(), message: 'Onwards', includeMeasurements: true, units: 'lb' as const };
+    const report = await shareReport(api, clientId, month);
+    expect(await (await open(report.url)).json()).toEqual(await progressReport(db, clientId, month));
+
+    expect((await shareLinks(api, clientId)).map((l) => l.id).sort()).toEqual([sent.id, report.id].sort());
+    await revokeShareLink(api, sent.id);
+    expect((await open(sent.url)).status).toBe(404);
+    expect((await shareLinks(api, clientId)).map((l) => l.id)).toEqual([report.id]);
   });
 
   it('keeps the books balanced through all of it', async () => {

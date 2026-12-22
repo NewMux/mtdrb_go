@@ -69,13 +69,13 @@ func (h *Handler) ReceivablesRoutes() http.Handler {
 	return r
 }
 
-// PublicRoutes returns the unauthenticated share-link subtree.
+// PublicRoutes returns the unauthenticated subtree for shared invoices.
 //
 // Mounted outside the authenticated group: the whole point is that a client
 // with no account can open it.
 func (h *Handler) PublicRoutes() http.Handler {
 	r := chi.NewRouter()
-	r.Get("/invoices/{token}", h.publicInvoice)
+	r.Get("/{token}", h.publicInvoice)
 	return r
 }
 

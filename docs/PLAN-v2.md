@@ -1,6 +1,6 @@
 # CoachPulse v2: plan for sign-off
 
-**Status:** in progress — slices 1–4 shipped, 5 mostly; origin/main's server merged in · **Date:** 2026-12-21
+**Status:** in progress — slices 1–8 shipped apart from what section 7 notes; origin/main's server merged in · **Date:** 2026-12-21
 
 ## Decisions already made
 
@@ -250,7 +250,7 @@ Each could be a later tier. Teams in particular is the natural "$40 Studio plan"
 | 5 | Logger v2 | **Done** — programmed day, progression suggestions, rest timer, plates, warm-ups, PRs, summary; swap an exercise and keep its prescription (same movement first, injuries flagged, last swap offered again), edit and delete sets with undo, set and exercise notes, server ops + tests. Progression is double progression only: no per-prescription rule columns |
 | 6 | Business | **Done** — Overview, Invoices, Payments and Expenses; reports from the ledger (profit and loss, cash, ageing, prepaid, six months, balance check); offline expenses with categories, receipts and voids; CSV files per period; price list managed in Settings and sold in two taps with due date, expiry and paid-at-sale; server ops, endpoints + tests. Locations and offers sold by time are not in the app yet |
 | 7 | Intake, goals, notes, injuries, tags | **Goals and intake done** — goal records with progress from the log, weigh-ins and attendance; a six-step intake (contact, goal, PAR-Q with clearance, waiver with a drawn signature, measurements, first package or programme) that works offline and resumes from the profile; edit, pause and archive a client; PAR-Q, waivers and tags over sync, server ops + tests. **Notes, injuries and tags done** — a dated notes timeline (note, check-in, session; pinned; linked to a workout), an injury log (area, side, severity, active/recovering/resolved, dates, movement patterns and exercises to avoid) that flags contraindicated exercises in the logger and Assign Program and comes back as warnings from the server's assignment, tag chips, a tag manager and a roster tag filter, and a session-prep card on Today; ADR 0007 |
-| 8 | Share links | Not started |
+| 8 | Share links | **Done** — a workout recap and a monthly progress report behind revocable, expiring links; previewed on the device before sending, sent over WhatsApp, SMS or the share sheet, listed and closed from the client's profile; a recap also goes out as plain text with no signal; server endpoints + tests. The PDF of the same page and photos in the report are not started |
 | 9 | Worker | **Partly** — main's worker merged: leader lock, idempotent claims, pack expiry at each practice's midnight, housekeeping, account purge. Recurring invoices and insights not yet |
 | 11 | First-run onboarding | **Done** — welcome pages, sign-up split from sign-in, an 8-page practice set-up wizard that works offline after sign-up, a "Get Set Up" checklist on Today |
 | 10 | Insights, templates, settings, ICS | **Settings done** — practice, payment details, session types, hours and policies editable offline; password, two-step sign-in, devices, forgot password, delete account, legal links. Insights and the ICS feed not started |

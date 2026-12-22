@@ -27,11 +27,15 @@ const (
 	// A claim only has to outlive its run key: a daily job never asks about
 	// a date that has passed. A quarter keeps the history worth reading.
 	jobRunRetention = 90 * 24 * time.Hour
+	// A share link that has closed opens nothing. A month of history answers
+	// "did I send her that?"; after it the row, and the page an expired one
+	// still holds, go.
+	shareLinkGrace = 30 * 24 * time.Hour
 )
 
 // Housekeeping deletes rows that have stopped meaning anything: expired
 // refresh tokens and reset links, idempotency records and applied sync
-// operations no device can still replay, and old job claims. Without it these tables only grow, and the
+// operations no device can still replay, old job claims, and share links long closed. Without it these tables only grow, and the
 // three that authentication reads grow on the hot path.
 //
 // It runs at 03:00 in each practice's own time, when nobody is signing in.
@@ -50,6 +54,7 @@ func Housekeeping() Job {
 				{"idempotency keys", `DELETE FROM idempotency_keys WHERE created_at < $1`, idempotencyRetention},
 				{"applied sync operations", `DELETE FROM sync_applied_ops WHERE created_at < $1`, appliedOpRetention},
 				{"job runs", `DELETE FROM job_runs WHERE finished_at < $1`, jobRunRetention},
+				{"share links", `DELETE FROM share_links WHERE least(expires_at, revoked_at) < $1`, shareLinkGrace},
 			}
 			total := 0
 			for _, s := range sweeps {
