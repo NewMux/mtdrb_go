@@ -557,19 +557,14 @@ func (s *Service) Void(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in VoidI
 	switch invoice.Status {
 	case InvoiceVoid:
 		return Invoice{}, errs.Conflict(errs.CodeInvalidTransition, "this invoice is already void")
+	case InvoiceDraft:
+		// No number and nothing posted: there is nothing to reverse.
+		return Invoice{}, errs.Conflict(errs.CodeInvalidTransition,
+			"this invoice is still a draft; delete it instead of voiding it")
 	case InvoiceSettled, InvoicePartiallyPaid:
 		return Invoice{}, errs.Conflict(errs.CodeInvalidTransition,
 			"this invoice has payments recorded against it; record a refund instead of voiding").
 			WithMeta("paid_minor", invoice.PaidMinor)
-	}
-
-	if invoice.Status == InvoiceDraft {
-		if _, err := tx.Exec(ctx,
-			`UPDATE invoices SET status = 'void', voided_at = now(), void_reason = $2
-			  WHERE id = $1`, invoice.ID, strings.TrimSpace(in.Reason)); err != nil {
-			return Invoice{}, errs.Internal(err, "void draft invoice")
-		}
-		return s.GetInvoice(ctx, tx, invoice.ID)
 	}
 
 	// Refuse if any of this invoice's credits have already been trained off.

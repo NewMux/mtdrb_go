@@ -3604,9 +3604,9 @@ export interface paths {
         put?: never;
         /**
          * Void an invoice
-         * @description A draft simply goes; an issued invoice gets a reversing journal entry
-         *     and its package is voided with it. Refused with
-         *     `invalid_state_transition` once anything has been paid against it or
+         * @description An issued invoice gets a reversing journal entry and its package is
+         *     voided with it. Refused with `invalid_state_transition` for a draft,
+         *     which is deleted instead, and once anything has been paid against it or
          *     any of its credits trained off — clawing back delivered training would
          *     corrupt both ledgers.
          */

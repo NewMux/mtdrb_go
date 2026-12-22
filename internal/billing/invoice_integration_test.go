@@ -659,6 +659,28 @@ func TestVoidingAPaidInvoiceIsRefused(t *testing.T) {
 	}
 }
 
+// A draft has no number and nothing posted, so there is nothing to void. It is
+// refused with a reason rather than failing on the numbering constraint, and
+// it is left as it was, to be issued or deleted.
+func TestVoidingADraftIsRefused(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	draft := f.packDraft(t, f.newClient(t, "Client A"))
+
+	err := f.tx(t, func(tx pgx.Tx) error {
+		_, err := f.svc.Void(ctx, tx, f.tenantID, billing.VoidInput{InvoiceID: draft.ID, Reason: "not needed"})
+		return err
+	})
+	if errs.CodeOf(err) != errs.CodeInvalidTransition {
+		t.Fatalf("voiding a draft: code = %q (%v), want %q", errs.CodeOf(err), err, errs.CodeInvalidTransition)
+	}
+	if err := f.tx(t, func(tx pgx.Tx) error {
+		return f.svc.DeleteDraft(ctx, tx, draft.ID)
+	}); err != nil {
+		t.Errorf("the refused draft could not be deleted: %v", err)
+	}
+}
+
 // Nor once its credits have been trained off: clawing those back would corrupt
 // both ledgers.
 func TestVoidingIsRefusedOnceCreditsAreUsed(t *testing.T) {
