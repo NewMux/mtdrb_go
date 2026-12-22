@@ -11,7 +11,7 @@ import React from 'react';
 import { Pressable, View } from 'react-native';
 
 import {
-  GOAL_KINDS, formatValue, isManual, kindInfo, liftOptions, parseValue, siteLabel, SITES, suggestTitle,
+  GOAL_KINDS, formatValue, goalTitle, isManual, kindInfo, liftOptions, parseValue, siteLabel, SITES, suggestTitle,
   type GoalForm, type GoalKind, type GoalMetric, type GoalWithProgress, type Pace, type Units,
 } from '@/features/goals';
 import { bodyReadings, sitesOf } from '@/features/measurements';
@@ -314,6 +314,7 @@ export function GoalCard({ goal, units, onPress }: {
       lines.push(t('goals.progress.needed', { value: formatValue(goal.metric, Math.abs(Math.round(p.neededPerWeek)), ctx) }));
     }
   }
+  const title = goalTitle(goal);
   const detail = [
     goal.metric === 'lift_1rm' && goal.exerciseName ? shipped(goal.exerciseName) : null,
     goal.metric === 'distance_time' && goal.distanceMetres ? formatDistance(goal.distanceMetres) : null,
@@ -325,7 +326,7 @@ export function GoalCard({ goal, units, onPress }: {
       <HStack gap={space.md}>
         <IconBubble icon={info.icon} hue={goal.status === 'active' ? info.hue : 'gray'} size={40} />
         <VStack gap={0} style={{ flex: 1 }}>
-          <T variant="headline" lines={2}>{goal.title}</T>
+          <T variant="headline" lines={2}>{title}</T>
           <T variant="footnote" tone="label2" lines={1}>
             {detail || t(`goals.kinds.${goal.kind}.title` as TKey)}
           </T>
@@ -353,7 +354,7 @@ export function GoalCard({ goal, units, onPress }: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${goal.title}. ${paceLabel}. ${lines.join('. ')}`}
+      accessibilityLabel={`${title}. ${paceLabel}. ${lines.join('. ')}`}
       onPress={() => { tap(); onPress(); }}
       style={({ pressed }) => [{ padding: space.lg }, pressed && { backgroundColor: c.fill2 }]}
     >

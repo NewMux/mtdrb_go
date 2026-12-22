@@ -1834,7 +1834,7 @@ export const ar: Widen<EnglishMessages> = {
     openCount: {
       zero: 'لا مفتوحة', one: 'واحدة مفتوحة', two: 'اثنتان مفتوحتان', few: '{count} مفتوحة', many: '{count} مفتوحة', other: '{count} مفتوحة',
     },
-    prepaid: 'جلسات مدفوعة مسبقًا',
+    prepaid: 'مدفوعة مسبقًا',
     prepaidNote: 'لم تُقدَّم بعد',
     active: 'عملاء نشطون',
     newThisMonth: '+{count} هذا الشهر',
@@ -1845,7 +1845,7 @@ export const ar: Widen<EnglishMessages> = {
     averagePack: 'متوسط الباقة',
     spent: 'المصروف',
     renewals: 'تجديدات مستحقة',
-    renewalsNote: 'عملاء بقي لديهم {count} جلسات أو أقل.',
+    renewalsNote: 'عملاء رصيدهم من الجلسات {count} أو أقل.',
     overdrawn: 'رصيد سالب',
     outOfSessions: 'نفدت الجلسات',
     left: { zero: 'لم يبق شيء', one: 'بقيت واحدة', two: 'بقيت اثنتان', few: 'بقيت {count}', many: 'بقيت {count}', other: 'بقيت {count}' },
@@ -2380,7 +2380,9 @@ export const ar: Widen<EnglishMessages> = {
     name: 'اسم البرنامج',
     description: 'الوصف',
     descriptionHint: 'ما هدفه؟ ولمن هو؟',
-    onIt: '{count} يتبعونه',
+    onIt: {
+      zero: 'لا أحد يتبعه', one: 'عميل واحد يتبعه', two: 'عميلان يتبعانه', few: '{count} عملاء يتبعونه', many: '{count} عميلًا يتبعونه', other: '{count} عميل يتبعونه',
+    },
     trainingDays: 'أيام التمرين',
     remove: 'إزالة',
     blockName: 'اسم المرحلة',

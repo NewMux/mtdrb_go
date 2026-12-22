@@ -2093,7 +2093,7 @@ export const en = {
     name: 'Program name',
     description: 'Description',
     descriptionHint: 'What is it for? Who is it for?',
-    onIt: '{count} on it',
+    onIt: { one: '{count} on it', other: '{count} on it' },
     trainingDays: 'Training Days',
     remove: 'Remove',
     blockName: 'Block name',

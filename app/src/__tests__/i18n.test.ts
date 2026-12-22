@@ -157,6 +157,11 @@ describe('figures on an Arabic screen', () => {
     expect(withSign(0, '3 كغ')).toBe('3 كغ');
   });
 
+  it('keeps a day with its month after a Latin name', () => {
+    expect(rightToLeft('Fuel · 2 ديسمبر')).toBe('\u200FFuel · \u200F2 ديسمبر');
+    expect(rightToLeft('07:00 · 1-on-1')).toBe('07:00 · 1-on-1');
+  });
+
   it('writes Gregorian dates with the month names of the Gulf', () => {
     expect(shortDate('2026-01-05')).toContain('يناير');
     expect(shortDate('2026-01-05')).toMatch(/\b5\b/);

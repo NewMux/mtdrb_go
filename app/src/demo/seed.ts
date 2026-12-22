@@ -497,11 +497,11 @@ export async function seedGoals(db: Database): Promise<void> {
       baseline: 88_000, target: 80_000, starts: -90, due: 10, notes: 'For the wedding.' },
     { client: 'Leo Martins', kind: 'gain_muscle', metric: 'body_weight', direction: 'increase', title: 'Gain 4 kg',
       baseline: 84_000, target: 88_000, starts: -90, due: 60 },
-    { client: 'Sofia Lindqvist', kind: 'mobility', metric: 'sessions_per_week', direction: 'increase', title: 'Train twice a week',
+    { client: 'Sofia Lindqvist', kind: 'mobility', metric: 'sessions_per_week', direction: 'increase', title: 'Train 2 times a week',
       target: 2, starts: -40, due: null, notes: 'Hips first, then back to running.' },
     { client: 'Priya Raman', kind: 'endurance', metric: 'distance_time', direction: 'decrease', title: '5 km under 27:30',
       distance: 5000, baseline: 1920, target: 1650, current: 1750, currentOn: day(-6), starts: -60, due: 30 },
-    { client: 'Aisha Kone', kind: 'general_health', metric: 'sessions_per_week', direction: 'increase', title: 'Train twice a week',
+    { client: 'Aisha Kone', kind: 'general_health', metric: 'sessions_per_week', direction: 'increase', title: 'Train 2 times a week',
       target: 2, starts: -20, due: null },
   ];
 

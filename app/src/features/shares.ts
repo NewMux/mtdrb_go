@@ -20,7 +20,7 @@ import { shipped } from '@/i18n/library';
 import { addLocalDays, localDay, parseDay } from '@/lib/day';
 import { counts } from '@/sync/outbox';
 import { load, unitLabel, withSign } from '@/ui/format';
-import { formatValue, listGoals, sessionsPerWeek, siteLabel, SITES, type Goal, type GoalMetric, type Units } from './goals';
+import { formatValue, goalTitle, listGoals, sessionsPerWeek, siteLabel, SITES, type Goal, type GoalMetric, type Units } from './goals';
 import { e1rm } from './insights';
 import { practiceProfile } from './settings';
 
@@ -300,7 +300,7 @@ async function standing(db: Database, g: Goal, readings: Reading[], lifted: Lift
   const achievedOn = g.achievedAt ? localDay(new Date(g.achievedAt)) : null;
   const achieved = achievedOn !== null && achievedOn <= to ? achievedOn : null;
   return {
-    title: g.title, metric: g.metric, exercise: g.metric === 'lift_1rm' ? g.exerciseName : null, site: g.site,
+    title: goalTitle(g), metric: g.metric, exercise: g.metric === 'lift_1rm' ? g.exerciseName : null, site: g.site,
     distance_metres: g.distanceMetres, custom_unit: g.customUnit,
     start, current, target: g.targetValue, percent: percent(g, start, current, achieved !== null),
     target_date: g.targetDate, achieved_on: achieved,

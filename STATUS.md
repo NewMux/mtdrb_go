@@ -43,7 +43,7 @@ leaves:
 | | |
 |---|---|
 | Server tests | 366 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 400 offline (the day tests in two time zones), plus 15 against a live server |
+| Client tests | 404 offline (the day tests in two time zones), plus 15 against a live server |
 | Production Go | ~29,100 lines |
 | Test Go | ~16,900 lines |
 | Migrations | 26, each verified to roll back and reapply |
@@ -108,14 +108,18 @@ Decisions taken without asking, as the owner asked:
 
 - What a trainer typed is never translated. A copied template is written in
   the language on screen and is theirs from then on.
+- A goal's title is the exception that proves it: "Lose 8 kg" is stored as
+  text, but the app wrote it, so it is said in the language on screen (and, in
+  a message, in the client's). It is recognised by writing it again from the
+  goal's own numbers; a title the trainer worded is left alone.
 - One word per idea: عميل، جلسة، حصة، باقة، رصيد، برنامج. A native-speaking
   coach should still read it through before launch.
 
 `wording.test.ts` fails on English typed into a screen or a feature, on
 `left`/`right` in a style, and on a date in the device's language;
 `i18n.test.ts` on a key that is missing, still English, or short of a plural
-form; `library.test.ts` on a library word with no Arabic. Every screen was
-walked in the web demo in Arabic at 390 px, light and dark.
+form; `library.test.ts` on a library word with no Arabic. Nearly every screen
+was walked in the web demo in Arabic at 390 px, most in light and dark.
 
 Not here: the pages a client opens (invoice, recap, report), the hosted legal
 pages and emails are in English. Neither the restart nor the mirrored layout

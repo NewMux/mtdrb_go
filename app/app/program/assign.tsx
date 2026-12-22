@@ -16,7 +16,7 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
-import { listGoals, suggestedTemplates } from '@/features/goals';
+import { goalTitle, listGoals, suggestedTemplates } from '@/features/goals';
 import { programWarnings, templateWarnings } from '@/features/notes';
 import { assignProgram, copyTemplate, listPrograms } from '@/features/programs';
 import { useT } from '@/i18n';
@@ -79,7 +79,7 @@ export default function AssignScreen() {
         {suggestions.length > 0 ? (
           <Section
             title={t('goals.suggestedTitle')}
-            footer={t('goals.suggestedFooter', { goals: activeGoals.map((g) => g.title).join(t('common.listSeparator')) })}
+            footer={t('goals.suggestedFooter', { goals: activeGoals.map((g) => goalTitle(g)).join(t('common.listSeparator')) })}
           >
             {suggestions.map((x, i) => (
               <ListRow key={x.key} first={i === 0} icon={x.icon} hue={x.hue} title={shipped(x.name)}

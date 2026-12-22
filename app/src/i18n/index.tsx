@@ -91,6 +91,21 @@ export function currentI18n(): I18n {
   return i18nFor(locale, digits);
 }
 
+/**
+ * Says something in one language whatever is on screen, figures and units
+ * included: a goal's title inside a message to a client. `say` must not wait
+ * for anything, or a screen drawn meanwhile would come out in that language.
+ */
+export function speaking(locale: Locale, say: (i18n: I18n) => string): string {
+  const screen = activeLanguage();
+  setActiveLanguage(locale, screen.digits);
+  try {
+    return say(i18nFor(locale, screen.digits));
+  } finally {
+    setActiveLanguage(screen.locale, screen.digits);
+  }
+}
+
 export function I18nProvider({ value, children }: { value: I18n; children: React.ReactNode }) {
   // During the render and not in an effect: the children formatting prices in
   // this same pass must already be in the new language.

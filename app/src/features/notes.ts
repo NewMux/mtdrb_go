@@ -19,6 +19,7 @@ import type { Hue } from '@/ui/theme';
 import { localDay } from '@/lib/day';
 import { newId } from '@/lib/id';
 import { act, parseTagIds, setClientTags } from './actions';
+import { currentGoal, goalTitle } from './goals';
 import type { ProgramTemplate } from './library';
 import { getProgram } from './programs';
 
@@ -505,10 +506,7 @@ export async function sessionPrep(db: Database, clientId: string): Promise<Sessi
   const [injuries, note, goal, last, tags] = await Promise.all([
     currentInjuries(db, clientId),
     latestNote(db, clientId),
-    db.selectOne<{ id: string; title: string; targetDate: string | null }>(
-      `SELECT id, title, target_date AS targetDate FROM client_goals
-        WHERE client_id = ? AND deleted_at IS NULL AND status = 'active'
-        ORDER BY target_date IS NULL, target_date, created_at LIMIT 1`, [clientId]),
+    currentGoal(db, clientId),
     db.selectOne<{ id: string; performedOn: string; sets: number }>(
       `SELECT w.id, w.performed_on AS performedOn,
               (SELECT count(*) FROM set_logs s WHERE s.workout_session_id = w.id
@@ -518,7 +516,10 @@ export async function sessionPrep(db: Database, clientId: string): Promise<Sessi
         ORDER BY w.performed_on DESC, w.created_at DESC LIMIT 1`, [clientId]),
     clientTags(db, clientId),
   ]);
-  return { injuries, latestNote: note, goal, lastWorkout: last, tags };
+  return {
+    injuries, latestNote: note, lastWorkout: last, tags,
+    goal: goal && { id: goal.id, title: goalTitle(goal), targetDate: goal.targetDate },
+  };
 }
 
 /** True when the prep card has anything worth showing. */

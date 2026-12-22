@@ -12,13 +12,15 @@ import { migrate } from '@/db/migrate';
 import { seedDemo } from '@/demo/seed';
 import {
   computeProgress, deleteGoal, draftFromForm, emptyForm, formatValue, formFromGoal, goalById, goalProgress,
-  GOAL_KINDS, goalsWithProgress, inferDirection, listGoals, parseValue, quickGoal, saveGoal,
-  sessionsPerWeek, setGoalStatus, suggestedTemplates, suggestTitle, toDraft, type Goal, type GoalForm,
+  GOAL_KINDS, goalsWithProgress, goalTitle, inferDirection, listGoals, parseValue, quickGoal, saveGoal,
+  sessionsPerWeek, setGoalStatus, suggestedTemplates, suggestTitle, toDraft, valueText, type Goal, type GoalForm,
 } from '@/features/goals';
 import { nudges } from '@/features/insights';
 import { TEMPLATES } from '@/features/library';
+import { sessionPrep } from '@/features/notes';
 import { setupChecklist } from '@/features/onboarding';
 import { i18nFor } from '@/i18n';
+import { activeLanguage, setActiveLanguage } from '@/i18n/active';
 import { duration, parseDuration } from '@/ui/format';
 import * as outbox from '@/sync/outbox';
 
@@ -344,5 +346,62 @@ describe('the demo practice', () => {
     await seedDemo(db);
     expect((await db.selectOne<{ n: number }>('SELECT count(*) AS n FROM client_goals'))?.n).toBe(rows.length);
     db.close();
+  });
+});
+
+describe('goals on an Arabic screen', () => {
+  const english = i18nFor('en', 'latn');
+  const arabic = i18nFor('ar', 'latn');
+  afterEach(() => setActiveLanguage('en', 'latn'));
+
+  it('opens a stored value as a figure that saves back unchanged', () => {
+    setActiveLanguage('ar', 'latn');
+    for (const units of ['kg', 'lb'] as const) {
+      expect(parseValue('body_weight', valueText('body_weight', 88_000, units), units)).toBeGreaterThan(87_900);
+    }
+    expect(valueText('body_weight', 82_500, 'kg')).toBe('82.5');
+    expect(valueText('circumference', 805, 'kg')).toBe('80.5');
+    expect(valueText('body_fat', 1850, 'kg')).toBe('18.5');
+
+    const stored = goal({ baselineValue: 88_000, targetValue: 82_500, title: 'Lose 5.5 kg' });
+    expect(draftFromForm(formFromGoal(stored, 'kg'), 'c1', 'kg', arabic.t))
+      .toMatchObject({ draft: { baselineValue: 88_000, targetValue: 82_500, title: 'خسارة 5.5 كغ' } });
+  });
+
+  it('says a title the app wrote in the language on screen, and leaves the trainer\'s own', () => {
+    const stored = goal({ baselineValue: 88_000, targetValue: 80_000, title: 'Lose 8 kg' });
+    expect(goalTitle(stored)).toBe('Lose 8 kg');
+    // A message to the client, in theirs.
+    expect(goalTitle(stored, 'ar')).toBe('خسارة 8 كغ');
+    setActiveLanguage('ar', 'latn');
+    expect(goalTitle(stored)).toBe('خسارة 8 كغ');
+    expect(goalTitle(stored, 'en')).toBe('Lose 8 kg');
+    expect(goalTitle({ ...stored, title: 'خسارة 8 كغ' }, 'en')).toBe('Lose 8 kg');
+    expect(goalTitle({ ...stored, title: 'Wedding fit' })).toBe('Wedding fit');
+    // Numbers that no longer match are the trainer's words too.
+    expect(goalTitle({ ...stored, title: 'Lose 9 kg' })).toBe('Lose 9 kg');
+    expect(formFromGoal({ ...stored, title: 'Wedding fit' }, 'kg')).toMatchObject({ title: 'Wedding fit', titleTouched: true });
+    // And asking leaves the screen's language as it was.
+    expect(activeLanguage().locale).toBe('ar');
+  });
+
+  it('shows it so in the nudges and before a session', async () => {
+    const db = new MemoryDatabase();
+    try {
+      await db.execute(`INSERT INTO clients (id, full_name, status) VALUES ('c1', 'Morgan Hale', 'active')`);
+      await saveGoal(db, {
+        clientId: 'c1', kind: 'lose_weight', metric: 'body_weight',
+        title: suggestTitle(english.t, { kind: 'lose_weight', metric: 'body_weight', baselineValue: 88_000, targetValue: 80_000 }, 'kg'),
+        baselineValue: 88_000, targetValue: 80_000, startsOn: '2026-01-01', targetDate: '2026-02-01',
+      });
+      await db.execute(
+        `INSERT INTO biometric_entries (id, client_id, measured_on, weight_grams) VALUES ('b1', 'c1', '2026-01-20', 79000)`);
+      setActiveLanguage('ar', 'latn');
+      expect((await sessionPrep(db, 'c1')).goal?.title).toBe('خسارة 8 كغ');
+      const reached = (await nudges(db, undefined, new Date(2026, 0, 21))).find((n) => n.kind === 'goal_reached');
+      expect(reached?.detail).toContain('خسارة 8 كغ');
+    } finally {
+      db.close();
+    }
   });
 });

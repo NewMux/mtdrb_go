@@ -14,7 +14,7 @@ import type { Database } from '@/db/types';
 import { currentI18n } from '@/i18n';
 import { addLocalDays, localDay } from '@/lib/day';
 import { dateText, money } from '@/ui/format';
-import { goalAlerts } from './goals';
+import { goalAlerts, goalTitle } from './goals';
 import { lowBalanceClients, PAID_MINOR, STANDING_PAYMENT, type LowBalanceClient } from './queries';
 
 /* ─────────────────────────────── today ─────────────────────────────── */
@@ -117,7 +117,7 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
     out.push({
       key: `goal-reached-${g.id}`, kind: 'goal_reached', clientId: g.clientId,
       title: t('nudges.goalReached', { name: g.clientName }),
-      detail: t('nudges.goalReachedBody', { goal: g.title }),
+      detail: t('nudges.goalReachedBody', { goal: goalTitle(g) }),
     });
   }
   for (const g of goals.behind.slice(0, 2)) {
@@ -127,7 +127,7 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
       title: days < 0
         ? t('nudges.goalPast', { name: g.clientName, count: -days })
         : t('nudges.goalDue', { name: g.clientName, count: days }),
-      detail: t('nudges.goalBehindBody', { goal: g.title }),
+      detail: t('nudges.goalBehindBody', { goal: goalTitle(g) }),
     });
   }
 

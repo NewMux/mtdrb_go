@@ -25,7 +25,9 @@ import { addLocalDays, localDay, parseDay } from '@/lib/day';
 // Minted here rather than in act(): the goal's id is the row's id on every
 // device and on the server, while act() mints the operation's own id.
 import { newId as newGoalId } from '@/lib/id';
-import type { TKey } from '@/i18n';
+import { speaking, type TKey } from '@/i18n';
+import { activeLanguage } from '@/i18n/active';
+import { LOCALES, type Locale } from '@/i18n/plural';
 import { shipped } from '@/i18n/library';
 import type { IconName } from '@/ui/icon';
 import type { Hue } from '@/ui/theme';
@@ -144,14 +146,17 @@ export function parseValue(metric: GoalMetric, text: string, units: Units): numb
   }
 }
 
+/** "82.5 kg", "82.5 كغ" or "18.5%" without its unit: a field holds only what parses back. */
+const figure = (shown: string) => shown.replace(/[\s%].*$/, '');
+
 /** The stored value back as editable text, for opening a goal to edit. */
 export function valueText(metric: GoalMetric, value: number | null | undefined, units: Units): string {
   if (value === null || value === undefined) return '';
   switch (metric) {
     case 'body_weight':
-    case 'lift_1rm': return load(value, units).replace(/ (kg|lb)$/, '');
-    case 'body_fat': return bodyFat(value).replace('%', '');
-    case 'circumference': return centimetres(value).replace(' cm', '');
+    case 'lift_1rm': return figure(load(value, units));
+    case 'body_fat': return figure(bodyFat(value));
+    case 'circumference': return figure(centimetres(value));
     case 'distance_time': return duration(value);
     default: return String(value);
   }
@@ -199,6 +204,16 @@ export async function listGoals(db: Database, clientId: string): Promise<Goal[]>
       WHERE g.client_id = ? AND g.deleted_at IS NULL
       ORDER BY (g.status = 'active') DESC, g.target_date IS NULL, g.target_date,
                coalesce(g.achieved_at, g.created_at) DESC, g.id`,
+    [clientId],
+  );
+}
+
+/** The active goal with the nearest deadline: the one to train for today. */
+export async function currentGoal(db: Database, clientId: string): Promise<Goal | null> {
+  return db.selectOne<Goal>(
+    `${GOAL_SELECT}
+      WHERE g.client_id = ? AND g.deleted_at IS NULL AND g.status = 'active'
+      ORDER BY g.target_date IS NULL, g.target_date, g.created_at LIMIT 1`,
     [clientId],
   );
 }
@@ -632,6 +647,37 @@ export function suggestTitle(
   }
 }
 
+/** What a title is made from, and the one stored. */
+export type TitledGoal = Pick<Goal,
+  'title' | 'kind' | 'metric' | 'baselineValue' | 'targetValue' | 'site' | 'distanceMetres' | 'customUnit' | 'exerciseName'>;
+
+/**
+ * The units a title was written in, when the app wrote it; null for a title
+ * in the trainer's own words.
+ *
+ * The title is stored as text, so that every device and the client's report
+ * show the same one. The app's own are told apart by writing them again: the
+ * same goal in the same words, in either language and either unit.
+ */
+function wroteTitleIn(goal: TitledGoal): Units | null {
+  for (const locale of LOCALES) {
+    for (const units of ['kg', 'lb'] as const) {
+      if (speaking(locale, ({ t }) => suggestTitle(t, goal, units)) === goal.title) return units;
+    }
+  }
+  return null;
+}
+
+/**
+ * A goal's title to show: one the app wrote is said in the language on screen
+ * ("Lose 8 kg", "خسارة 8 كغ"), whichever it was saved in, and one the trainer
+ * typed is left as typed. `locale` is for a message in the client's language.
+ */
+export function goalTitle(goal: TitledGoal, locale: Locale = activeLanguage().locale): string {
+  const units = wroteTitleIn(goal);
+  return units === null ? goal.title : speaking(locale, ({ t }) => suggestTitle(t, goal, units));
+}
+
 /* ─────────────────────────── programming ─────────────────────────── */
 
 /** Starter programmes that suit a client's active goals, best first, each once. */
@@ -688,7 +734,7 @@ export function formFromGoal(goal: Goal, units: Units): GoalForm {
     targetText: valueText(goal.metric, goal.targetValue, units),
     latestText: valueText(goal.metric, goal.currentValue, units),
     startsOn: goal.startsOn, targetDate: goal.targetDate,
-    title: goal.title, titleTouched: true, notes: goal.notes,
+    title: goalTitle(goal), titleTouched: wroteTitleIn(goal) === null, notes: goal.notes,
   };
 }
 

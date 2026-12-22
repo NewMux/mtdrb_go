@@ -84,7 +84,11 @@ export function ltr(text: string): string {
  */
 export function rightToLeft(text: string): string {
   if (!/[\u0600-\u06FF]/.test(text)) return text;
-  const held = text.replace(/(?<![\w\u2066.,–-])\d[\d.,×–-]*(?:[A-Za-z][\w’'-]*|(?: [A-Za-z][\w’'-]*)+)/g, '\u2066$&\u2069');
+  // A figure right after a Latin name joins its run: "Fuel · 2 ديسمبر" would
+  // set the 2 on the name's far side, away from its month. A mark after the
+  // separator lets it stand with the Arabic.
+  const held = text.replace(/(?<![\w\u2066.,–-])\d[\d.,×–-]*(?:[A-Za-z][\w’'-]*|(?: [A-Za-z][\w’'-]*)+)/g, '\u2066$&\u2069')
+    .replace(/([A-Za-z][^A-Za-z\u0600-\u06FF]*[·،:]) (?=\d)/g, '$1 \u200F');
   const first = /[A-Za-z\u00C0-\u024F\u0600-\u06FF]/.exec(text)?.[0];
   return first !== undefined && first < '\u0600' ? `\u200F${held}` : held;
 }

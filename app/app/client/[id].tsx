@@ -17,7 +17,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-rou
 import { reversePayment, setClientArchived, updateClient } from '@/features/actions';
 import { clearParq, intakeProgress, latestParq } from '@/features/intake';
 import {
-  deleteGoal, goalsWithProgress, isManual, listGoals, setGoalStatus, siteLabel, type GoalWithProgress,
+  deleteGoal, goalsWithProgress, goalTitle, isManual, listGoals, setGoalStatus, siteLabel, type GoalWithProgress,
 } from '@/features/goals';
 import { adherence, clientFlags, liftRecords, type LiftRecord } from '@/features/insights';
 import { bodyReadings, deleteReading, siteSeries, type BodyReading } from '@/features/measurements';
@@ -136,7 +136,7 @@ export default function ClientScreen() {
   };
 
   const messageCtx = {
-    goalTitle: celebrated?.title ?? null,
+    goalTitle: celebrated ? goalTitle(celebrated, writing) : null,
     firstName,
     trainerName: (account?.display_name ?? '').split(' ')[0],
     creditsRemaining: profile.creditsRemaining,
@@ -146,8 +146,8 @@ export default function ClientScreen() {
 
   // The stand-in for a trainer with no name on file is a word of the message,
   // so it is said in the message's language.
-  const write = (kind: MessageKind, goalTitle = messageCtx.goalTitle) => buildMessage(kind, {
-    ...messageCtx, goalTitle, trainerName: messageCtx.trainerName || i18nFor(writing, 'latn').t('clientProfile.yourCoach'),
+  const write = (kind: MessageKind, goal = messageCtx.goalTitle) => buildMessage(kind, {
+    ...messageCtx, goalTitle: goal, trainerName: messageCtx.trainerName || i18nFor(writing, 'latn').t('clientProfile.yourCoach'),
   }, writing);
 
   /** Offered under the messages: the same ones in the other language. */
@@ -466,7 +466,7 @@ export default function ClientScreen() {
       />
       <ActionSheet
         visible={goalMenu !== null}
-        title={goalMenu?.title}
+        title={goalMenu ? goalTitle(goalMenu) : undefined}
         onClose={() => setGoalMenu(null)}
         actions={goalMenu ? [
           ...(goalMenu.status === 'active' ? [
@@ -497,10 +497,10 @@ export default function ClientScreen() {
       <ActionSheet
         visible={celebrating !== null}
         title={t('goals.celebrateTitle')}
-        message={celebrating ? t('goals.celebrateBody', { name: firstName, title: celebrating.title }) : undefined}
+        message={celebrating ? t('goals.celebrateBody', { name: firstName, title: goalTitle(celebrating) }) : undefined}
         onClose={() => setCelebrating(null)}
         actions={celebrating ? [...(['whatsapp', 'sms'] as const).map((channel) => {
-          const text = write('goal', celebrating.title);
+          const text = write('goal', goalTitle(celebrating, writing));
           return {
             label: channel === 'whatsapp' ? 'WhatsApp' : t('clientProfile.textMessage'), icon: 'message' as IconName,
             hue: (channel === 'whatsapp' ? 'green' : 'tint') as Hue, detail: text,
