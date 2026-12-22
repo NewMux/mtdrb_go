@@ -43,7 +43,7 @@ leaves:
 | | |
 |---|---|
 | Server tests | 366 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 404 offline (the day tests in two time zones), plus 15 against a live server |
+| Client tests | 493 offline (all of them again in New York and Dubai), plus 15 against a live server |
 | Production Go | ~29,100 lines |
 | Test Go | ~16,900 lines |
 | Migrations | 26, each verified to roll back and reapply |
@@ -71,6 +71,59 @@ Each of these is scheduled; none is new, but the merge makes them matter.
    it yet.
 
 ---
+
+## Accessibility and resilience (2026-12-22)
+
+Small targets, colours too pale to read as words, buttons a screen reader
+could not name, and presses that failed without a word.
+
+- **Targets**: every control is at least 44 pt, and 56 pt for steppers, effort
+  and the rest timer in the logger, by enlarging what can be pressed rather
+  than what is drawn. The seven days of the calendar strip are 41 pt wide on a
+  390 pt screen (and 72 tall): seven and two arrows do not fit at 44.
+- **Names**: a role and a name on every control, a set read as one line ("Set
+  2, 80 kg × 8, done"), where a nudge leads, the day's sessions on the week
+  strip. A button inside a pressable row is a neighbour of the row now, so
+  VoiceOver can reach it (the share button on a completed workout).
+- **Colour**: a hue has a shade for words and one for white text, each 4.5:1
+  in light and dark. A marked calendar block carries a check or a cross as
+  well as its colour, and a no-show is no longer drawn green.
+- **Large text**: up to 130%, with nothing at a fixed height around it. One
+  line that would lose the end of its word shrinks instead.
+- **Reduce Motion**: sheets fade rather than spring.
+- **A failure is always said**: `useAttempt` and `useAction` run what a press
+  asked for, say why it failed on that screen, and free the button. No signal
+  stays quiet, as before. The device's own database failing is its own
+  sentence, not SQLite's.
+- **A read that failed** used to look like an empty list or "not on this
+  device". The screen says so and offers Try Again.
+- **A crash is one screen's**: it can be tried again or left, and the rest of
+  the app goes on. A sync or a launch that fails on the device's own storage
+  no longer spins for ever.
+- **Business Overview** says when the server answered but could not give the
+  figures, with a way to ask again.
+- **A dropped sale**, drafted and never issued, shows as Unfinished Sale on
+  Business Overview and under every invoice filter, and as a nudge on Today,
+  each leading to Issue Now or Delete Draft.
+- **Fixed on the way**: "no session for 14 days" was a day out either side of
+  UTC, because a workout's day was read as midnight in London.
+- **Every header** gives its right button the inset its left one has.
+
+`accessibility.test.ts` reads the source and fails on a control with no role
+or name, a text field with no scale limit, a button inside a pressable row, a
+header button without the inset or a tab without its own boundary;
+`contrast.test.ts` measures the palette; `insights.test.ts` and
+`messages.test.ts` cover what had no tests. CI runs the client's suite again
+in New York and Dubai (`make app-test-zones`).
+
+Decisions taken without asking: failures are said on the screen they happened
+on, not in one place for the app, because a sheet sits above the app's root;
+and the message stays until it is dismissed or the next try, because a coach
+is often not looking when it appears.
+
+Checked in the web demo at 390 px in light, dark and Arabic, with every target
+measured, and once with the type 1.3 times its size. Not here: VoiceOver,
+TalkBack and the system text size have not been tried on a real phone.
 
 ## Arabic and right to left (2026-12-22)
 
@@ -1223,7 +1276,8 @@ In order. The product decisions they follow are in
     erasing a client.
 13. ~~**Arabic and right to left**~~ done across the app. The pages a client
     opens (invoice, recap, report) are still in English.
-14. **Accessibility and resilience.**
+14. ~~**Accessibility and resilience**~~ done on the web build and in the
+    source. Still to do on a phone: a pass with VoiceOver and TalkBack.
 15. **Retention insights, an ICS feed, recurring invoices.**
 
 Carried over from main: a payment provider (an App Store subscription, never

@@ -14,6 +14,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { NOTE_KINDS, deleteNote, noteById, noteError, saveNote, type NoteKind } from '@/features/notes';
 import { useT, type TKey } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
+import { useAction, useAttempt } from '@/state/notice';
 import { Banner, Body, Button, Field, Section, Segmented, ToggleRow, tap } from '@/ui/components';
 import { ActionSheet } from '@/ui/sheet';
 import { space } from '@/ui/theme';
@@ -30,7 +31,8 @@ export default function NoteScreen() {
   const [pinned, setPinned] = useState(false);
   const [loaded, setLoaded] = useState(!params.note);
   const [error, setError] = useState<'empty' | 'tooLong' | null>(null);
-  const [busy, setBusy] = useState(false);
+  const attempt = useAttempt();
+  const { busy, run } = useAction();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
@@ -42,7 +44,7 @@ export default function NoteScreen() {
     }
   }, [existing.data, loaded]);
 
-  const save = async () => {
+  const save = () => run(async () => {
     if (!db) return;
     const draft = {
       id: params.note, clientId: params.client, kind, body, pinned,
@@ -51,22 +53,20 @@ export default function NoteScreen() {
     };
     const problem = noteError(draft);
     if (problem) { setError(problem); return; }
-    setBusy(true);
     await saveNote(db, draft);
     tap('success');
     touch();
     void syncNow();
-    setBusy(false);
     router.back();
-  };
+  });
 
-  const remove = async () => {
+  const remove = () => attempt(async () => {
     if (!db || !params.note) return;
     await deleteNote(db, params.note);
     touch();
     void syncNow();
     router.back();
-  };
+  });
 
   return (
     <>

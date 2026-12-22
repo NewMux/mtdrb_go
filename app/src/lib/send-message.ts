@@ -2,6 +2,7 @@
 
 import { Linking, Platform } from 'react-native';
 
+import { currentI18n } from '@/i18n';
 import { latinDigits } from '@/ui/format';
 
 /** Digits only, keeping a leading plus — the form wa.me and sms: both accept. */
@@ -20,5 +21,14 @@ export async function sendMessage(channel: 'whatsapp' | 'sms', phone: string | n
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Opens a page or another app. When nothing on the device will, says so in words rather than in the platform's. */
+export async function openOutside(url: string): Promise<void> {
+  try {
+    await Linking.openURL(url);
+  } catch {
+    throw new Error(currentI18n().t('errors.cannotOpen'));
   }
 }

@@ -19,6 +19,7 @@ import type { PaymentInstrument } from '@/api/types';
 import { useT } from '@/i18n';
 import { localDay, parseDay } from '@/lib/day';
 import { useApp, useQuery } from '@/state/app';
+import { useAction } from '@/state/notice';
 import { instrumentOptions } from '@/ui/business';
 import { Body, Button, Card, FieldRow, HStack, Section, Segmented, T, tap, VStack } from '@/ui/components';
 import { DateRow } from '@/ui/date-picker';
@@ -37,7 +38,7 @@ export default function PaymentScreen() {
   const [instrument, setInstrument] = useState<PaymentInstrument>('bank_transfer');
   const [reference, setReference] = useState('');
   const [receivedOn, setReceivedOn] = useState(localDay());
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useAction();
 
   const inv = invoice.data;
   const currency = inv?.currency || account?.currency || 'EUR';
@@ -49,21 +50,16 @@ export default function PaymentScreen() {
 
   const minor = parseMoney(amount, currency);
 
-  const save = async () => {
+  const save = () => run(async () => {
     if (!db || !inv || minor === null || minor <= 0) return;
-    setBusy(true);
-    try {
-      await recordPayment(db, inv.id, minor, instrument, {
-        currency, reference: reference.trim(), receivedOn: parseDay(receivedOn),
-      });
-    } finally {
-      setBusy(false);
-    }
+    await recordPayment(db, inv.id, minor, instrument, {
+      currency, reference: reference.trim(), receivedOn: parseDay(receivedOn),
+    });
     tap('success');
     touch();
     void syncNow();
     router.back();
-  };
+  });
 
   if (!inv) return <Body><T variant="body" tone="label2" align="center">{invoice.loading ? t('paymentsList.loading') : t('invoices.notFound')}</T></Body>;
 

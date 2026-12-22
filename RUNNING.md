@@ -234,6 +234,7 @@ discovering it was refused is the kind of error that costs a trainer money.
 make verify              # Go: format, vet, lint, unit tests
 make test-integration    # RLS, ledger and both journeys, against real Postgres
 make app-verify          # client: typecheck, tests, bundle every route
+make app-test-zones      # client tests again in New York and Dubai (part of app-verify)
 ```
 
 There is also an end-to-end test that runs the client's real sync engine

@@ -9,7 +9,7 @@
  */
 
 import React, { useState } from 'react';
-import { Linking, Platform, Share, View } from 'react-native';
+import { Platform, Share, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 
 import type { Device, MFASetup, Profile } from '@/api/account';
@@ -17,7 +17,9 @@ import { describeError } from '@/api/describe';
 import { describeUserAgent } from '@/features/devices';
 import { practiceProfile, saveSettings } from '@/features/settings';
 import { useT, type I18n } from '@/i18n';
+import { openOutside } from '@/lib/send-message';
 import { DEMO, useApp, useQuery, useRemote } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import {
   Banner, Body, Button, Card, EmptyState, Field, HStack, ListRow, Section, Segmented, T, Tag, tap, VStack,
 } from '@/ui/components';
@@ -33,6 +35,7 @@ export default function SecurityScreen() {
   const i18n = useT();
   const { t, date } = i18n;
   const { api, db, touch } = useApp();
+  const attempt = useAttempt();
   const owner = useIsOwner();
 
   const profile = useRemote((client) => client.get<Profile>('/v1/session/profile'), null);
@@ -90,11 +93,11 @@ export default function SecurityScreen() {
     if (outcome.status === 'refused') setError(describeError(outcome.error, i18n));
     touch();
   });
-  const copy = async (text: string) => {
+  const copy = (text: string) => attempt(async () => {
     await Clipboard.setStringAsync(text);
     tap('success');
     setCopied(true);
-  };
+  });
 
   const offline = profile.offline || devices.offline;
   const enabled = profile.data?.mfa_enabled ?? false;
@@ -112,7 +115,7 @@ export default function SecurityScreen() {
         </View>
         <HStack gap={space.sm}>
           <Button label={copied ? t('security.copied') : t('security.copyCodes')} icon={copied ? 'check' : 'copy'} size="medium" onPress={() => { void copy(recovery.join('\n')); }} />
-          {Platform.OS !== 'web' ? <Button label={t('security.shareCodes')} icon="share" size="medium" onPress={() => { void Share.share({ message: recovery.join('\n') }); }} /> : null}
+          {Platform.OS !== 'web' ? <Button label={t('security.shareCodes')} icon="share" size="medium" onPress={() => { void attempt(() => Share.share({ message: recovery.join('\n') })); }} /> : null}
         </HStack>
         <Button label={t('security.savedCodes')} variant="filled" full onPress={() => { setRecovery(null); setCopied(false); }} />
       </VStack>
@@ -123,7 +126,7 @@ export default function SecurityScreen() {
         <T variant="headline">{t('security.scanTitle')}</T>
         <T variant="subhead" tone="label2">{t('security.scanBody')}</T>
         <View style={{ alignItems: 'center' }}><QRCode value={setup.otpauth_uri} label={t('security.qrLabel')} size={200} /></View>
-        {Platform.OS !== 'web' ? <Button label={t('security.openInApp')} icon="export" full onPress={() => { void Linking.openURL(setup.otpauth_uri).catch(() => undefined); }} /> : null}
+        {Platform.OS !== 'web' ? <Button label={t('security.openInApp')} icon="export" full onPress={() => { void attempt(() => openOutside(setup.otpauth_uri)); }} /> : null}
         <T variant="footnote" tone="label2">{t('security.secretLabel')}</T>
         <T selectable style={{ writingDirection: 'ltr', letterSpacing: 1 }}>{groupSecret(setup.secret)}</T>
         <Button label={copied ? t('security.copied') : t('security.copySecret')} icon={copied ? 'check' : 'copy'} size="medium" onPress={() => { void copy(setup.secret); }} />

@@ -1,5 +1,5 @@
 /**
- * Turns a failed request into a sentence a trainer can act on.
+ * Turns a failure into a sentence a trainer can act on.
  *
  * One place, so that every screen that talks to the server answers the same
  * refusal the same way, in both languages, and none of them shows the
@@ -7,6 +7,7 @@
  */
 
 import { ApiError, DEMO_READ_ONLY, NetworkError } from '@/api/client';
+import { StorageError } from '@/db/types';
 import type { I18n, TKey } from '@/i18n';
 
 const REFUSALS = [
@@ -34,10 +35,13 @@ export function describeRefusal(code: string | null | undefined, message: string
 export function describeError(cause: unknown, i18n: I18n, offline: TKey = 'errors.offline'): string {
   const { t } = i18n;
   if (cause instanceof NetworkError) return t(offline);
+  if (cause instanceof StorageError) return t('errors.device');
   if (!(cause instanceof ApiError)) {
-    // Ours are written in the language on screen; a crash inside a library is
-    // in English, and means nothing to a trainer in any language.
-    const ours = cause instanceof Error && (i18n.locale === 'en' || /[\u0600-\u06FF]/.test(cause.message));
+    // Ours are plain Errors written in the language on screen. A bug of ours
+    // (a TypeError) or a failure inside a library (which carries a code) is in
+    // English, and means nothing to a trainer in any language.
+    const plain = cause instanceof Error && cause.name === 'Error' && !('code' in cause);
+    const ours = plain && (i18n.locale === 'en' || /[\u0600-\u06FF]/.test(cause.message));
     return ours ? cause.message : t('common.somethingWrong');
   }
   switch (cause.code) {

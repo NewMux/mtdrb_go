@@ -29,6 +29,7 @@ import { paymentMethods, practiceProfile } from '@/features/settings';
 import { useT } from '@/i18n';
 import { addLocalDays, localDay } from '@/lib/day';
 import { DEMO, useApp, useQuery } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { instrumentLabel, instrumentOptions } from '@/ui/business';
 import {
   Avatar, Banner, Body, Button, Card, FieldRow, HStack, IconBubble, ListRow, Section, Segmented, T, tap, ToggleRow, VStack,
@@ -62,6 +63,7 @@ function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number |
   const { api, db, account, sync, syncNow, touch } = useApp();
   const router = useRouter();
   const i18n = useT();
+  const attempt = useAttempt();
   const { t } = i18n;
   const owner = useIsOwner();
   const practice = useQuery((d) => practiceProfile(d), []).data;
@@ -136,7 +138,7 @@ function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number |
     }
   };
 
-  const shareLink = async () => {
+  const shareLink = () => attempt(async () => {
     if (!issued?.share) return;
     const result = await Share.share({
       message: t('sellPackage.shareMessage', { number: issued.invoice.number ?? '', url: issued.share.url }),
@@ -148,7 +150,7 @@ function SellForm({ offers, dueDays }: { offers: LocalOffer[]; dueDays: number |
       await markInvoiceShared(db);
       touch();
     }
-  };
+  });
 
   if (issued) {
     const amount = (minor: number) => money(minor, issued.invoice.currency || currency);

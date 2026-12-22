@@ -14,7 +14,7 @@ import type {
 } from '@/features/notes';
 import { tagHue } from '@/features/notes';
 import { useT, type I18n, type TKey } from '@/i18n';
-import { Banner, HStack, Tag, T, tap, VStack } from './components';
+import { Banner, HStack, Tag, T, tap, textColor, VStack } from './components';
 import { Icon } from './icon';
 import { radius, space, TOUCH, useTheme, wash, type Hue } from './theme';
 
@@ -144,7 +144,7 @@ export function MultiChips<V extends string>({ options, value, onChange, hue = '
             })}
           >
             {on ? <Icon name="check" size={13} color={color} weight="bold" /> : null}
-            <T variant="subhead" weight="600" style={on ? { color } : undefined}>{o.label}</T>
+            <T variant="subhead" weight="600" style={on ? { color: textColor(c, hue) } : undefined}>{o.label}</T>
           </Pressable>
         );
       })}

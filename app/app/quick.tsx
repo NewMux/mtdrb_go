@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { emptyProgram, saveProgram } from '@/features/programs';
 import { useT } from '@/i18n';
 import { useApp } from '@/state/app';
+import { useAction } from '@/state/notice';
 import { HStack, IconButton, IconTile, T, tap } from '@/ui/components';
 import type { IconName } from '@/ui/icon';
 import { makeStyles, radius, space, type Hue } from '@/ui/theme';
@@ -35,9 +36,17 @@ export default function QuickScreen() {
   const { db, touch } = useApp();
   const s = useStyles();
   const { t } = useT();
+  const { run } = useAction();
 
-  const go = async (key: Action['key']) => {
+  const go = (key: Action['key']) => run(async () => {
     tap();
+    // Written before this sheet closes, or there would be nowhere to say it failed.
+    const doc = key === 'program' ? emptyProgram() : null;
+    if (doc) {
+      if (!db) return;
+      await saveProgram(db, doc);
+      touch();
+    }
     router.back();
     switch (key) {
       case 'book': router.push('/session/new'); break;
@@ -46,16 +55,11 @@ export default function QuickScreen() {
       case 'sell': router.push({ pathname: '/client/pick', params: { next: 'sell' } }); break;
       case 'payment': router.push({ pathname: '/business', params: { segment: 'invoices' } }); break;
       case 'expense': router.push('/expense/new'); break;
-      case 'program': {
-        if (!db) return;
-        const doc = emptyProgram();
-        await saveProgram(db, doc);
-        touch();
-        router.push({ pathname: '/program/[id]', params: { id: doc.id, fresh: '1' } });
+      case 'program':
+        if (doc) router.push({ pathname: '/program/[id]', params: { id: doc.id, fresh: '1' } });
         break;
-      }
     }
-  };
+  });
 
   return (
     <View style={[s.root, { paddingBottom: insets.bottom + space.lg }]}>

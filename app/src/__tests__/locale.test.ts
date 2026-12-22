@@ -4,14 +4,17 @@ import { defaultCurrency, deviceCountry } from '@/lib/locale';
  * A new practice's currency is hard to change once there is money in the
  * books, so sign-up starts from the device's country rather than the server's
  * US-dollar default.
+ *
+ * An empty string is a device that will not say; `undefined` would ask the
+ * machine running the test, whose clock is somewhere.
  */
 describe('a new practice\'s starting currency', () => {
   it('follows the region in the locale', () => {
-    expect(defaultCurrency('en-BH', undefined)).toBe('BHD');
+    expect(defaultCurrency('en-BH', '')).toBe('BHD');
     expect(defaultCurrency('ar-KW', 'Asia/Kuwait')).toBe('KWD');
-    expect(defaultCurrency('ar-Arab-OM', undefined)).toBe('OMR');
-    expect(defaultCurrency('en-GB-u-nu-latn', undefined)).toBe('GBP');
-    expect(defaultCurrency('fr-FR', undefined)).toBe('EUR');
+    expect(defaultCurrency('ar-Arab-OM', '')).toBe('OMR');
+    expect(defaultCurrency('en-GB-u-nu-latn', '')).toBe('GBP');
+    expect(defaultCurrency('fr-FR', '')).toBe('EUR');
   });
 
   it('falls back to the clock for a language with no region', () => {
@@ -28,7 +31,7 @@ describe('a new practice\'s starting currency', () => {
   });
 
   it('says US dollars, the server\'s own default, when the device gives no clue', () => {
-    expect(defaultCurrency(undefined, undefined)).toBe('USD');
+    expect(defaultCurrency('', '')).toBe('USD');
     expect(defaultCurrency('en', 'Pacific/Fiji')).toBe('USD');
   });
 });

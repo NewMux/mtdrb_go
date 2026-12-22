@@ -10,7 +10,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { useT } from '@/i18n';
 import { T, tap } from './components';
 import { dateText } from './format';
-import { makeStyles, radius, space } from './theme';
+import { makeStyles, radius, space, TOUCH } from './theme';
 
 function addDays(d: Date, n: number) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
 function startOfDay(d: Date) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
@@ -81,9 +81,9 @@ export function WhenPicker({
 }
 
 const useStyles = makeStyles((c) => ({
-  dayChip: { width: 58, height: 66, borderRadius: radius.md, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  on: { backgroundColor: c.tint },
+  dayChip: { width: 58, minHeight: 66, paddingVertical: space.sm, borderRadius: radius.md, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  on: { backgroundColor: c.solid.tint },
   onText: { color: '#FFFFFF' },
   times: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.md },
-  time: { width: '22.5%', flexGrow: 1, height: 40, borderRadius: radius.pill, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center' },
+  time: { width: '22.5%', flexGrow: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center' },
 }));

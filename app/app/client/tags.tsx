@@ -15,6 +15,7 @@ import { deleteTag, parseTagIds, saveTag } from '@/features/actions';
 import { listTags, tagCounts, tagHue, tagNameTaken, toggleClientTag, TAG_COLOURS, type TagColour, type TagRow } from '@/features/notes';
 import { useT, type TKey } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { Banner, Body, Button, Field, IconButton, IconTile, ListRow, Section, tap } from '@/ui/components';
 import { MultiChips } from '@/ui/notes';
 import { ActionSheet } from '@/ui/sheet';
@@ -34,6 +35,7 @@ export default function TagsScreen() {
   const reload = useCallback(() => { tags.reload(); counts.reload(); mine.reload(); }, [tags.reload, counts.reload, mine.reload]);
   useFocusEffect(useCallback(() => { reload(); }, [reload]));
 
+  const attempt = useAttempt();
   const [name, setName] = useState('');
   const [colour, setColour] = useState<TagColour>('tint');
   const [taken, setTaken] = useState(false);
@@ -43,12 +45,12 @@ export default function TagsScreen() {
 
   const after = () => { touch(); reload(); void syncNow(); };
 
-  const toggle = async (tag: TagRow) => {
+  const toggle = (tag: TagRow) => attempt(async () => {
     if (!db || !params.client) return;
     tap('select');
     await toggleClientTag(db, params.client, tag.id);
     after();
-  };
+  });
 
   const edit = (tag: TagRow | null) => {
     setEditing(tag);
@@ -58,7 +60,7 @@ export default function TagsScreen() {
   };
 
   /** Creates a tag, or renames and recolours the one being edited. */
-  const save = async () => {
+  const save = () => attempt(async () => {
     if (!db || !name.trim()) return;
     if (tagNameTaken(tags.data ?? [], name, editing?.id)) { setTaken(true); return; }
     const id = await saveTag(db, { id: editing?.id, name, colour });
@@ -67,14 +69,14 @@ export default function TagsScreen() {
     tap('success');
     edit(null);
     after();
-  };
+  });
 
-  const remove = async (tag: TagRow) => {
+  const remove = (tag: TagRow) => attempt(async () => {
     if (!db) return;
     await deleteTag(db, tag.id);
     if (editing?.id === tag.id) edit(null);
     after();
-  };
+  });
 
   const list = tags.data ?? [];
   const selected = new Set(mine.data ?? []);
@@ -119,9 +121,9 @@ export default function TagsScreen() {
               title={tag.name}
               subtitle={t('tags.clients', { count: counts.data?.get(tag.id) ?? 0 })}
               accessory={params.client ? (selected.has(tag.id) ? 'check' : 'none') : 'none'}
-              accessibilityLabel={params.client ? t(selected.has(tag.id) ? 'tags.onClient' : 'tags.offClient', { name: tag.name }) : tag.name}
+              accessibilityLabel={params.client ? t(selected.has(tag.id) ? 'tags.onClient' : 'tags.offClient', { name: tag.name }) : undefined}
               onPress={params.client ? () => { void toggle(tag); } : () => setMenu(tag)}
-              trailing={(
+              action={(
                 <IconButton icon="more" label={`${t('tags.editTag')}: ${tag.name}`} variant="gray" size={34} onPress={() => setMenu(tag)} />
               )}
             />

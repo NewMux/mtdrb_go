@@ -8,7 +8,7 @@
  */
 
 import React, { useState } from 'react';
-import { Linking, View } from 'react-native';
+import { View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
 import Constants from 'expo-constants';
 
@@ -16,7 +16,9 @@ import { unsentCount } from '@/db/owner';
 import { listOffers } from '@/features/catalog';
 import { allSessionTypes, paymentMethods, practiceProfile } from '@/features/settings';
 import { useT } from '@/i18n';
+import { openOutside } from '@/lib/send-message';
 import { DEMO, useApp, useQuery } from '@/state/app';
+import { useAction, useAttempt } from '@/state/notice';
 import { Avatar, Body, ListRow, Section } from '@/ui/components';
 import { countryName, useIsOwner } from '@/ui/settings';
 import { ActionSheet } from '@/ui/sheet';
@@ -39,7 +41,8 @@ export default function SettingsScreen() {
 
   const [asking, setAsking] = useState<'clean' | 'unsent' | null>(null);
   const [unsent, setUnsent] = useState(0);
-  const [checking, setChecking] = useState(false);
+  const { busy: checking, run } = useAction();
+  const attempt = useAttempt();
 
   const go = (href: string) => router.push(href as Href);
 
@@ -47,19 +50,14 @@ export default function SettingsScreen() {
    * Signing out clears this device, so anything still waiting is sent first.
    * Only what could not be sent is worth asking the trainer about.
    */
-  const askToSignOut = async () => {
-    if (!db || checking) return;
+  const askToSignOut = () => run(async () => {
+    if (!db) return;
     if (DEMO) { setAsking('clean'); return; }
-    setChecking(true);
-    try {
-      if (await unsentCount(db) > 0) await syncNow();
-      const left = await unsentCount(db);
-      setUnsent(left);
-      setAsking(left > 0 ? 'unsent' : 'clean');
-    } finally {
-      setChecking(false);
-    }
-  };
+    if (await unsentCount(db) > 0) await syncNow();
+    const left = await unsentCount(db);
+    setUnsent(left);
+    setAsking(left > 0 ? 'unsent' : 'clean');
+  });
 
   const daysOpen = Object.keys(practice?.workingHours ?? {}).length;
   const main = methods?.[0];
@@ -104,8 +102,8 @@ export default function SettingsScreen() {
       </Section>
 
       <Section title={t('settings.groupAbout')} footer={DEMO ? t('settings.demoNote') : undefined}>
-        <ListRow first title={t('legal.privacy')} onPress={() => { void Linking.openURL(api.url('/legal/privacy')); }} />
-        <ListRow title={t('legal.terms')} onPress={() => { void Linking.openURL(api.url('/legal/terms')); }} />
+        <ListRow first title={t('legal.privacy')} onPress={() => { void attempt(() => openOutside(api.url('/legal/privacy'))); }} />
+        <ListRow title={t('legal.terms')} onPress={() => { void attempt(() => openOutside(api.url('/legal/terms'))); }} />
         <ListRow title={t('settings.version')} value={Constants.expoConfig?.version ?? ''} accessory="none" />
       </Section>
 
@@ -119,7 +117,7 @@ export default function SettingsScreen() {
         title={t('settings.signOutTitle')}
         message={DEMO ? t('settings.signOutDemo') : t('settings.signOutBody')}
         onClose={() => setAsking(null)}
-        actions={[{ label: t('settings.signOutAction'), icon: 'signOut', destructive: true, onPress: () => { void signOut(); } }]}
+        actions={[{ label: t('settings.signOutAction'), icon: 'signOut', destructive: true, onPress: () => { void attempt(() => signOut()); } }]}
       />
       <ActionSheet
         visible={asking === 'unsent'}
@@ -127,8 +125,8 @@ export default function SettingsScreen() {
         message={t('settings.unsentBody', { count: unsent })}
         onClose={() => setAsking(null)}
         actions={[
-          { label: t('settings.keepAndSignOut'), detail: t('settings.keepAndSignOutHint'), icon: 'signOut', onPress: () => { void signOut({ keepUnsent: true }); } },
-          { label: t('settings.dropAndSignOut'), detail: t('settings.dropAndSignOutHint'), icon: 'trash', destructive: true, onPress: () => { void signOut(); } },
+          { label: t('settings.keepAndSignOut'), detail: t('settings.keepAndSignOutHint'), icon: 'signOut', onPress: () => { void attempt(() => signOut({ keepUnsent: true })); } },
+          { label: t('settings.dropAndSignOut'), detail: t('settings.dropAndSignOutHint'), icon: 'trash', destructive: true, onPress: () => { void attempt(() => signOut()); } },
         ]}
       />
     </Body>

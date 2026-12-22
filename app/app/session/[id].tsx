@@ -18,6 +18,7 @@ import { openOrStartWorkout } from '@/features/workflow';
 import type { AttendanceStatus } from '@/api/types';
 import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import {
   Avatar, Banner, Body, Button, Card, HStack, IconTile, ListRow, Section, Segmented, Spacer, T, Tag, tap, VStack,
 } from '@/ui/components';
@@ -38,6 +39,7 @@ export default function SessionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { db, touch, syncNow } = useApp();
   const router = useRouter();
+  const attempt = useAttempt();
   const [moving, setMoving] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [overdraft, setOverdraft] = useState<{ name: string; go: () => void } | null>(null);
@@ -69,32 +71,39 @@ export default function SessionScreen() {
   const balance = new Map((credits.data ?? []).map((c) => [c.id, c.creditsRemaining]));
   const cancelled = x.status === 'cancelled';
 
-  const mark = async (attendeeId: string, clientId: string, name: string, status: AttendanceStatus) => {
+  const mark = (attendeeId: string, clientId: string, name: string, status: AttendanceStatus) => {
     if (!db) return;
-    const go = async (allowOverdraft: boolean) => {
-      tap(status === 'completed' ? 'success' : 'medium');
+    const go = (allowOverdraft: boolean) => attempt(async () => {
       await markAttendance(db, attendeeId, status, { allowOverdraft });
+      tap(status === 'completed' ? 'success' : 'medium');
       touch(); session.reload(); void syncNow();
-    };
-    if (status !== 'completed' || (balance.get(clientId) ?? 0) > 0) { await go(false); return; }
-    setOverdraft({ name, go: () => { void go(true); } });
+    });
+    if (status !== 'completed' || (balance.get(clientId) ?? 0) > 0) void go(false);
+    else setOverdraft({ name, go: () => { void go(true); } });
   };
 
-  const move = async () => {
+  const move = () => attempt(async () => {
     if (!db) return;
     await rescheduleSession(db, x.id, target);
     tap('success');
     setMoving(false);
     touch(); session.reload(); void syncNow();
-  };
+  });
 
-  const cancel = async () => {
+  const train = (clientId: string, name: string) => attempt(async () => {
+    if (!db) return;
+    const w = await openOrStartWorkout(db, clientId, { sessionId: x.id });
+    if (w.created) touch();
+    router.push({ pathname: '/workout/[id]', params: { id: w.id, client: clientId, name } });
+  });
+
+  const cancel = () => attempt(async () => {
     if (!db) return;
     await cancelSession(db, x.id);
     tap('warning');
     touch(); void syncNow();
     router.back();
-  };
+  });
 
   return (
     <Body keyboard>
@@ -128,12 +137,7 @@ export default function SessionScreen() {
                       : t('counts.sessionsLeft', { count: balance.get(a.clientId) ?? 0 })}
                   </T>
                 </VStack>
-                <Button label={t('session.train')} icon="play" size="small" variant="tinted" onPress={async () => {
-                  if (!db) return;
-                  const w = await openOrStartWorkout(db, a.clientId, { sessionId: x.id });
-                  if (w.created) touch();
-                  router.push({ pathname: '/workout/[id]', params: { id: w.id, client: a.clientId, name: a.name } });
-                }} />
+                <Button label={t('session.train')} icon="play" size="small" variant="tinted" onPress={() => { void train(a.clientId, a.name); }} />
               </HStack>
               {!cancelled ? (
                 <>
@@ -141,7 +145,7 @@ export default function SessionScreen() {
                   <Segmented
                     options={OUTCOMES.map((o) => ({ value: o.value, label: t(o.key) }))}
                     value={(OUTCOMES.some((o) => o.value === a.status) ? a.status : '') as (typeof OUTCOMES)[number]['value']}
-                    onChange={(v) => { void mark(a.attendeeId, a.clientId, a.name, v); }}
+                    onChange={(v) => mark(a.attendeeId, a.clientId, a.name, v)}
                   />
                 </>
               ) : null}

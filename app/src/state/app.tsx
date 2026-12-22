@@ -9,7 +9,7 @@
  */
 
 import React, {
-  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
+  createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState,
 } from 'react';
 import { AppState as RNAppState, type AppStateStatus } from 'react-native';
 import Constants from 'expo-constants';
@@ -33,6 +33,7 @@ import { synchronise, type SyncReport } from '@/sync/engine';
 import { DEMO_ACCOUNT, seedDemo } from '@/demo/seed';
 import { flushSetup, markSetupNeeded, pendingSetup } from '@/features/onboarding';
 import { withPracticeCurrency } from '@/features/settings';
+import { useReadFailure } from '@/state/notice';
 import * as outbox from '@/sync/outbox';
 import { photoCounts, sweepPhotoFiles, uploadPhotos } from '@/features/photos';
 import { photoFiles } from '@/lib/photo-files';
@@ -224,8 +225,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const touch = useCallback(() => setRevision((r) => r + 1), []);
 
   const refreshCounts = useCallback(async (database: Database) => {
-    const counts = await waiting(database);
-    setSync((s) => ({ ...s, ...counts }));
+    // A badge is not worth a failure: the last count stands until the next.
+    try {
+      const counts = await waiting(database);
+      setSync((s) => ({ ...s, ...counts }));
+    } catch (cause) {
+      console.warn('failed:', cause);
+    }
   }, []);
 
   // Open the database and restore the signed-in account, in that order: the
@@ -306,7 +312,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setSync((s) => ({ ...s, lastSyncAt: lastSync }));
       await refreshCounts(database);
       setReady(true);
-    })();
+    })().catch((cause: unknown) => {
+      // It opened and then could not be read. Said on screen, because the
+      // alternative is a launch that never ends.
+      if (cancelled) return;
+      setFatal(cause instanceof Error ? cause.message : String(cause));
+      setReady(true);
+    });
     return () => { cancelled = true; };
   }, [refreshCounts]);
 
@@ -365,7 +377,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [db, account, api, touch, refreshCounts]);
 
   const syncNow = useCallback((): Promise<SyncReport | null> => {
-    const run = runSync();
+    const run = runSync().catch((cause: unknown) => {
+      // The server's failures come back in the report. This is the device's
+      // own, and it must not leave the badge turning for ever.
+      console.warn('failed:', cause);
+      setSync((s) => ({ ...s, running: false, error: describeError(cause, currentI18n()) }));
+      return null;
+    });
     inFlight.current = Promise.allSettled([inFlight.current, run]);
     return run;
   }, [runSync]);
@@ -404,8 +422,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!db || !account || DEMO) return;
     let cancelled = false;
     void withPracticeCurrency(db, account).then((next) => {
-      if (next && !cancelled) void persistAccount(next);
-    });
+      if (next && !cancelled) return persistAccount(next);
+      return undefined;
+    }).catch((cause) => console.warn('failed:', cause));
     return () => { cancelled = true; };
   }, [db, account, revision, persistAccount]);
 
@@ -546,7 +565,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setPrefs = useCallback((patch: Partial<Prefs>) => {
     setPrefsState((current) => {
       const next = { ...current, ...patch };
-      if (db) void setMeta(db, PREFS_KEY, JSON.stringify(next));
+      // The choice holds until the app closes either way.
+      if (db) setMeta(db, PREFS_KEY, JSON.stringify(next)).catch((cause) => console.warn('failed:', cause));
       return next;
     });
   }, [db]);
@@ -630,7 +650,12 @@ export function useQuery<T>(
   }, [db, revision, local, locale, ...deps]);
 
   const reload = useCallback(() => setLocal((n) => n + 1), []);
-  return { data, loading, error, reload };
+  // Said by the screen itself, whatever the caller does with `error`: a query
+  // that failed and one that found nothing both leave `data` empty.
+  useReadFailure(useId(), error, reload);
+  // Still loading, as far as a screen can say: "not on this device" would be
+  // untrue of a row that could not be read.
+  return { data, loading: loading || (error !== null && data === null), error, reload };
 }
 
 export interface RemoteResult<T> {

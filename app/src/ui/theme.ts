@@ -17,6 +17,25 @@ import { I18nManager, Platform, StyleSheet, useColorScheme } from 'react-native'
 export type Scheme = 'light' | 'dark';
 export type ThemePreference = 'system' | Scheme;
 
+/**
+ * The hues as Apple draws them are for shapes: an icon tile, a bar, a dot.
+ * Read as words, systemGreen on white is 2.2:1 and systemOrange the same, so
+ * text in a hue takes its `ink`, and a shape with white text on it takes its
+ * `solid`. Each reaches 4.5:1 where it is used (contrast.test.ts).
+ */
+type Hues = Record<'tint' | 'green' | 'orange' | 'red' | 'yellow' | 'indigo' | 'purple' | 'pink' | 'teal' | 'mint' | 'cyan' | 'gray', string>;
+
+const deep: Hues = {
+  tint: '#005CBF', green: '#1C7031', orange: '#A54200', red: '#BF1029', yellow: '#805300', indigo: '#4B49C8',
+  purple: '#8440A5', pink: '#BF0F3C', teal: '#0A637B', mint: '#096761', cyan: '#096088', gray: '#5F5F63',
+};
+const bright: Hues = {
+  tint: '#4DA3FF', green: '#30D158', orange: '#FF9F0A', red: '#FF6961', yellow: '#FFD60A', indigo: '#9A99FF',
+  purple: '#DA8FFF', pink: '#FF6482', teal: '#40C8E0', mint: '#63E6E2', cyan: '#64D2FF', gray: '#AEAEB2',
+};
+/** The same in both themes: white is what is written on them. */
+const solid: Hues = { ...deep, tint: '#0071E3' };
+
 const light = {
   scheme: 'light' as Scheme,
   /** The page behind grouped content — iOS systemGroupedBackground. */
@@ -30,7 +49,8 @@ const light = {
   glassBorder: 'rgba(255,255,255,0.6)',
 
   label: '#000000',
-  label2: 'rgba(60,60,67,0.6)',
+  /** Stronger than iOS's own 60%, which is 3.4:1 on white. */
+  label2: 'rgba(60,60,67,0.78)',
   label3: 'rgba(60,60,67,0.3)',
   separator: 'rgba(60,60,67,0.18)',
 
@@ -52,6 +72,9 @@ const light = {
   cyan: '#32ADE6',
   gray: '#8E8E93',
 
+  ink: deep,
+  solid,
+
   shadow: 'rgba(0,0,0,0.08)',
 };
 
@@ -66,7 +89,7 @@ const dark: Palette = {
   glassBorder: 'rgba(255,255,255,0.10)',
 
   label: '#FFFFFF',
-  label2: 'rgba(235,235,245,0.6)',
+  label2: 'rgba(235,235,245,0.65)',
   label3: 'rgba(235,235,245,0.3)',
   separator: 'rgba(84,84,88,0.55)',
 
@@ -88,15 +111,16 @@ const dark: Palette = {
   cyan: '#64D2FF',
   gray: '#8E8E93',
 
+  ink: bright,
+  solid,
+
   shadow: 'rgba(0,0,0,0.5)',
 };
 
 export const palettes = { light, dark } as const;
 
 /** The status and category hues, for icon tiles and chart series. */
-export type Hue =
-  | 'tint' | 'green' | 'orange' | 'red' | 'yellow' | 'indigo'
-  | 'purple' | 'pink' | 'teal' | 'mint' | 'cyan' | 'gray';
+export type Hue = keyof Hues;
 
 /** A hue at low opacity, for tinted backgrounds behind a coloured glyph. */
 export function wash(hex: string, alpha = 0.15): string {
@@ -167,6 +191,13 @@ export const inputEnd = Platform.OS === 'web' ? ('end' as 'right') : I18nManager
 /** The platform minimum, and the larger one for mid-set thumbs in the logger. */
 export const TOUCH = 44;
 export const TOUCH_FLOOR = 56;
+
+/**
+ * How far text grows with the phone's text size. Everything in the app is laid
+ * out to survive 130%; past that a load and its reps no longer share a row,
+ * and a figure cut in half on a gym floor is worse than one a little small.
+ */
+export const MAX_TEXT_SCALE = 1.3;
 
 /** Height reserved at the bottom of tab screens for the floating tab bar. */
 export const TAB_BAR_CLEARANCE = 110;

@@ -82,7 +82,7 @@ function GlassTabBar({ state, navigation }: BottomTabBarProps) {
           const tab = TABS.find((x) => x.name === route.name);
           if (!tab) return null;
           const focused = state.index === index;
-          const color = focused ? c.tint : c.label;
+          const color = focused ? c.ink.tint : c.label;
           return (
             <Pressable
               key={route.key}
@@ -113,11 +113,11 @@ function GlassTabBar({ state, navigation }: BottomTabBarProps) {
 const styles = StyleSheet.create({
   wrap: { position: 'absolute', start: 0, end: 0, bottom: 0, alignItems: 'center', paddingHorizontal: 16 },
   bar: {
-    flexDirection: 'row', width: '100%', maxWidth: 520, height: 64, borderRadius: radius.pill,
+    flexDirection: 'row', width: '100%', maxWidth: 520, minHeight: 64, borderRadius: radius.pill,
     paddingHorizontal: 6, alignItems: 'center',
     shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 20, shadowOffset: { width: 0, height: 8 },
   },
-  item: { flex: 1, height: '100%', alignItems: 'center', justifyContent: 'center' },
-  lozenge: { alignItems: 'center', justifyContent: 'center', height: 52, minWidth: 64, borderRadius: 26, paddingHorizontal: 8, gap: 2 },
+  item: { flex: 1, minHeight: 64, alignItems: 'center', justifyContent: 'center' },
+  lozenge: { alignItems: 'center', justifyContent: 'center', minHeight: 52, minWidth: 64, borderRadius: 26, paddingHorizontal: 8, gap: 2 },
   label: { marginTop: 1 },
 });

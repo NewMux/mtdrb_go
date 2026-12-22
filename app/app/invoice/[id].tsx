@@ -17,7 +17,9 @@ import { reversePayment } from '@/features/actions';
 import { invoiceDetail, isOpen, issueDraft, shareInvoice, voidInvoice, type InvoicePayment } from '@/features/billing';
 import { markInvoiceShared } from '@/features/onboarding';
 import { useT } from '@/i18n';
+import { cancelled } from '@/lib/attempt';
 import { DEMO, useApp, useQuery, useRemote } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { AmountTag, instrumentIcon, instrumentLabel, InvoiceTag } from '@/ui/business';
 import { Avatar, Banner, Body, Button, Card, EmptyState, HStack, ListRow, ProgressBar, Section, T, Tag, tap, VStack } from '@/ui/components';
 import { money } from '@/ui/format';
@@ -38,6 +40,7 @@ export default function InvoiceScreen() {
 
   const [busy, setBusy] = useState<'share' | 'void' | 'issue' | 'delete' | null>(null);
   const [note, setNote] = useState<{ from: 'share' | 'void' | 'issue' | 'delete'; message: string } | null>(null);
+  const attempt = useAttempt();
   const [voiding, setVoiding] = useState(false);
   const [reversing, setReversing] = useState<InvoicePayment | null>(null);
 
@@ -59,7 +62,7 @@ export default function InvoiceScreen() {
       await work();
       tap('success');
     } catch (cause) {
-      setNote({ from: what, message: cause instanceof NetworkError ? t('invoices.offline') : describeError(cause, i18n) });
+      if (!cancelled(cause)) setNote({ from: what, message: cause instanceof NetworkError ? t('invoices.offline') : describeError(cause, i18n) });
     } finally {
       setBusy(null);
     }
@@ -74,13 +77,13 @@ export default function InvoiceScreen() {
     if (db && result.action !== Share.dismissedAction) { await markInvoiceShared(db); touch(); }
   });
 
-  const reverse = async (p: InvoicePayment) => {
+  const reverse = (p: InvoicePayment) => attempt(async () => {
     if (!db) return;
     await reversePayment(db, p.id, t('invoices.reverseReason'));
     tap('success');
     touch();
     void syncNow();
-  };
+  });
 
   return (
     <>

@@ -12,7 +12,8 @@
 import { lowBalanceThreshold } from './settings';
 import type { Database } from '@/db/types';
 import { currentI18n } from '@/i18n';
-import { addLocalDays, localDay } from '@/lib/day';
+import { daysUntil } from '@/i18n/format';
+import { addLocalDays, localDay, parseDay } from '@/lib/day';
 import { dateText, money } from '@/ui/format';
 import { goalAlerts, goalTitle } from './goals';
 import { lowBalanceClients, PAID_MINOR, STANDING_PAYMENT, type LowBalanceClient } from './queries';
@@ -21,10 +22,12 @@ import { lowBalanceClients, PAID_MINOR, STANDING_PAYMENT, type LowBalanceClient 
 
 export interface Nudge {
   key: string;
-  kind: 'renew' | 'overdue' | 'inactive' | 'unmarked' | 'clearance' | 'goal_reached' | 'goal_behind';
+  kind: 'renew' | 'overdue' | 'inactive' | 'unmarked' | 'clearance' | 'goal_reached' | 'goal_behind' | 'draft';
   title: string;
   detail: string;
   clientId?: string;
+  /** The one invoice it is about, when there is just one. */
+  invoiceId?: string;
   count?: number;
 }
 
@@ -66,6 +69,27 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
       key: 'overdue', kind: 'overdue', count: overdue!.n,
       title: t('nudges.overdue', { count: overdue!.n }),
       detail: t('nudges.overdueBody', { amount: money(overdue!.total, overdue!.currency ?? '') }),
+    });
+  }
+
+  // A sale that dropped before it was issued: the client has no invoice and no
+  // sessions, and nothing else on this screen would say so.
+  const drafts = await db.select<{ id: string; clientName: string; total: number; currency: string }>(
+    `SELECT i.id, coalesce(c.full_name, '') AS clientName, i.total_minor AS total, coalesce(i.currency, '') AS currency
+       FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
+      WHERE i.deleted_at IS NULL AND i.status = 'draft' ORDER BY i.created_at DESC, i.id`,
+  );
+  if (drafts.length === 1) {
+    const d = drafts[0]!;
+    out.push({
+      key: `draft-${d.id}`, kind: 'draft', invoiceId: d.id, count: 1,
+      title: t('nudges.draft', { name: d.clientName }),
+      detail: t('nudges.draftBody', { amount: money(d.total, d.currency) }),
+    });
+  } else if (drafts.length > 1) {
+    out.push({
+      key: 'drafts', kind: 'draft', count: drafts.length,
+      title: t('nudges.drafts', { count: drafts.length }), detail: t('nudges.draftsBody'),
     });
   }
 
@@ -134,7 +158,11 @@ export async function nudges(db: Database, threshold?: number, now = new Date())
   return out;
 }
 
-/** Active clients with history but nothing done or booked for `days` days. */
+/**
+ * Active clients with history but nothing done or booked for `days` days,
+ * counted on the wall: a workout is a day and a session an instant, and both
+ * are the day they were for the trainer.
+ */
 export async function inactiveClients(db: Database, days: number, now = new Date()) {
   const rows = await db.select<{ id: string; fullName: string; last: string | null }>(
     `SELECT c.id, c.full_name AS fullName,
@@ -150,7 +178,7 @@ export async function inactiveClients(db: Database, days: number, now = new Date
   );
   return rows
     .filter((r) => r.last)
-    .map((r) => ({ ...r, days: Math.floor((now.getTime() - new Date(r.last!).getTime()) / 86_400_000) }))
+    .map((r) => ({ ...r, days: -daysUntil(localDay(parseDay(r.last!)), now) }))
     .filter((r) => r.days >= days)
     .sort((a, b) => b.days - a.days);
 }

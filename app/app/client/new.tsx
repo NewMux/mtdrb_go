@@ -26,6 +26,7 @@ import {
 import { clientDetail, emailInUse } from '@/features/queries';
 import { useT, type TKey } from '@/i18n';
 import { useApp } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import {
   Banner, Body, Button, FieldRow, HStack, IconTile, ListRow, ProgressBar, Section, Spacer, T,
 } from '@/ui/components';
@@ -74,6 +75,7 @@ export default function IntakeScreen() {
     waiverId: null, title: t('intake.waiver.defaultTitle'), body: t('intake.waiver.defaultBody'),
     version: null, agreed: false, signedName: '', strokes: [],
   });
+  const attempt = useAttempt();
   const [weight, setWeight] = useState('');
   const [bodyFat, setBodyFat] = useState('');
   const [sites, setSites] = useState<Record<(typeof SITES)[number], string>>({ waist: '', hips: '', chest: '', arm: '', thigh: '' });
@@ -82,7 +84,7 @@ export default function IntakeScreen() {
   // contact page writes nothing.
   useEffect(() => {
     if (!db || !params.client) return;
-    void (async () => {
+    void attempt(async () => {
       const c = await clientDetail(db, params.client!);
       if (!c) return;
       const loaded: Contact = {
@@ -94,16 +96,17 @@ export default function IntakeScreen() {
       setSavedContact(loaded);
       setWaiver((w) => ({ ...w, signedName: w.signedName || c.fullName }));
       setHasGoal((await listGoals(db, params.client!)).some((g) => g.status === 'active'));
-    })();
-  }, [db, params.client]);
+    });
+  }, [db, params.client, attempt]);
 
   // The practice's waiver, when it has one: the client signs that text.
   useEffect(() => {
     if (!db) return;
-    void activeWaiver(db).then((w) => {
+    void attempt(async () => {
+      const w = await activeWaiver(db);
       if (w) setWaiver((d) => ({ ...d, waiverId: w.id, title: w.title, body: w.body, version: w.version }));
     });
-  }, [db]);
+  }, [db, attempt]);
 
   const index = INTAKE_STEPS.indexOf(step);
   const total = INTAKE_STEPS.length;
@@ -113,8 +116,9 @@ export default function IntakeScreen() {
     setError(null);
     let next = INTAKE_STEPS[index + 1] ?? null;
     if (db && id && resuming) {
-      const progress = await intakeProgress(db, id);
-      while (next && next !== 'first' && progress.done[next]) next = INTAKE_STEPS[INTAKE_STEPS.indexOf(next) + 1] ?? null;
+      // Unread, every step is offered again, which only costs a tap.
+      const progress = await intakeProgress(db, id).catch(() => null);
+      while (progress && next && next !== 'first' && progress.done[next]) next = INTAKE_STEPS[INTAKE_STEPS.indexOf(next) + 1] ?? null;
     }
     if (next) setStep(next);
     else finish(id);

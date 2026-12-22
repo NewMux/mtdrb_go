@@ -49,7 +49,7 @@ export function KindGrid({ value, onChange, kinds }: {
           <Pressable
             key={k.kind}
             accessibilityRole="radio"
-            accessibilityState={{ selected: on }}
+            accessibilityState={{ checked: on }}
             accessibilityLabel={`${t(`goals.kinds.${k.kind}.title` as TKey)}. ${t(`goals.kinds.${k.kind}.blurb` as TKey)}`}
             onPress={() => { tap('select'); onChange(k.kind); }}
             style={({ pressed }) => [{

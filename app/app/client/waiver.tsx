@@ -16,6 +16,7 @@ import { activeWaiver, hasSigned, publishWaiver, signWaiver } from '@/features/i
 import { clientDetail } from '@/features/queries';
 import { useT } from '@/i18n';
 import { useApp } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { Banner, Body, Button, Spacer, T } from '@/ui/components';
 import { WaiverForm, waiverReady, type WaiverDraft } from '@/ui/intake';
 import { space } from '@/ui/theme';
@@ -27,13 +28,14 @@ export default function WaiverScreen() {
   const { t } = i18n;
   const router = useRouter();
   const [draft, setDraft] = useState<WaiverDraft | null>(null);
+  const attempt = useAttempt();
   const [signed, setSigned] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!db || !client) return;
-    void (async () => {
+    void attempt(async () => {
       const [w, c] = await Promise.all([activeWaiver(db), clientDetail(db, client)]);
       if (w && c && await hasSigned(db, client, w.id)) setSigned(c.fullName);
       setDraft({
@@ -41,8 +43,8 @@ export default function WaiverScreen() {
         body: w?.body ?? t('intake.waiver.defaultBody'), version: w?.version ?? null,
         agreed: false, signedName: c?.fullName ?? '', strokes: [],
       });
-    })();
-  }, [db, client, t]);
+    });
+  }, [db, client, t, attempt]);
 
   const sign = async () => {
     if (!db || !client || !draft) return;

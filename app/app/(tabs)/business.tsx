@@ -18,8 +18,9 @@ import { View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { NetworkError } from '@/api/client';
+import { describeError } from '@/api/describe';
 import type { DashboardSummary } from '@/api/types';
-import { inFilter, isOpen, isOverdue, listInvoices, type InvoiceFilter } from '@/features/billing';
+import { inFilter, isOpen, isOverdue, isUnfinished, listInvoices, type InvoiceFilter, type InvoiceRow } from '@/features/billing';
 import { listExpenses, spentByCategory } from '@/features/expenses';
 import { collectedByMonth, practiceStats, recentPayments } from '@/features/insights';
 import { lowBalanceClients } from '@/features/queries';
@@ -34,6 +35,7 @@ import {
 } from '@/ui/components';
 import { money } from '@/ui/format';
 import { useLowBalance } from '@/ui/settings';
+import { inTab } from '@/ui/screen';
 import { SyncBadge } from '@/ui/sync-badge';
 import { space } from '@/ui/theme';
 
@@ -41,7 +43,9 @@ const SEGMENTS = ['overview', 'invoices', 'payments', 'expenses'] as const;
 type SegmentKey = (typeof SEGMENTS)[number];
 const PAGE = 50;
 
-export default function BusinessScreen() {
+export default inTab(BusinessScreen);
+
+function BusinessScreen() {
   const { sync, syncNow } = useApp();
   const { t, date } = useT();
   const router = useRouter();
@@ -75,12 +79,15 @@ export default function BusinessScreen() {
 
 function Overview({ reload }: { reload: number }) {
   const { api, account, revision } = useApp();
-  const { t, number, date } = useT();
+  const i18n = useT();
+  const { t, number, date } = i18n;
   const router = useRouter();
   const currency = account?.currency ?? 'EUR';
 
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(!DEMO);
+  /** What the server said when it answered but could not give the figures. */
+  const [failure, setFailure] = useState<unknown>(null);
 
   const invoices = useQuery((db) => listInvoices(db), []);
   const months = useQuery((db) => collectedByMonth(db, 6), []);
@@ -93,13 +100,15 @@ function Overview({ reload }: { reload: number }) {
   const load = useCallback(async () => {
     if (DEMO) return;
     setLoading(true);
+    setFailure(null);
     try {
       setSummary(await api.dashboard());
     } catch (cause) {
       // Offline is the normal case this app is built for; the device's own
-      // figures still show, and the ledger's wait for signal.
-      if (!(cause instanceof NetworkError)) throw cause;
+      // figures still show, and the ledger's wait for signal. Anything else
+      // is said out loud, with a way to ask again.
       setSummary(null);
+      if (!(cause instanceof NetworkError)) setFailure(cause);
     } finally {
       setLoading(false);
     }
@@ -123,6 +132,10 @@ function Overview({ reload }: { reload: number }) {
 
   return (
     <>
+      {failure ? (
+        <Banner style={{ marginHorizontal: space.lg, marginBottom: space.lg }} tone="orange" message={describeError(failure, i18n)}
+          action={t('common.retry')} onAction={() => { void load(); }} />
+      ) : null}
       {summary ? (
         <Card style={{ marginHorizontal: space.lg }}>
           <T variant="footnote" weight="600" tone="green">{t('books.earned')}</T>
@@ -130,6 +143,8 @@ function Overview({ reload }: { reload: number }) {
           <T variant="footnote" tone="label2">{t('books.earnedBody')}</T>
         </Card>
       ) : null}
+
+      <Unfinished invoices={invoices.data ?? []} />
 
       <Section title={t('books.collected')} plain>
         <Card>
@@ -165,7 +180,7 @@ function Overview({ reload }: { reload: number }) {
         <ListRow first icon="trend" hue="green" title={t('books.reports')} subtitle={t('books.reportsBody')} onPress={() => router.push('/reports')} />
       </Section>
 
-      {!summary && !DEMO && !loading ? (
+      {!summary && !failure && !DEMO && !loading ? (
         <Banner style={{ marginHorizontal: space.lg, marginTop: space.lg }} tone="gray" icon="offline" message={t('books.earnedOffline')} />
       ) : null}
 
@@ -189,6 +204,33 @@ function Overview({ reload }: { reload: number }) {
         </Section>
       ) : null}
     </>
+  );
+}
+
+/**
+ * Sales that were drafted and never issued. Each opens its invoice, which is
+ * where it is issued or deleted: those ask the server, and say so if they fail.
+ */
+function Unfinished({ invoices }: { invoices: InvoiceRow[] }) {
+  const { account } = useApp();
+  const { t } = useT();
+  const router = useRouter();
+  const drafts = invoices.filter(isUnfinished);
+  if (drafts.length === 0) return null;
+  return (
+    <Section title={t('invoices.unfinished', { count: drafts.length })} footer={t('invoices.unfinishedNote')}>
+      {drafts.map((inv, i) => (
+        <ListRow
+          key={inv.id}
+          first={i === 0}
+          leading={<Avatar name={inv.clientName} size={36} />}
+          title={inv.clientName}
+          subtitle={t('invoices.notIssued')}
+          trailing={<AmountTag amount={money(inv.totalMinor, inv.currency || account?.currency || 'EUR')} tag={<InvoiceTag invoice={inv} />} />}
+          onPress={() => router.push({ pathname: '/invoice/[id]', params: { id: inv.id } })}
+        />
+      ))}
+    </Section>
   );
 }
 
@@ -224,6 +266,8 @@ function Invoices() {
         value={filter}
         onChange={(v) => { setFilter(v); setShown(PAGE); }}
       />
+      {/* "All" lists them among the rest. */}
+      {filter === 'all' ? null : <Unfinished invoices={all} />}
       {invoices.data && rows.length === 0 ? (
         filter === 'open'
           ? <EmptyState icon="checkCircle" hue="green" title={t('invoices.noneOpen')} message={t('invoices.noneOpenBody')} />

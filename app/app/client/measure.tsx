@@ -16,6 +16,7 @@ import { bodyReadings, correctReading, MAX_SITE_NAME, parseBodyWeight, parseSite
 import { useT } from '@/i18n';
 import { localDay, parseDay } from '@/lib/day';
 import { useApp } from '@/state/app';
+import { useAction, useAttempt } from '@/state/notice';
 import { Body, Button, FieldRow, Section, Spacer, T, tap } from '@/ui/components';
 import { DateRow } from '@/ui/date-picker';
 import { parseBodyFat, unitLabel } from '@/ui/format';
@@ -34,11 +35,13 @@ export default function MeasureScreen() {
   const [before, setBefore] = useState<{ reading: BodyReading; form: Form } | null>(null);
   const [form, setForm] = useState<Form>({ day: localDay(), weight: '', fat: '', sites: {}, notes: '' });
   const [place, setPlace] = useState('');
-  const [busy, setBusy] = useState(false);
+  const attempt = useAttempt();
+  const { busy, run } = useAction();
 
   useEffect(() => {
     if (!db) return;
-    void bodyReadings(db, client).then((readings) => {
+    void attempt(async () => {
+      const readings = await bodyReadings(db, client);
       setPlaces(sitesOf(readings));
       const reading = readings.find((r) => r.id === entry);
       if (!reading) return;
@@ -52,7 +55,7 @@ export default function MeasureScreen() {
       setBefore({ reading, form: filled });
       setForm(filled);
     });
-  }, [db, client, entry, units]);
+  }, [db, client, entry, units, attempt]);
 
   if (!places) return <Body><Spacer /></Body>;
 
@@ -77,9 +80,8 @@ export default function MeasureScreen() {
     setPlace('');
   };
 
-  const save = async () => {
+  const save = () => run(async () => {
     if (!db || invalid || empty) return;
-    setBusy(true);
     const input = {
       measuredOn: parseDay(form.day), weightGrams: weight ?? undefined, bodyFatBP: fat ?? undefined, circumferences, notes: form.notes.trim(),
     };
@@ -89,7 +91,7 @@ export default function MeasureScreen() {
     touch();
     void syncNow();
     router.back();
-  };
+  });
 
   return (
     <Body keyboard>

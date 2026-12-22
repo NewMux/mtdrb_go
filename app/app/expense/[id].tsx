@@ -49,13 +49,13 @@ export default function ExpenseScreen() {
     const url = await receiptUrl(api, e.receiptMediaId!);
     if (url) await Linking.openURL(url); else setNote(t('expenses.receiptGone'));
   });
-  const voidIt = async () => {
+  const voidIt = () => attempt(async () => {
     if (!db) return;
     await voidExpense(db, e.id, t('expenses.voidReason'));
     tap('success');
     touch();
     void syncNow();
-  };
+  });
 
   return (
     <>
@@ -84,7 +84,7 @@ export default function ExpenseScreen() {
 
         <Section title={t('expenses.receipt')} footer={e.standing && !DEMO ? t('expenses.receiptAfterSync') : undefined}>
           {e.receiptMediaId ? <ListRow first icon="receipt" hue="indigo" title={t('expenses.viewReceipt')} onPress={() => { void view(); }} /> : null}
-          {e.standing && !DEMO ? (e.receiptMediaId ? null : <ListRow first title={t('expenses.addReceipt')} titleTone="label3" />) : (
+          {e.standing && !DEMO ? (e.receiptMediaId ? null : <ListRow first title={t('expenses.addReceipt')} titleTone="label2" />) : (
             <ListRow first={!e.receiptMediaId} icon="photo" hue="indigo" accessory="none"
               title={upload.uploading ? t('expenses.uploading') : e.receiptMediaId ? t('expenses.replaceReceipt') : t('expenses.addReceipt')}
               onPress={upload.uploading ? undefined : () => setChoosing(true)} />

@@ -53,7 +53,12 @@ export function SetRow({ set, position, units, open, onEdit, onToggle }: {
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        accessibilityLabel={t('logger.editSetA11y', { set: name, load: formatLoad(set.loadGrams, units), reps: set.reps ?? '—' })}
+        accessibilityLabel={[
+          t('logger.setA11y', { set: name, load: formatLoad(set.loadGrams, units), count: set.reps ?? 0 }),
+          set.rpeTenths ? t('workout.rpeValue', { value: formatRpe(set.rpeTenths) }) : null,
+          t(done ? 'logger.setIsDone' : 'logger.setNotDone'), annotation || null,
+        ].filter(Boolean).join(t('common.listSeparator'))}
+        accessibilityHint={t('logger.editSetHint')}
         onPress={() => { tap('select'); onEdit(); }}
         style={({ pressed }) => [s.setTap, pressed && { opacity: 0.6 }]}
       >
@@ -61,8 +66,8 @@ export function SetRow({ set, position, units, open, onEdit, onToggle }: {
           <View style={{ width: 36 }}>
             {position === null ? <View style={{ alignSelf: 'flex-start' }}><Tag label="W" hue="orange" /></View> : <T variant="headline" tone="label2">{position}</T>}
           </View>
-          <T variant="headline" style={{ flex: 1 }} tone={done ? 'label' : 'label3'}>{formatLoad(set.loadGrams, units).replace(/\s.*$/, '')}</T>
-          <T variant="headline" style={{ flex: 1 }} tone={done ? 'label' : 'label3'}>{set.reps ?? '—'}</T>
+          <T variant="headline" style={{ flex: 1 }} weight={done ? '600' : '400'} tone={done ? 'label' : 'label2'}>{formatLoad(set.loadGrams, units).replace(/\s.*$/, '')}</T>
+          <T variant="headline" style={{ flex: 1 }} weight={done ? '600' : '400'} tone={done ? 'label' : 'label2'}>{set.reps ?? '—'}</T>
           <T variant="subhead" style={{ width: 44 }} tone="label2">{set.rpeTenths ? formatRpe(set.rpeTenths) : '—'}</T>
         </HStack>
         {annotation ? <T variant="footnote" tone="label2" lines={2} style={{ marginStart: 36 }}>{annotation}</T> : null}
@@ -117,17 +122,17 @@ export function SetEditor({ set, units, step, onSave, onDelete, onCancel }: {
   return (
     <View style={s.editor}>
       <HStack gap={space.sm}>
-        <Stepper label={t('logger.load')} unit={unitLabel(units)} value={load ?? toUnits(set.loadGrams ?? 0, units)} step={step}
+        <Stepper label={t('logger.load')} unit={unitLabel(units)} floor value={load ?? toUnits(set.loadGrams ?? 0, units)} step={step}
           onChange={setLoad} format={(v) => stepLoad(v, units)} />
-        <Stepper label={t('workout.reps')} value={reps ?? set.reps ?? 0} step={1} min={0} onChange={setReps} />
+        <Stepper label={t('workout.reps')} floor value={reps ?? set.reps ?? 0} step={1} min={0} onChange={setReps} />
       </HStack>
       <HStack gap={6}>
         <T variant="footnote" tone="label2" style={{ width: 34 }}>{t('workout.rpe')}</T>
         {RPES.map((r) => (
-          <Pressable key={r} accessibilityRole="radio" accessibilityState={{ selected: rpe === r }}
+          <Pressable key={r} accessibilityRole="radio" accessibilityState={{ checked: rpe === r }}
             accessibilityLabel={t('workout.rpeValue', { value: r })}
             onPress={() => { tap('select'); setRpe(rpe === r ? null : r); }}
-            style={[s.chip, { flex: 1 }, rpe === r && { backgroundColor: c.tint }]}>
+            style={[s.chip, { flex: 1 }, rpe === r && { backgroundColor: c.solid.tint }]}>
             <T variant="subhead" weight="600" style={rpe === r ? { color: '#FFF' } : undefined}>{r}</T>
           </Pressable>
         ))}
@@ -136,7 +141,7 @@ export function SetEditor({ set, units, step, onSave, onDelete, onCancel }: {
         <Field label={t('logger.tempo')} placeholder="3-1-1" value={tempo} onChangeText={setTempo} onCard autoCapitalize="none" style={{ flex: 1 }} />
         <Pressable accessibilityRole="switch" accessibilityState={{ checked: warmup }} accessibilityLabel={t('logger.warmUpSet')}
           onPress={() => { tap('select'); setWarmup(!warmup); }}
-          style={[s.chip, { height: 50, paddingHorizontal: space.lg }, warmup && { backgroundColor: c.orange }]}>
+          style={[s.chip, { paddingHorizontal: space.lg }, warmup && { backgroundColor: c.solid.orange }]}>
           <T variant="subhead" weight="600" style={warmup ? { color: '#FFF' } : undefined}>{t('logger.warmUpSet')}</T>
         </Pressable>
       </HStack>
@@ -207,7 +212,6 @@ export function SwapPicker({ slot, clientId, exclude, onPick, onCancel }: {
         <ListRow
           key={e.id} title={shipped(e.name)} accessory="none"
           subtitle={[shipped(PATTERN_LABEL[e.category] ?? ''), shipped(e.equipment), e.timesDone > 0 ? t('logger.doneBefore', { count: e.timesDone }) : null].filter(Boolean).join(' · ')}
-          accessibilityLabel={e.warnings.length ? `${shipped(e.name)}, ${t('injuries.flagged')}` : shipped(e.name)}
           trailing={e.warnings.length ? <Tag label={t('injuries.flagged')} hue="red" icon="bandage" /> : undefined}
           onPress={() => onPick(e.id, e.name)}
         />
@@ -229,5 +233,5 @@ const useStyles = makeStyles((c) => ({
   tickArea: { width: TOUCH_FLOOR, minHeight: TOUCH_FLOOR, alignItems: 'center', justifyContent: 'center' },
   tick: { width: 40, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   editor: { gap: space.md, paddingHorizontal: space.sm, paddingVertical: space.md, marginBottom: space.sm, borderRadius: radius.md, borderWidth: 1, borderColor: c.separator },
-  chip: { height: TOUCH_FLOOR, borderRadius: radius.pill, backgroundColor: c.fill2, alignItems: 'center', justifyContent: 'center' },
+  chip: { minHeight: TOUCH_FLOOR, borderRadius: radius.pill, backgroundColor: c.fill2, alignItems: 'center', justifyContent: 'center' },
 }));

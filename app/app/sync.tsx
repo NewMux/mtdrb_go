@@ -21,6 +21,7 @@ import { discardPhoto, failedPhotos, retryPhoto, type FailedPhoto } from '@/feat
 import { useT, type I18n } from '@/i18n';
 import { photoFiles } from '@/lib/photo-files';
 import { DEMO, useApp } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import {
   Banner, Body, Button, Card, EmptyState, HStack, IconBubble, Section, T, VStack,
 } from '@/ui/components';
@@ -29,6 +30,7 @@ import { space } from '@/ui/theme';
 
 export default function SyncScreen() {
   const { db, api, sync, syncNow, touch } = useApp();
+  const attempt = useAttempt();
   const [failed, setFailed] = useState<OutboxEntry[]>([]);
   const [photos, setPhotos] = useState<FailedPhoto[]>([]);
   const [photoNote, setPhotoNote] = useState<string | null>(null);
@@ -42,9 +44,9 @@ export default function SyncScreen() {
     setPhotos(await failedPhotos(db));
   }, [db]);
 
-  useEffect(() => { void load(); }, [load, sync.pending, sync.failed]);
+  useEffect(() => { void attempt(load); }, [attempt, load, sync.pending, sync.failed]);
 
-  const retry = async (entry: OutboxEntry) => {
+  const retry = (entry: OutboxEntry) => attempt(async () => {
     if (!db) return;
     // Back to pending at the end of the line, so it cannot jump ahead of work
     // done since.
@@ -52,15 +54,15 @@ export default function SyncScreen() {
     await load();
     touch();
     void syncNow();
-  };
+  });
 
-  const discard = async (entry: OutboxEntry) => {
+  const discard = (entry: OutboxEntry) => attempt(async () => {
     if (!db) return;
     await outbox.discard(db, entry.id);
     await dropRefused(db, entry);
     await load();
     touch();
-  };
+  });
 
   const afterPhoto = async (work: Promise<void>, send: boolean) => {
     setPhotoNote(null);
@@ -71,7 +73,7 @@ export default function SyncScreen() {
       setPhotoNote(cause instanceof NetworkError ? t('photos.needsSignal') : describeError(cause, i18n));
       return;
     }
-    await load();
+    await attempt(load);
     touch();
     if (send) void syncNow();
   };

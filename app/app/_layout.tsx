@@ -11,7 +11,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, useRouter, useSegments, type ErrorBoundaryProps } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
@@ -19,6 +19,8 @@ import { routeFor } from '@/features/onboarding';
 import { I18nProvider, i18nFor, useT } from '@/i18n';
 import { AppProvider, useApp } from '@/state/app';
 import { EmptyState, IconButton } from '@/ui/components';
+import { HeaderSide } from '@/ui/header';
+import { AppCrashed, ScreenFrame } from '@/ui/screen';
 import { ThemeProvider, useTheme } from '@/ui/theme';
 
 /**
@@ -46,7 +48,7 @@ function AuthGate() {
     let cancelled = false;
     void routeFor(db, account, segment).then((target) => {
       if (!cancelled && target) router.replace(target);
-    });
+    }).catch((cause) => console.warn('failed:', cause)); // Nobody is moved; the next change asks again.
     return () => { cancelled = true; };
   }, [ready, db, account, revision, segment, router]);
 
@@ -62,9 +64,9 @@ function GlassBack({ icon }: { icon: 'chevronLeft' | 'close' }) {
   const router = useRouter();
   const { t } = useT();
   return (
-    <View style={{ marginHorizontal: 8 }}>
+    <HeaderSide>
       <IconButton icon={icon} label={t(icon === 'close' ? 'common.close' : 'common.back')} size={36} onPress={() => router.back()} />
-    </View>
+    </HeaderSide>
   );
 }
 const backButton = Platform.OS === 'ios'
@@ -112,6 +114,7 @@ function Shell() {
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <AuthGate />
       <Stack
+        screenLayout={({ children }) => <ScreenFrame>{children}</ScreenFrame>}
         screenOptions={{
           headerStyle: { backgroundColor: c.bg },
           headerTintColor: c.tint,
@@ -229,6 +232,11 @@ function Language({ children }: { children: React.ReactNode }) {
         : children}
     </I18nProvider>
   );
+}
+
+/** expo-router draws this in place of everything when the crash is outside a screen. */
+export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
+  return <AppCrashed retry={() => { void retry(); }} />;
 }
 
 export default function RootLayout() {

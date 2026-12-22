@@ -19,12 +19,13 @@ import { listClients } from '@/features/queries';
 import { bookSession, clashes, sessionsBetween, sessionTypes } from '@/features/scheduling';
 import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
+import { useAction } from '@/state/notice';
 import {
   Avatar, Banner, Body, Button, FieldRow, HStack, Section, SearchField, Segmented, T, tap, VStack,
 } from '@/ui/components';
 import { dateText, timeRange } from '@/ui/format';
 import { Icon } from '@/ui/icon';
-import { makeStyles, radius, space, useTheme } from '@/ui/theme';
+import { makeStyles, radius, space, TOUCH, useTheme } from '@/ui/theme';
 import { timeLabel, WhenPicker } from '@/ui/when-picker';
 
 /** How many weeks to book the same slot for. */
@@ -53,7 +54,7 @@ export default function BookSessionScreen() {
   const [typeId, setTypeId] = useState<string | null>(null);
   const [repeat, setRepeat] = useState<(typeof REPEATS)[number]>('1');
   const [location, setLocation] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useAction();
 
   const types = useQuery((d) => sessionTypes(d), []);
   const clients = useQuery((d) => listClients(d, search), [search]);
@@ -86,9 +87,8 @@ export default function BookSessionScreen() {
     if (capacity === 1) setPicking(false);
   };
 
-  const book = async () => {
+  const book = () => run(async () => {
     if (!db || !type || clientIds.length === 0) return;
-    setBusy(true);
     await bookSession(db, {
       sessionTypeId: type.id, startsAt, durationMinutes: duration, clientIds,
       location: location.trim(), weeks: Number(repeat),
@@ -96,9 +96,8 @@ export default function BookSessionScreen() {
     tap('success');
     touch();
     void syncNow();
-    setBusy(false);
     router.back();
-  };
+  });
 
   const count = Number(repeat);
 
@@ -112,7 +111,7 @@ export default function BookSessionScreen() {
         {!picking ? (
           <View style={s.card}>
             {clientIds.length === 0 ? (
-              <Pressable onPress={() => setPicking(true)} style={{ padding: space.lg }}>
+              <Pressable accessibilityRole="button" onPress={() => { tap('select'); setPicking(true); }} style={{ minHeight: TOUCH, padding: space.lg }}>
                 <T variant="body" tone="tint">{t('booking.choose')}</T>
               </Pressable>
             ) : (
@@ -207,6 +206,6 @@ export default function BookSessionScreen() {
 
 const useStyles = makeStyles((c) => ({
   card: { backgroundColor: c.surface, borderRadius: radius.lg, overflow: 'hidden' },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingEnd: 12, paddingStart: 4, height: 34, borderRadius: radius.pill, backgroundColor: c.fill2 },
-  pickRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 10, borderTopWidth: 0.5, borderTopColor: c.separator },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingEnd: 12, paddingStart: 4, minHeight: 34, borderRadius: radius.pill, backgroundColor: c.fill2 },
+  pickRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 10, minHeight: TOUCH, borderTopWidth: 0.5, borderTopColor: c.separator },
 }));

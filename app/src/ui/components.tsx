@@ -14,7 +14,7 @@
 import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator, Animated, Platform, Pressable, RefreshControl, StyleSheet,
-  Switch, Text, TextInput, View,
+  Switch, Text, TextInput, useWindowDimensions, View,
   type KeyboardTypeOptions, type ScrollView, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,7 +25,7 @@ import { activeLanguage, rightToLeft } from '@/i18n/active';
 import { Glass } from './glass';
 import { Icon, type IconName } from './icon';
 import {
-  inputEnd, inputStart, makeStyles, radius, space, TAB_BAR_CLEARANCE, textEnd, TOUCH, TOUCH_FLOOR, type as typography,
+  inputEnd, inputStart, makeStyles, MAX_TEXT_SCALE, radius, space, TAB_BAR_CLEARANCE, textEnd, TOUCH, TOUCH_FLOOR, type as typography,
   useTheme, wash, type Hue, type Palette, type TypeStyle,
 } from './theme';
 
@@ -48,6 +48,11 @@ export function toneColor(c: Palette, tone: Tone): string {
   return (c as unknown as Record<string, string>)[tone] ?? c.label;
 }
 
+/** The colour to write in: a hue's readable shade, where `toneColor` is the hue itself. */
+export function textColor(c: Palette, tone: Tone): string {
+  return (c.ink as Record<string, string>)[tone] ?? toneColor(c, tone);
+}
+
 /**
  * Text in one of the Dynamic Type styles.
  *
@@ -55,7 +60,7 @@ export function toneColor(c: Palette, tone: Tone): string {
  * never hard-codes a value that is wrong in the other appearance.
  */
 export function T({
-  children, variant = 'body', tone = 'label', weight, align, lines, style, selectable,
+  children, variant = 'body', tone = 'label', weight, align, lines, style, selectable, heading, fit,
 }: {
   children: React.ReactNode;
   variant?: TypeStyle;
@@ -65,16 +70,24 @@ export function T({
   lines?: number;
   style?: StyleProp<TextStyle>;
   selectable?: boolean;
+  /** A title a screen reader can jump to. */
+  heading?: boolean;
+  /** One line that shrinks to its space when large text would cut the word off. */
+  fit?: boolean;
 }) {
   const { c } = useTheme();
   const { isRTL } = useT();
   return (
     <Text
-      numberOfLines={lines}
+      numberOfLines={fit ? 1 : lines}
+      adjustsFontSizeToFit={fit}
+      minimumFontScale={fit ? 0.75 : undefined}
       selectable={selectable}
+      maxFontSizeMultiplier={MAX_TEXT_SCALE}
+      accessibilityRole={heading ? 'header' : undefined}
       style={[
         typography[variant],
-        { color: toneColor(c, tone) },
+        { color: textColor(c, tone) },
         isRTL ? arabicText : null,
         weight ? { fontWeight: weight } : null,
         align ? { textAlign: align } : null,
@@ -117,6 +130,13 @@ export const joinedLetters: TextStyle = { letterSpacing: 0 };
  * it round; a browser takes it at its word.
  */
 const arabicText: TextStyle = { textAlign: Platform.OS === 'web' ? 'right' : 'left' };
+
+/**
+ * A screen reader on a phone reads a grouped view in one go. A browser reads
+ * the text as it comes, and would make a grouped view a stop on the way
+ * through the page with the Tab key.
+ */
+const READ_AS_ONE = Platform.OS !== 'web';
 
 /* ────────────────────────────── layout ────────────────────────────── */
 
@@ -199,14 +219,15 @@ export function Page({
         <View style={s.titleRow}>
           <View style={{ flex: 1 }}>
             {eyebrow ? <T variant="footnote" tone="label2" weight="600" lines={1} style={s.eyebrow}>{eyebrow.toUpperCase()}</T> : null}
-            <T variant="largeTitle" lines={1}>{title}</T>
+            <T variant="largeTitle" fit heading>{title}</T>
           </View>
           {trailing ? <HStack gap={space.sm}>{trailing}</HStack> : null}
         </View>
         {children}
       </Animated.ScrollView>
 
-      <Animated.View pointerEvents="none" style={[s.bar, { height: top + 44, opacity: barOpacity }]}>
+      {/* The same title again, for the eye only. */}
+      <Animated.View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[s.bar, { height: top + 44, opacity: barOpacity }]}>
         <Glass style={StyleSheet.absoluteFill} intensity={60} />
         <View style={[s.barInner, { paddingTop: top }]}>
           <T variant="headline" lines={1}>{title}</T>
@@ -281,7 +302,7 @@ export function Card({
       </Pressable>
     );
   }
-  return <View style={[s.card, padded && s.padded, style]}>{children}</View>;
+  return <View accessible={READ_AS_ONE && !!accessibilityLabel} accessibilityLabel={accessibilityLabel} style={[s.card, padded && s.padded, style]}>{children}</View>;
 }
 
 const useSurfaceStyles = makeStyles((c) => ({
@@ -315,16 +336,15 @@ export function Section({
   plain?: boolean;
 }) {
   const s = useSectionStyles();
-  const { c } = useTheme();
   return (
     <View style={[s.section, style]}>
       {title ? (
         <HStack justify="space-between" style={s.header}>
-          <T variant="title3" weight="700">{title}</T>
+          <T variant="title3" weight="700" heading style={{ flexShrink: 1 }}>{title}</T>
           {action && onAction ? (
-            <Pressable accessibilityRole="button" hitSlop={10} onPress={() => { tap('select'); onAction(); }}>
+            <Pressable accessibilityRole="button" style={s.action} onPress={() => { tap('select'); onAction(); }}>
               {({ pressed }) => (
-                <T variant="subhead" style={{ color: c.tint, opacity: pressed ? 0.5 : 1 }}>{action}</T>
+                <T variant="subhead" tone="tint" style={{ opacity: pressed ? 0.5 : 1 }}>{action}</T>
               )}
             </Pressable>
           ) : null}
@@ -339,6 +359,8 @@ export function Section({
 const useSectionStyles = makeStyles((c) => ({
   section: { marginHorizontal: space.lg, marginTop: space.xl },
   header: { paddingHorizontal: space.xs, marginBottom: space.sm },
+  // Tall enough for a thumb; the margins give the height back to the header.
+  action: { minHeight: TOUCH, minWidth: TOUCH, marginVertical: -10, justifyContent: 'center', alignItems: 'flex-end' },
   group: { backgroundColor: c.surface, borderRadius: radius.lg, overflow: 'hidden' },
   footer: { paddingHorizontal: space.lg, marginTop: space.sm },
 }));
@@ -378,8 +400,8 @@ export function IconBubble({ icon, hue = 'tint', size = 36 }: { icon: IconName; 
  * element, as on iOS, so the rows read as one group.
  */
 export function ListRow({
-  title, subtitle, value, valueTone = 'label2', icon, hue, leading, trailing, accessory,
-  onPress, first, destructive, titleTone, lines = 1, accessibilityLabel,
+  title, subtitle, value, valueTone = 'label2', icon, hue, leading, trailing, action, accessory,
+  onPress, first, destructive, titleTone, lines = 2, accessibilityLabel, accessibilityHint,
 }: {
   title: string;
   subtitle?: string;
@@ -389,6 +411,12 @@ export function ListRow({
   hue?: Hue;
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
+  /**
+   * A button of its own at the end of a row that is itself a button. It sits
+   * beside the row and not in it: VoiceOver reads a button as one thing, and
+   * never finds another inside.
+   */
+  action?: React.ReactNode;
   accessory?: 'chevron' | 'check' | 'none';
   onPress?: () => void;
   /** Suppresses the separator above — pass for the first row in a group. */
@@ -396,18 +424,22 @@ export function ListRow({
   destructive?: boolean;
   titleTone?: Tone;
   lines?: number;
+  /** Instead of the row's own words, which are read out in order without it. */
   accessibilityLabel?: string;
+  /** What pressing it does, where the words alone do not say. */
+  accessibilityHint?: string;
 }) {
   const s = useRowStyles();
   const { c } = useTheme();
   const lead = leading ?? (icon ? <IconTile icon={icon} hue={hue} /> : null);
-  const showChevron = accessory === 'chevron' || (accessory === undefined && !!onPress && !trailing);
+  const showChevron = accessory === 'chevron' || (accessory === undefined && !!onPress && !trailing && !action);
 
+  const aside = action ? <View style={[s.aside, !first && s.separator]}>{action}</View> : null;
   const content = (pressed: boolean) => (
     <View style={[s.row, pressed && { backgroundColor: c.fill2 }]}>
       {lead ? <View style={s.lead}>{lead}</View> : null}
       <View style={[s.main, !first && s.separator, !first && { marginStart: 0 }]}>
-        <View style={{ flex: 1, paddingVertical: subtitle ? 10 : 0 }}>
+        <View style={{ flex: 1, paddingVertical: 10 }}>
           <T variant="body" tone={destructive ? 'red' : titleTone ?? 'label'} lines={lines}>{title}</T>
           {subtitle ? <T variant="subhead" tone="label2" lines={2}>{subtitle}</T> : null}
         </View>
@@ -419,16 +451,28 @@ export function ListRow({
     </View>
   );
 
-  if (!onPress) return content(false);
-  return (
+  // A row that only says something is read in one go. One with a control in it
+  // is left open, or the control could not be reached.
+  if (!onPress) {
+    return (
+      <View accessible={READ_AS_ONE && !trailing && !action} accessibilityLabel={accessibilityLabel}>
+        {action ? <View style={s.beside}><View style={{ flex: 1 }}>{content(false)}</View>{aside}</View> : content(false)}
+      </View>
+    );
+  }
+  const button = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={accessory === 'check' ? { selected: true } : undefined}
+      style={action ? { flex: 1 } : undefined}
       onPress={() => { tap('select'); onPress(); }}
     >
       {({ pressed }) => content(pressed)}
     </Pressable>
   );
+  return action ? <View style={s.beside}>{button}{aside}</View> : button;
 }
 
 const useRowStyles = makeStyles((c) => ({
@@ -438,6 +482,8 @@ const useRowStyles = makeStyles((c) => ({
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm,
     paddingEnd: space.lg, minHeight: TOUCH + 4,
   },
+  beside: { flexDirection: 'row' },
+  aside: { justifyContent: 'center', paddingEnd: space.lg },
   separator: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.separator },
   value: { maxWidth: '55%', textAlign: textEnd },
 }));
@@ -460,6 +506,8 @@ export function ToggleRow({
       accessory="none"
       trailing={
         <Switch
+          accessibilityLabel={title}
+          accessibilityHint={subtitle}
           value={value}
           onValueChange={(v) => { tap('select'); onChange(v); }}
           trackColor={{ true: c.green, false: c.fill }}
@@ -500,17 +548,17 @@ export function Button({
 }) {
   const { c } = useTheme();
   const inactive = disabled || busy;
-  const accent = hue ? toneColor(c, hue) : c.tint;
+  const accent = toneColor(c, hue ?? 'tint');
 
   const bg =
-    variant === 'filled' ? accent :
+    variant === 'filled' ? c.solid[hue ?? 'tint'] :
     variant === 'tinted' ? wash(accent, 0.15) :
     variant === 'gray' ? c.fill2 :
     variant === 'destructive' ? wash(c.red, 0.14) : 'transparent';
   const fg =
     variant === 'filled' ? c.onTint :
-    variant === 'destructive' ? c.red :
-    variant === 'gray' || variant === 'glass' ? c.label : accent;
+    variant === 'destructive' ? c.ink.red :
+    variant === 'gray' || variant === 'glass' ? c.label : c.ink[hue ?? 'tint'];
 
   const height = size === 'large' ? 52 : size === 'medium' ? 40 : 32;
   const text: TypeStyle = size === 'small' ? 'subhead' : 'headline';
@@ -520,39 +568,42 @@ export function Button({
     : (
       <HStack gap={6} justify="center">
         {icon ? <Icon name={icon} size={size === 'small' ? 14 : 17} color={fg} /> : null}
-        <T variant={text} style={{ color: fg }} lines={1}>{label}</T>
+        <T variant={text} style={{ color: fg, flexShrink: 1 }} align="center" lines={2}>{label}</T>
       </HStack>
     );
 
   const shape: ViewStyle = {
-    height, borderRadius: radius.pill, paddingHorizontal: size === 'small' ? 14 : 22,
+    minHeight: height, borderRadius: radius.pill, paddingVertical: 4, paddingHorizontal: size === 'small' ? 14 : 22,
     alignItems: 'center', justifyContent: 'center', alignSelf: full ? 'stretch' : undefined,
   };
 
+  // The two smaller sizes keep their looks and still take a thumb: what can be
+  // pressed is 44 points tall, and overhangs the capsule by the difference.
+  const slack = Math.max(0, (TOUCH - height) / 2);
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: !!inactive, busy: !!busy }}
-      hitSlop={Math.max(0, (TOUCH - height) / 2)}
-      disabled={inactive}
-      onPress={() => { tap(variant === 'filled' ? 'medium' : 'light'); onPress(); }}
-      style={({ pressed }) => [
-        { opacity: inactive ? 0.4 : pressed ? 0.7 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] },
-        full && { alignSelf: 'stretch' },
-        style,
-      ]}
-    >
-      {variant === 'glass'
-        ? <Glass interactive style={shape}>{inner}</Glass>
-        : <View style={[shape, { backgroundColor: bg }]}>{inner}</View>}
-    </Pressable>
+    <View style={[full && { alignSelf: 'stretch' }, style]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled: !!inactive, busy: !!busy }}
+        disabled={inactive}
+        onPress={() => { tap(variant === 'filled' ? 'medium' : 'light'); onPress(); }}
+        style={({ pressed }) => ({
+          paddingVertical: slack, marginVertical: -slack,
+          opacity: inactive ? 0.4 : pressed ? 0.7 : 1, transform: [{ scale: pressed ? 0.97 : 1 }],
+        })}
+      >
+        {variant === 'glass'
+          ? <Glass interactive style={shape}>{inner}</Glass>
+          : <View style={[shape, { backgroundColor: bg }]}>{inner}</View>}
+      </Pressable>
+    </View>
   );
 }
 
 /** A circular icon button — glass by default, for headers and floating controls. */
 export function IconButton({
-  icon, onPress, label, variant = 'glass', size = 40, hue, badge,
+  icon, onPress, label, variant = 'glass', size = 40, hue, badge, disabled,
 }: {
   icon: IconName;
   onPress: () => void;
@@ -561,36 +612,45 @@ export function IconButton({
   size?: number;
   hue?: Hue;
   badge?: number;
+  disabled?: boolean;
 }) {
   const { c } = useTheme();
   const accent = hue ? toneColor(c, hue) : c.tint;
   const fg = variant === 'filled' ? c.onTint : variant === 'tinted' ? accent : c.label;
+  // As with a small Button: pressable to 44 points whatever it looks like.
+  const slack = Math.max(0, (TOUCH - size) / 2);
   const shape: ViewStyle = { width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center' };
   const glyph = <Icon name={icon} size={size * 0.45} color={fg} />;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      hitSlop={6}
-      onPress={() => { tap(); onPress(); }}
-      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] })}
-    >
-      {variant === 'glass'
-        ? <Glass interactive style={shape}>{glyph}</Glass>
-        : (
-          <View style={[shape, {
-            backgroundColor: variant === 'filled' ? accent : variant === 'tinted' ? wash(accent, 0.15) : c.fill2,
-          }]}>{glyph}</View>
-        )}
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled: !!disabled }}
+        disabled={disabled}
+        onPress={() => { tap(); onPress(); }}
+        style={({ pressed }) => ({
+          padding: slack, margin: -slack,
+          opacity: disabled ? 0.4 : pressed ? 0.7 : 1, transform: [{ scale: pressed ? 0.94 : 1 }],
+        })}
+      >
+        {variant === 'glass'
+          ? <Glass interactive style={shape}>{glyph}</Glass>
+          : (
+            <View style={[shape, {
+              backgroundColor: variant === 'filled' ? c.solid[hue ?? 'tint'] : variant === 'tinted' ? wash(accent, 0.15) : c.fill2,
+            }]}>{glyph}</View>
+          )}
+      </Pressable>
       {badge ? (
-        <View style={{
-          position: 'absolute', top: -2, end: -2, minWidth: 18, height: 18, borderRadius: 9,
-          backgroundColor: c.red, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4,
+        <View pointerEvents="none" style={{
+          position: 'absolute', top: -2, end: -2, minWidth: 18, minHeight: 18, borderRadius: 9,
+          backgroundColor: c.solid.red, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4,
         }}>
-          <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '700' }}>{badge > 99 ? '99+' : badge}</Text>
+          <Text allowFontScaling={false} style={{ color: '#FFF', fontSize: 11, fontWeight: '700' }}>{badge > 99 ? '99+' : badge}</Text>
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
@@ -602,10 +662,10 @@ export function Tag({ label, hue = 'gray', icon, solid }: { label: string; hue?:
     <View style={{
       flexDirection: 'row', alignItems: 'center', gap: 4,
       paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill,
-      backgroundColor: solid ? color : wash(color, 0.15),
+      backgroundColor: solid ? c.solid[hue] : wash(color, 0.15),
     }}>
       {icon ? <Icon name={icon} size={11} color={solid ? '#FFF' : color} /> : null}
-      <T variant="caption" weight="600" style={{ color: solid ? '#FFF' : color }}>{label}</T>
+      <T variant="caption" weight="600" style={{ color: solid ? '#FFF' : c.ink[hue] }}>{label}</T>
     </View>
   );
 }
@@ -620,13 +680,15 @@ export function Avatar({ name, size = 40 }: { name: string; size?: number }) {
   const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('\u200C') || '?';
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
-  const color = toneColor(c, AVATAR_HUES[Math.abs(hash) % AVATAR_HUES.length]!);
+  const hue = AVATAR_HUES[Math.abs(hash) % AVATAR_HUES.length]!;
   return (
-    <View style={{
-      width: size, height: size, borderRadius: size / 2, backgroundColor: wash(color, c.scheme === 'dark' ? 0.3 : 0.18),
+    // The name is always written beside it, so the letters are not read out;
+    // and they are a picture of the name, which does not grow with the text.
+    <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{
+      width: size, height: size, borderRadius: size / 2, backgroundColor: wash(c[hue], c.scheme === 'dark' ? 0.3 : 0.18),
       alignItems: 'center', justifyContent: 'center',
     }}>
-      <Text style={{ color, fontSize: size * 0.38, fontWeight: '700' }}>{initials}</Text>
+      <Text allowFontScaling={false} style={{ color: c.ink[hue], fontSize: size * 0.38, fontWeight: '700' }}>{initials}</Text>
     </View>
   );
 }
@@ -654,9 +716,11 @@ export function Segmented<V extends string>({
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             onPress={() => { if (!on) { tap('select'); onChange(o.value); } }}
-            style={[s.seg, crowded && s.crowded, on && s.on]}
+            style={[s.seg, crowded && s.crowded]}
           >
-            <T variant={crowded ? 'footnote' : 'subhead'} weight={on ? '600' : '500'} lines={1}>{o.label}</T>
+            <View style={[s.face, crowded && { paddingHorizontal: 4 }, on && s.on]}>
+              <T variant={crowded ? 'footnote' : 'subhead'} weight={on ? '600' : '500'} fit>{o.label}</T>
+            </View>
           </Pressable>
         );
       })}
@@ -665,9 +729,11 @@ export function Segmented<V extends string>({
 }
 
 const useSegStyles = makeStyles((c) => ({
-  track: { flexDirection: 'row', backgroundColor: c.fill2, borderRadius: radius.pill, padding: 3 },
-  seg: { flex: 1, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, paddingHorizontal: 6 },
-  crowded: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', paddingHorizontal: 4 },
+  track: { flexDirection: 'row', backgroundColor: c.fill2, borderRadius: radius.pill },
+  // The thumb takes the whole height of the track; the pill sits inside it.
+  seg: { flex: 1, minHeight: TOUCH, padding: 3 },
+  face: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, paddingHorizontal: 6 },
+  crowded: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', paddingHorizontal: 0 },
   on: {
     backgroundColor: c.scheme === 'dark' ? '#636366' : '#FFFFFF',
     shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
@@ -684,7 +750,8 @@ export function ChipBar<V extends string>({
 }) {
   const { c } = useTheme();
   return (
-    <Animated.ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.sm }}>
+    <Animated.ScrollView horizontal accessibilityRole="tablist" showsHorizontalScrollIndicator={false} style={{ marginVertical: -5 }}
+      contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.sm }}>
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -693,16 +760,17 @@ export function ChipBar<V extends string>({
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             onPress={() => { tap('select'); onChange(o.value); }}
-            style={({ pressed }) => ({
-              flexDirection: 'row', alignItems: 'center', gap: 6,
-              height: 34, paddingHorizontal: 14, borderRadius: radius.pill,
-              backgroundColor: on ? c.label : c.surface, opacity: pressed ? 0.7 : 1,
-            })}
+            style={({ pressed }) => ({ minHeight: TOUCH, minWidth: TOUCH, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}
           >
-            <T variant="subhead" weight="600" style={{ color: on ? c.bg : c.label }}>{o.label}</T>
-            {o.count !== undefined ? (
-              <T variant="footnote" style={{ color: on ? c.bg : c.label2, opacity: 0.8 }}>{o.count}</T>
-            ) : null}
+            <View style={{
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+              minHeight: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? c.label : c.surface,
+            }}>
+              <T variant="subhead" weight="600" style={{ color: on ? c.bg : c.label }}>{o.label}</T>
+              {o.count !== undefined ? (
+                <T variant="footnote" style={{ color: on ? c.bg : c.label2 }}>{o.count}</T>
+              ) : null}
+            </View>
           </Pressable>
         );
       })}
@@ -739,13 +807,14 @@ export function Field({
     <View style={style}>
       {label ? <T variant="footnote" tone="label2" weight="500" style={s.label}>{label}</T> : null}
       <TextInput
+        maxFontSizeMultiplier={MAX_TEXT_SCALE}
         accessibilityLabel={label ?? placeholder}
         style={[s.input, multiline && s.multiline, tall && { minHeight: 180 }, onCard && { backgroundColor: c.fill2 }]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
         {...emptyDirection(value)}
-        placeholderTextColor={c.label3}
+        placeholderTextColor={c.label2}
         keyboardType={keyboardType}
         secureTextEntry={secure}
         autoCapitalize={autoCapitalize ?? 'sentences'}
@@ -793,13 +862,14 @@ export function FieldRow({
             onto three lines and pushing the unit off the card. */}
         <T variant="body" style={[f.inlineLabel, compact && { minWidth: 0 }]}>{label}</T>
         <TextInput
+          maxFontSizeMultiplier={MAX_TEXT_SCALE}
           accessibilityLabel={label}
           style={[f.inline, figures && { writingDirection: 'ltr', textAlign: locale === 'ar' ? 'left' : 'right' }]}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
           {...emptyDirection(value)}
-          placeholderTextColor={c.label3}
+          placeholderTextColor={c.label2}
           keyboardType={keyboardType}
           autoCapitalize={autoCapitalize ?? 'sentences'}
           autoCorrect={false}
@@ -830,12 +900,13 @@ export function NumberField({
         {(unit ? `${label} · ${unit}` : label).toUpperCase()}
       </T>
       <TextInput
+        maxFontSizeMultiplier={MAX_TEXT_SCALE}
         accessibilityLabel={label}
         style={s.number}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={c.label3}
+        placeholderTextColor={c.label2}
         keyboardType="decimal-pad"
         selectTextOnFocus
       />
@@ -855,6 +926,7 @@ export function SearchField({
     <View style={[s.search, style]}>
       <Icon name="search" size={16} color={c.label2} />
       <TextInput
+        maxFontSizeMultiplier={MAX_TEXT_SCALE}
         accessibilityLabel={hint}
         style={s.searchInput}
         value={value}
@@ -867,7 +939,7 @@ export function SearchField({
         clearButtonMode="while-editing"
       />
       {value && Platform.OS !== 'ios' ? (
-        <Pressable accessibilityLabel={t('common.clearSearch')} onPress={() => onChangeText('')} hitSlop={8}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('common.clearSearch')} onPress={() => onChangeText('')} style={s.clear}>
           <Icon name="closeCircle" size={16} color={c.label3} />
         </Pressable>
       ) : null}
@@ -882,7 +954,7 @@ export function SearchField({
  * are big and the step is the smallest real increment.
  */
 export function Stepper({
-  label, value, onChange, step = 1, min = 0, format, unit,
+  label, value, onChange, step = 1, min = 0, format, unit, floor,
 }: {
   label: string;
   value: number;
@@ -891,17 +963,21 @@ export function Stepper({
   min?: number;
   format?: (v: number) => string;
   unit?: string;
+  /** On the gym floor, mid-set: the buttons take a thumb 56 points wide. */
+  floor?: boolean;
 }) {
   const { c } = useTheme();
   const { t } = useT();
   const s = useStepperStyles();
+  const reach = floor ? { padding: (TOUCH_FLOOR - TOUCH) / 2, margin: -(TOUCH_FLOOR - TOUCH) / 2 } : null;
   const text = format ? format(value) : String(value);
   // Two of these share a phone's width, and "102.5" at full size does not fit
   // between the buttons: it was cut to "10", which is another weight. Shrunk
   // to the room there is instead, a digit being about 0.62 of its size wide.
   const [room, setRoom] = useState(0);
+  const { fontScale } = useWindowDimensions();
   const full = typography.metric.fontSize ?? 34;
-  const size = room > 0 ? Math.min(full, Math.floor(room / (0.62 * Math.max(1, text.length)))) : full;
+  const size = room > 0 ? Math.min(full, Math.floor(room / (0.62 * Math.min(MAX_TEXT_SCALE, fontScale) * Math.max(1, text.length)))) : full;
   const set = (v: number) => { tap('select'); onChange(Math.max(min, Math.round(v * 1000) / 1000)); };
   return (
     <View style={s.wrap}>
@@ -909,14 +985,15 @@ export function Stepper({
         {(unit ? `${label} · ${unit}` : label).toUpperCase()}
       </T>
       <HStack gap={0} justify="space-between" style={{ marginTop: 6 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('common.decrease', { label })} onPress={() => set(value - step)} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
-          <Icon name="minus" size={18} color={c.label} />
+        <Pressable accessibilityRole="button" accessibilityLabel={t('common.decrease', { label })} onPress={() => set(value - step)} style={({ pressed }) => [reach, pressed && { opacity: 0.6 }]}>
+          <View style={s.btn}><Icon name="minus" size={18} color={c.label} /></View>
         </Pressable>
-        <View style={{ flex: 1 }} onLayout={(e) => setRoom(e.nativeEvent.layout.width)}>
+        {/* Said as it changes: the thumb is on the button, not on the figure. */}
+        <View style={{ flex: 1 }} accessibilityLiveRegion="polite" onLayout={(e) => setRoom(e.nativeEvent.layout.width)}>
           <T variant="metric" align="center" style={{ fontSize: size }} lines={1}>{text}</T>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('common.increase', { label })} onPress={() => set(value + step)} style={({ pressed }) => [s.btn, pressed && { opacity: 0.6 }]}>
-          <Icon name="plus" size={18} color={c.label} />
+        <Pressable accessibilityRole="button" accessibilityLabel={t('common.increase', { label })} onPress={() => set(value + step)} style={({ pressed }) => [reach, pressed && { opacity: 0.6 }]}>
+          <View style={s.btn}><Icon name="plus" size={18} color={c.label} /></View>
         </Pressable>
       </HStack>
     </View>
@@ -943,10 +1020,11 @@ const useFieldStyles = makeStyles((c) => ({
     color: c.label, textAlign: 'center', ...typography.metric,
   },
   search: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, height: 38,
+    flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: TOUCH,
     borderRadius: radius.pill, backgroundColor: c.fill2, paddingHorizontal: 12,
   },
-  searchInput: { flex: 1, color: c.label, ...typography.body, height: 38, padding: 0 },
+  searchInput: { flex: 1, color: c.label, ...typography.body, minHeight: TOUCH, padding: 0 },
+  clear: { width: TOUCH, minHeight: TOUCH, marginEnd: -12, alignItems: 'center', justifyContent: 'center' },
 }));
 
 /* ───────────────────────────── feedback ───────────────────────────── */
@@ -966,7 +1044,7 @@ export function EmptyState({
     <VStack align="center" gap={space.sm} style={{ paddingVertical: space.xxl, paddingHorizontal: space.xl }}>
       <IconBubble icon={icon} hue={hue} size={56} />
       <Spacer size={space.xs} />
-      <T variant="headline" align="center">{title}</T>
+      <T variant="headline" align="center" heading>{title}</T>
       {message ? <T variant="subhead" tone="label2" align="center">{message}</T> : null}
       {action && onAction ? (
         <>
@@ -1002,8 +1080,9 @@ export function Banner({
         {title ? <T variant="headline">{title}</T> : null}
         <T variant="subhead" tone={title ? 'label2' : 'label'}>{message}</T>
         {action && onAction ? (
-          <Pressable accessibilityRole="button" onPress={onAction} hitSlop={8} style={{ marginTop: 6 }}>
-            <T variant="subhead" weight="600" style={{ color }}>{action}</T>
+          <Pressable accessibilityRole="button" onPress={() => { tap('select'); onAction(); }}
+            style={({ pressed }) => ({ minHeight: TOUCH, marginBottom: -space.md, justifyContent: 'center', alignSelf: 'flex-start', opacity: pressed ? 0.5 : 1 })}>
+            <T variant="subhead" weight="600" tone={tone}>{action}</T>
           </Pressable>
         ) : null}
       </View>
@@ -1052,10 +1131,10 @@ export function Stat({
 }) {
   const { c } = useTheme();
   return (
-    <Card onPress={onPress} style={[{ flex: 1, minWidth: 140 }, style]} accessibilityLabel={`${label}: ${value}${unit ? ` ${unit}` : ''}`}>
+    <Card onPress={onPress} style={[{ flex: 1, minWidth: 140 }, style]} accessibilityLabel={[`${label}: ${value}${unit ? ` ${unit}` : ''}`, delta, footnote].filter(Boolean).join('. ')}>
       <HStack gap={6}>
         {icon ? <Icon name={icon} size={14} color={toneColor(c, hue)} /> : null}
-        <T variant="footnote" weight="600" style={{ color: toneColor(c, hue) }} lines={1}>{label}</T>
+        <T variant="footnote" weight="600" tone={hue} lines={2} style={{ flexShrink: 1 }}>{label}</T>
       </HStack>
       <Spacer size={6} />
       <HStack gap={4} align="baseline">

@@ -25,6 +25,7 @@ import { addLocalDays, localDay } from '@/lib/day';
 import { useT, type TKey } from '@/i18n';
 import { shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
+import { useAction } from '@/state/notice';
 import {
   Banner, Body, Button, ChipBar, Field, ListRow, SearchField, Section, Segmented, T, tap,
 } from '@/ui/components';
@@ -47,7 +48,7 @@ export default function InjuryScreen() {
   });
   const [titleTouched, setTitleTouched] = useState(Boolean(params.injury));
   const [error, setError] = useState<InjuryError | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useAction();
   const [search, setSearch] = useState('');
   const [picking, setPicking] = useState(false);
 
@@ -101,19 +102,17 @@ export default function InjuryScreen() {
     set({ bodyArea: area, avoidCategories: untouched ? [...SUGGESTED_AVOID[area]] : draft.avoidCategories });
   };
 
-  const save = async () => {
+  const save = () => run(async () => {
     if (!db) return;
     const final = { ...draft, title };
     const problem = injuryError(final);
     if (problem) { setError(problem); return; }
-    setBusy(true);
     await saveInjury(db, final);
     tap('success');
     touch();
     void syncNow();
-    setBusy(false);
     router.back();
-  };
+  });
 
   return (
     <>

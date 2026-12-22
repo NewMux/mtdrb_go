@@ -41,7 +41,7 @@ export function DateRow({ label, value, onChange, first, min, max, none }: {
   return (
     <View>
       <ListRow first={first} title={label} value={value ? date(value, 'dayMonth') : none ?? ''} valueTone={open ? 'tint' : 'label2'}
-        accessory="none" onPress={toggle} accessibilityLabel={`${label}: ${value ? date(value, 'dayMonth') : none ?? ''}`} />
+        accessory="none" onPress={toggle} />
       {open ? (
         <View style={{ paddingHorizontal: space.md, paddingBottom: space.md }}>
           <HStack justify="space-between">
@@ -63,11 +63,11 @@ export function DateRow({ label, value, onChange, first, min, max, none }: {
                     key={day} disabled={off} accessibilityRole="button"
                     accessibilityLabel={date(day, 'long')} accessibilityState={{ selected: on, disabled: off }}
                     onPress={() => { tap('select'); onChange(day); setOpen(false); }}
-                    style={{ flex: 1, height: TOUCH, alignItems: 'center', justifyContent: 'center' }}
+                    style={{ flex: 1, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' }}
                   >
                     <View style={{
                       width: 38, height: 38, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
-                      backgroundColor: on ? c.tint : 'transparent',
+                      backgroundColor: on ? c.solid.tint : 'transparent',
                     }}>
                       <T variant="body" weight={on || day === today ? '700' : '400'}
                         tone={on ? 'onTint' : off ? 'label3' : day === today ? 'tint' : 'label'}>{parseDay(day).getDate()}</T>

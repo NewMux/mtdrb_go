@@ -17,12 +17,14 @@ import { getProgram, newPrescription, saveProgram } from '@/features/programs';
 import { useT } from '@/i18n';
 import { libraryMatch, shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
+import { useAction } from '@/state/notice';
 import { Body, ChipBar, EmptyState, IconTile, ListRow, SearchField, Section, Spacer, tap } from '@/ui/components';
 import { space } from '@/ui/theme';
 
 interface Exercise { id: string; name: string; category: string; equipment: string; muscle: string }
 
 export default function ExercisesScreen() {
+  const { run } = useAction();
   const { program, day } = useLocalSearchParams<{ program?: string; day?: string }>();
   const picking = !!program && !!day;
   const { db, touch } = useApp();
@@ -51,9 +53,8 @@ export default function ExercisesScreen() {
     groups.set(k, [...(groups.get(k) ?? []), e]);
   }
 
-  const pick = async (e: Exercise) => {
+  const pick = (e: Exercise) => run(async () => {
     if (!db || !program || !day) return;
-    tap('success');
     const doc = await getProgram(db, program);
     if (!doc) return;
     const next = {
@@ -66,9 +67,10 @@ export default function ExercisesScreen() {
       })),
     };
     await saveProgram(db, next);
+    tap('success');
     touch();
     router.back();
-  };
+  });
 
   return (
     <>

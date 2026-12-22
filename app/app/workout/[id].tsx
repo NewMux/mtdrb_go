@@ -43,6 +43,7 @@ import { previousSets, searchExercises, workoutSets, type LoggedSet } from '@/fe
 import { PATTERN_LABEL } from '@/features/library';
 import { fromUnits, plates, suggest, toUnits, increment, warmups } from '@/features/training';
 import { useApp, useQuery } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import {
   Banner, Body, Button, Card, EmptyState, HStack, IconButton, ListRow, SearchField, Section,
   Spacer, Stepper, T, Tag, tap, VStack,
@@ -55,7 +56,8 @@ import { useT } from '@/i18n';
 import { shipped } from '@/i18n/library';
 import { ActionSheet, type SheetAction } from '@/ui/sheet';
 import { by, load as formatLoad, repRange, rest as formatRest, rpe as formatRpe, unitLabel } from '@/ui/format';
-import { makeStyles, radius, space, TOUCH, TOUCH_FLOOR, useTheme, wash } from '@/ui/theme';
+import { HeaderSide } from '@/ui/header';
+import { makeStyles, radius, space, TOUCH, TOUCH_FLOOR, useTheme, wash, type Palette } from '@/ui/theme';
 
 const RPES = [6, 7, 8, 9, 10];
 
@@ -78,6 +80,7 @@ export default function WorkoutScreen() {
   const plan = useQuery((d) => workoutPlan(d, workoutId), [workoutId]);
   const sets = useQuery((d) => workoutSets(d, workoutId), [workoutId]);
   const records = useQuery((d) => slotRecords(d, workoutId), [workoutId]);
+  const attempt = useAttempt();
   const [extra, setExtra] = useState<{ id: string; name: string }[]>([]);
   /** The slot being worked in, by its id. */
   const [current, setCurrent] = useState<string | null>(null);
@@ -177,50 +180,51 @@ export default function WorkoutScreen() {
 
   const checkPr = async (exercise: { id: string; name: string }, loadGrams: number, r: number) => {
     if (!db || !clientId) return;
-    const result = await isPersonalRecord(db, clientId, exercise.id, workoutId, loadGrams, r);
-    if (result.e1rm || result.load) {
+    // The set is saved whether or not it can be compared with the others.
+    const result = await isPersonalRecord(db, clientId, exercise.id, workoutId, loadGrams, r).catch(() => null);
+    if (result && (result.e1rm || result.load)) {
       tap('success');
       setPr(t(result.load ? 'floor.heaviest' : 'floor.bestMax', { lift: shipped(exercise.name), set: `${formatLoad(loadGrams, units)} × ${r}` }));
       setTimeout(() => setPr(null), 6000);
     }
   };
 
-  const logNew = async (index = nextIndex, warmup = false, values?: { loadGrams: number; reps: number }) => {
+  const logNew = (index = nextIndex, warmup = false, values?: { loadGrams: number; reps: number }) => attempt(async () => {
     if (!db || !active) return;
     const grams = values?.loadGrams ?? fromUnits(loadValue, units);
     const r = values?.reps ?? reps;
-    tap('success');
     await logSet(db, workoutId, active.exerciseId, index, {
       reps: r, loadGrams: grams, rpeTenths: warmup || rpe == null ? null : Math.round(rpe * 10),
       isWarmup: warmup, completed: true, programExerciseId: active.rx?.id ?? null,
     });
+    tap('success');
     after();
     if (!warmup) { startRest(); void checkPr({ id: active.exerciseId, name: active.name }, grams, r); }
-  };
+  });
 
   /** Ticking a set toggles whether it was performed; a cloned set is confirmed by the same tap. */
-  const toggle = async (set: LoggedSet) => {
+  const toggle = (set: LoggedSet) => attempt(async () => {
     if (!db) return;
     const completing = set.completed !== 1;
-    if (completing) tap('success');
     await updateSet(db, workoutId, set.id, { completed: completing });
+    if (completing) tap('success');
     after();
     if (completing && set.isWarmup !== 1) { startRest(); if (set.loadGrams && set.reps) void checkPr({ id: set.exerciseId, name: set.exerciseName }, set.loadGrams, set.reps); }
-  };
+  });
 
-  const clone = async () => {
+  const clone = () => attempt(async () => {
     if (!db || !active || !clientId) return;
     await cloneLastSession(db, workoutId, clientId, active.exerciseId, active.rx?.id ?? null);
     after();
-  };
+  });
 
-  const removeSet = async (set: LoggedSet) => {
+  const removeSet = (set: LoggedSet) => attempt(async () => {
     if (!db) return;
     tap('select');
-    setEditing(null);
     setRemoved(await deleteSet(db, workoutId, set.id));
+    setEditing(null);
     after();
-  };
+  });
 
   /**
    * Holds the screen on this exercise. Left to itself it moves on once the
@@ -228,28 +232,27 @@ export default function WorkoutScreen() {
    */
   const stay = () => { if (active) setCurrent(active.id); };
 
-  const saveSet = async (set: LoggedSet, change: SetInput) => {
+  const saveSet = (set: LoggedSet, change: SetInput) => attempt(async () => {
     if (!db) return;
-    setEditing(null);
     await updateSet(db, workoutId, set.id, change);
+    // Only now: if it could not be saved, what was typed is still there.
+    setEditing(null);
     after();
-  };
+  });
 
-  const undoRemove = async () => {
+  const undoRemove = () => attempt(async () => {
     if (!db || !removed) return;
-    setRemoved(null);
     await restoreSet(db, removed);
+    setRemoved(null);
     after();
-  };
+  });
 
   /**
    * Puts another exercise in this slot. One added on the floor has no
    * prescription to keep, so it is simply replaced, and its note goes along.
    */
-  const swapTo = async (id: string, name: string) => {
+  const swapTo = (id: string, name: string) => attempt(async () => {
     if (!db || !active) return;
-    tap('success');
-    setSwapping(false);
     if (active.rx) {
       setCurrent(active.id);
       await swapExercise(db, workoutId, active, id);
@@ -262,20 +265,21 @@ export default function WorkoutScreen() {
       setExtra((e) => [...e.filter((x) => x.id !== active.exerciseId), { id, name }]);
       setCurrent(id);
     }
+    tap('success');
+    setSwapping(false);
     after();
-  };
+  });
 
   const openSwap = () => { stay(); setPicking(false); setSwapping(true); };
 
-  const saveNote = async (text: string) => {
+  const saveNote = (text: string) => attempt(async () => {
     if (!db || !active) return;
+    if (text.trim() !== active.note) await noteExercise(db, workoutId, active, text);
     setNoting(false);
-    if (text.trim() === active.note) return;
-    await noteExercise(db, workoutId, active, text);
     after();
-  };
+  });
 
-  const addWarmups = async () => {
+  const addWarmups = () => attempt(async () => {
     if (!db || !active) return;
     const ramp = warmups(fromUnits(loadValue, units), units);
     // Warm-ups go in ahead of the working sets as logged-but-not-completed rows.
@@ -286,9 +290,9 @@ export default function WorkoutScreen() {
       });
     }
     after();
-  };
+  });
 
-  const finish = async () => {
+  const finish = () => attempt(async () => {
     if (!db) return;
     await completeWorkout(db, workoutId);
     tap('success');
@@ -298,7 +302,7 @@ export default function WorkoutScreen() {
       pathname: '/workout/summary',
       params: { id: workoutId, name: clientName, minutes: String(Math.max(1, Math.round((Date.now() - startedAt) / 60_000))) },
     });
-  };
+  });
 
   const pick = (id: string, name: string) => {
     const already = slots.find((x) => x.exerciseId === id);
@@ -335,16 +339,18 @@ export default function WorkoutScreen() {
       <Stack.Screen options={{
         title: clientName,
         headerRight: () => (
-          <Pressable accessibilityRole="button" onPress={() => setConfirmFinish(true)} hitSlop={8}>
-            <T variant="headline" tone="tint">{t('floor.finish')}</T>
-          </Pressable>
+          <HeaderSide>
+            <Pressable accessibilityRole="button" onPress={() => setConfirmFinish(true)} style={s.finish}>
+              <T variant="headline" tone="tint">{t('floor.finish')}</T>
+            </Pressable>
+          </HeaderSide>
         ),
       }} />
       <Body keyboard contentStyle={{ paddingBottom: rest ? 140 : space.xxl }}>
         {/* The session at a glance */}
         <View style={{ paddingHorizontal: space.lg }}>
           <HStack justify="space-between">
-            <VStack gap={0}>
+            <VStack gap={0} style={{ flex: 1 }}>
               <T variant="title2">{plan.data ? plan.data.day.name : t('titles.workout')}</T>
               <T variant="subhead" tone="label2">
                 {plan.data ? t('floor.planLine', { program: plan.data.program.name, week: plan.data.week }) : t('floor.free')}
@@ -369,20 +375,29 @@ export default function WorkoutScreen() {
               const complete = target > 0 && done >= target;
               return (
                 <Pressable key={x.id} accessibilityRole="tab" accessibilityState={{ selected: on }}
+                  accessibilityLabel={[
+                    x.label, shipped(x.name), target > 0 ? t('floor.setsDone', { done, target }) : null,
+                    x.swappedFrom ? t('logger.swappedFrom', { exercise: shipped(x.swappedFrom.name) }) : null,
+                    warnings.data?.has(x.exerciseId) ? t('injuries.flagged') : null,
+                  ].filter(Boolean).join(t('common.listSeparator'))}
                   onPress={() => { tap('select'); setCurrent(x.id); setPicking(false); }}
-                  style={[s.chip, on && s.chipOn]}>
+                  style={s.chipArea}>
+                  <View style={[s.chip, on && s.chipOn]}>
                   {complete ? <Icon name="checkCircle" size={14} color={on ? '#FFF' : c.green} /> : null}
                   {x.swappedFrom ? <Icon name="swap" size={14} color={on ? '#FFF' : c.label2} /> : null}
                   {warnings.data?.has(x.exerciseId) ? <Icon name="bandage" size={14} color={on ? '#FFF' : c.red} /> : null}
-                  {x.label ? <T variant="caption" weight="700" style={on ? s.onText : { color: c.purple }}>{x.label}</T> : null}
+                  {x.label ? <T variant="caption" weight="700" style={on ? s.onText : { color: c.ink.purple }}>{x.label}</T> : null}
                   <T variant="subhead" weight="600" style={on ? s.onText : undefined} lines={1}>{shipped(x.name)}</T>
                   {target > 0 ? <T variant="caption" style={on ? s.onTextDim : undefined} tone={on ? undefined : 'label2'}>{done}/{target}</T> : null}
+                  </View>
                 </Pressable>
               );
             })}
-            <Pressable accessibilityRole="button" accessibilityLabel={t('dayEditor.add')} onPress={() => { setSwapping(false); setPicking(!picking); }} style={[s.chip, picking && s.chipOn]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('dayEditor.add')} onPress={() => { setSwapping(false); setPicking(!picking); }} style={s.chipArea}>
+              <View style={[s.chip, picking && s.chipOn]}>
               <Icon name="plus" size={14} color={picking ? '#FFF' : c.tint} />
-              <T variant="subhead" weight="600" style={picking ? s.onText : { color: c.tint }}>{t('floor.exercise')}</T>
+              <T variant="subhead" weight="600" style={picking ? s.onText : { color: c.ink.tint }}>{t('floor.exercise')}</T>
+              </View>
             </Pressable>
           </Strip>
         </View>
@@ -479,7 +494,7 @@ export default function WorkoutScreen() {
 
               {tip && tip.direction !== 'first' ? (
                 <Pressable accessibilityRole="button" onPress={() => { tap('select'); setLoadValue(toUnits(tip.loadGrams, units)); if (tip.reps) setReps(tip.reps); }}
-                  style={[s.tip, { backgroundColor: wash(tip.direction === 'up' ? c.green : c.tint, 0.12) }]}>
+                  style={({ pressed }) => [s.tip, pressed && { opacity: 0.6 }, { backgroundColor: wash(tip.direction === 'up' ? c.green : c.tint, 0.12) }]}>
                   <Icon name={tip.direction === 'up' ? 'up' : 'target'} size={16} color={tip.direction === 'up' ? c.green : c.tint} />
                   <VStack gap={0} style={{ flex: 1 }}>
                     <T variant="subhead" weight="700">{t('floor.suggested', { set: `${formatLoad(tip.loadGrams, units)}${tip.reps ? ` × ${tip.reps}` : ''}` })}</T>
@@ -520,11 +535,14 @@ export default function WorkoutScreen() {
                   ? <T variant="footnote" tone="label2" weight="600" style={s.group}>{shipped(active.name)}</T> : null}
                 {Array.from({ length: planned }).map((_, i) => (
                   <View key={`plan-${i}`} style={s.setRow}>
-                    <T variant="headline" tone="label3" style={{ width: 36 }}>{working.length + i + 1}</T>
-                    <T variant="headline" tone="label3" style={{ flex: 1 }}>{loadValue ? String(loadValue) : '—'}</T>
-                    <T variant="headline" tone="label3" style={{ flex: 1 }}>{reps}</T>
-                    <T variant="subhead" tone="label3" style={{ width: 44 }}>{rpe ?? '—'}</T>
-                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: false }} accessibilityLabel={t('floor.logPlanned', { number: working.length + i + 1 })}
+                    {/* The button says all of this; four loose figures would only be in the way of it. */}
+                    <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={s.plannedFigures}>
+                      <T variant="headline" weight="400" tone="label2" style={{ width: 36 }}>{working.length + i + 1}</T>
+                      <T variant="headline" weight="400" tone="label2" style={{ flex: 1 }}>{loadValue ? String(loadValue) : '—'}</T>
+                      <T variant="headline" weight="400" tone="label2" style={{ flex: 1 }}>{reps}</T>
+                      <T variant="subhead" tone="label2" style={{ width: 44 }}>{rpe ?? '—'}</T>
+                    </View>
+                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: false }} accessibilityLabel={t('floor.logPlanned', { number: working.length + i + 1, load: formatLoad(fromUnits(loadValue, units), units), reps })}
                       onPress={() => { void logNew(nextIndex + i); }} style={s.tickArea}>
                       <View style={[s.tick, { backgroundColor: c.fill2 }]}><Icon name="check" size={16} color={c.label3} /></View>
                     </Pressable>
@@ -539,17 +557,18 @@ export default function WorkoutScreen() {
 
               <Spacer size={space.lg} />
               <HStack gap={space.md}>
-                <Stepper label={t('floor.load')} unit={unitLabel(units)} value={loadValue} step={step} onChange={setLoadValue}
+                <Stepper label={t('floor.load')} unit={unitLabel(units)} floor value={loadValue} step={step} onChange={setLoadValue}
                   format={(v) => stepLoad(v, units)} />
-                <Stepper label={t('floor.reps')} value={reps} step={1} min={0} onChange={setReps} />
+                <Stepper label={t('floor.reps')} floor value={reps} step={1} min={0} onChange={setReps} />
               </HStack>
               <Spacer size={space.md} />
               <HStack gap={6}>
                 <T variant="footnote" tone="label2" style={{ width: 34 }}>RPE</T>
                 {RPES.map((r) => (
-                  <Pressable key={r} accessibilityRole="radio" accessibilityState={{ selected: rpe === r }}
+                  <Pressable key={r} accessibilityRole="radio" accessibilityState={{ checked: rpe === r }}
+                    accessibilityLabel={t('workout.rpeValue', { value: r })}
                     onPress={() => { tap('select'); setRpe(rpe === r ? null : r); }}
-                    style={[s.rpe, rpe === r && { backgroundColor: c.tint }]}>
+                    style={[s.rpe, rpe === r && { backgroundColor: c.solid.tint }]}>
                     <T variant="subhead" weight="600" style={rpe === r ? s.onText : undefined}>{r}</T>
                   </Pressable>
                 ))}
@@ -557,12 +576,12 @@ export default function WorkoutScreen() {
               <Spacer size={space.lg} />
               <Button label={t('floor.logSet', { number: working.length + 1 })} icon="check" variant="filled" full onPress={() => { void logNew(); }} />
 
-              <HStack gap={space.sm} style={{ marginTop: space.md }}>
-                <Button label={t('floor.plates')} icon="plates" size="small" variant="gray" onPress={() => setShowPlates(!showPlates)} />
+              <HStack gap={space.sm} wrap style={{ marginTop: space.md }}>
+                <Button label={t('floor.plates')} icon="plates" size="medium" variant="gray" onPress={() => setShowPlates(!showPlates)} />
                 {warmups(fromUnits(loadValue, units), units).length > 0 && working.length === 0 ? (
-                  <Button label={t('floor.warmups')} icon="flame" size="small" variant="gray" onPress={() => { void addWarmups(); }} />
+                  <Button label={t('floor.warmups')} icon="flame" size="medium" variant="gray" onPress={() => { void addWarmups(); }} />
                 ) : null}
-                <Button label={t('floor.rest')} icon="timer" size="small" variant="gray" onPress={startRest} />
+                <Button label={t('floor.rest')} icon="timer" size="medium" variant="gray" onPress={startRest} />
               </HStack>
 
               {showPlates ? (
@@ -636,45 +655,49 @@ function Strip({ children }: { children: React.ReactNode }) {
 }
 
 /** Competition plate colours, so the readout matches the rack. */
-function plateColour(p: number, units: 'kg' | 'lb', c: { red: string; tint: string; yellow: string; green: string; gray: string }): string {
+function plateColour(p: number, units: 'kg' | 'lb', c: Palette): string {
   if (units === 'kg') {
-    if (p >= 25) return c.red;
-    if (p >= 20) return c.tint;
-    if (p >= 15) return '#D4A100';
-    if (p >= 10) return c.green;
-    return c.gray;
+    if (p >= 25) return c.solid.red;
+    if (p >= 20) return c.solid.tint;
+    if (p >= 15) return c.solid.yellow;
+    if (p >= 10) return c.solid.green;
+    return c.solid.gray;
   }
-  if (p >= 45) return c.tint;
-  if (p >= 35) return '#D4A100';
-  if (p >= 25) return c.green;
-  return c.gray;
+  if (p >= 45) return c.solid.tint;
+  if (p >= 35) return c.solid.yellow;
+  if (p >= 25) return c.solid.green;
+  return c.solid.gray;
 }
 
 const useStyles = makeStyles((c) => ({
   chip: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, paddingHorizontal: 14,
+    flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 38, paddingHorizontal: 14,
     borderRadius: radius.pill, backgroundColor: c.surface, maxWidth: 260,
   },
-  chipOn: { backgroundColor: c.tint },
+  // The capsule keeps its size; the thumb gets the height of the strip.
+  chipArea: { minHeight: TOUCH_FLOOR, justifyContent: 'center' },
+  chipOn: { backgroundColor: c.solid.tint },
+  finish: { minHeight: TOUCH, minWidth: TOUCH, justifyContent: 'center', alignItems: 'center' },
   onText: { color: '#FFFFFF' },
-  onTextDim: { color: 'rgba(255,255,255,0.8)' },
+  onTextDim: { color: '#FFFFFF' },
   tip: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, borderRadius: radius.md, marginTop: space.md },
   tableHead: { paddingStart: space.sm, paddingBottom: 6 },
+  plannedFigures: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   group: { paddingHorizontal: space.sm, paddingTop: space.sm, paddingBottom: 4 },
   note: {
     flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: TOUCH, padding: space.md, marginTop: space.md,
     borderRadius: radius.md, backgroundColor: c.surface2,
   },
   setRow: {
-    flexDirection: 'row', alignItems: 'center', paddingStart: space.sm, height: TOUCH_FLOOR, borderRadius: radius.sm,
+    flexDirection: 'row', alignItems: 'center', paddingStart: space.sm, minHeight: TOUCH_FLOOR, borderRadius: radius.sm,
   },
-  tickArea: { width: TOUCH_FLOOR, height: TOUCH_FLOOR, alignItems: 'center', justifyContent: 'center' },
+  tickArea: { width: TOUCH_FLOOR, minHeight: TOUCH_FLOOR, alignItems: 'center', justifyContent: 'center' },
   tick: { width: 40, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
-  rpe: { flex: 1, height: 36, borderRadius: radius.pill, backgroundColor: c.fill2, alignItems: 'center', justifyContent: 'center' },
+  rpe: { flex: 1, minHeight: TOUCH_FLOOR, borderRadius: radius.pill, backgroundColor: c.fill2, alignItems: 'center', justifyContent: 'center' },
   plates: { marginTop: space.md, padding: space.md, borderRadius: radius.md, backgroundColor: c.surface2 },
-  plate: { minWidth: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  plate: { minWidth: 40, minHeight: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   next: {
-    flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.md,
+    flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.md, minHeight: TOUCH_FLOOR,
     padding: space.lg, borderRadius: radius.lg, backgroundColor: c.surface,
   },
 }));

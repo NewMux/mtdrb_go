@@ -25,8 +25,9 @@ import { nextSession } from '@/features/programs';
 import { todaysRoster, type RosterEntry } from '@/features/queries';
 import { openOrStartWorkout } from '@/features/workflow';
 import type { AttendanceStatus } from '@/api/types';
-import { useT } from '@/i18n';
+import { useT, type TKey } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { Ring } from '@/ui/charts';
 import {
   Avatar, Button, Card, EmptyState, HStack, IconButton, IconTile, ListRow, Page, ProgressBar, Section,
@@ -35,11 +36,12 @@ import {
 import { Icon } from '@/ui/icon';
 import { InjuryFlags, PrepDetails, TagChips } from '@/ui/notes';
 import { ActionSheet } from '@/ui/sheet';
+import { inTab } from '@/ui/screen';
 import { SyncBadge } from '@/ui/sync-badge';
 import { clockTime, dateText, unitLabel } from '@/ui/format';
 import type { IconName } from '@/ui/icon';
 import { useLowBalance } from '@/ui/settings';
-import { makeStyles, radius, space, useTheme, type Hue } from '@/ui/theme';
+import { type Hue, makeStyles, radius, space, TOUCH, useTheme } from '@/ui/theme';
 
 const OUTCOMES: { status: Exclude<AttendanceStatus, 'scheduled'>; icon: IconName; hue: Hue }[] = [
   { status: 'completed', icon: 'checkCircle', hue: 'green' },
@@ -53,11 +55,14 @@ interface Entry extends RosterEntry {
   prep: SessionPrep;
 }
 
-export default function TodayScreen() {
+export default inTab(TodayScreen);
+
+function TodayScreen() {
   const { db, account, touch, syncNow, sync } = useApp();
   const router = useRouter();
   const s = useStyles();
   const { t, time, number } = useT();
+  const attempt = useAttempt();
   const [open, setOpen] = useState<string | null>(null);
   const [allTips, setAllTips] = useState(false);
   /** The client being marked attended with nothing left on their pack. */
@@ -76,14 +81,14 @@ export default function TodayScreen() {
 
   useFocusEffect(useCallback(() => { roster.reload(); tips.reload(); week.reload(); }, [roster.reload, tips.reload, week.reload]));
 
-  const mark = async (entry: Entry, status: AttendanceStatus, allowOverdraft = false) => {
+  const mark = (entry: Entry, status: AttendanceStatus, allowOverdraft = false) => attempt(async () => {
     if (!db) return;
-    tap(status === 'completed' ? 'success' : 'medium');
     await markAttendance(db, entry.attendeeId, status, { allowOverdraft });
+    tap(status === 'completed' ? 'success' : 'medium');
     setOpen(null);
     touch();
     void syncNow();
-  };
+  });
 
   /**
    * Journey A's hinge.
@@ -98,16 +103,20 @@ export default function TodayScreen() {
     setNoCredit(entry);
   };
 
-  const train = async (entry: Entry) => {
+  const train = (entry: Entry) => attempt(async () => {
     if (!db) return;
     const { id, created } = await openOrStartWorkout(db, entry.clientId, { sessionId: entry.sessionId });
     if (created) touch();
     router.push({ pathname: '/workout/[id]', params: { id, client: entry.clientId, name: entry.clientName } });
-  };
+  });
 
   const act = (n: Nudge) => {
     switch (n.kind) {
       case 'overdue': router.push({ pathname: '/business', params: { segment: 'invoices' } }); break;
+      case 'draft':
+        if (n.invoiceId) router.push({ pathname: '/invoice/[id]', params: { id: n.invoiceId } });
+        else router.push({ pathname: '/business', params: { segment: 'invoices' } });
+        break;
       case 'unmarked': router.push('/calendar'); break;
       case 'renew':
         if (n.clientId) router.push({ pathname: '/client/[id]', params: { id: n.clientId } });
@@ -134,7 +143,7 @@ export default function TodayScreen() {
         <>
           <SyncBadge />
           <IconButton icon="plus" label={t('titles.create')} onPress={() => router.push('/quick')} />
-          <Pressable accessibilityRole="button" accessibilityLabel={t('nav.settings')} onPress={() => { tap(); router.push('/settings'); }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('nav.settings')} onPress={() => { tap(); router.push('/settings'); }} style={s.me}>
             <Avatar name={account?.display_name ?? t('home.coach')} size={40} />
           </Pressable>
         </>
@@ -183,8 +192,8 @@ export default function TodayScreen() {
               : <T variant="subhead" tone="label2">{t('prep.nothing')}</T>}
             <Spacer size={space.md} />
             <HStack gap={space.sm}>
-              <Button label={t('home.startWorkout')} icon="play" variant="filled" style={{ flex: 1 }} full onPress={() => { void train(next); }} />
-              <Button label={t('prep.open')} icon="person" variant="gray"
+              <Button label={t('home.startWorkout')} icon="play" variant="filled" size="medium" style={{ flex: 1 }} full onPress={() => { void train(next); }} />
+              <IconButton icon="person" label={t('prep.open')} size={44} variant="gray"
                 onPress={() => router.push({ pathname: '/client/[id]', params: { id: next.clientId } })} />
             </HStack>
           </Card>
@@ -206,7 +215,7 @@ export default function TodayScreen() {
               leading={<IconTile icon={NUDGE_ICON[n.kind]} hue={NUDGE_HUE[n.kind]} />}
               title={n.title}
               subtitle={n.detail}
-              lines={2}
+              accessibilityHint={t(n.kind === 'draft' && !n.invoiceId ? 'home.opensInvoices' : HINT[n.kind])}
               onPress={() => act(n)}
             />
           ))}
@@ -233,20 +242,27 @@ export default function TodayScreen() {
                 <Card key={entry.attendeeId} padded={false}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={t('home.clientAt', { name: entry.clientName, time: clockTime(entry.startsAt) })}
+                    accessibilityLabel={[
+                      t('home.clientAt', { name: entry.clientName, time: clockTime(entry.startsAt) }),
+                      entry.plan ?? entry.sessionTypeName, t(`outcomes.${entry.status}`),
+                      entry.creditsRemaining < 0 ? t('home.owed', { count: -entry.creditsRemaining })
+                        : entry.creditsRemaining === 0 ? t('home.noneLeft') : t('counts.sessionsLeft', { count: entry.creditsRemaining }),
+                      entry.prep.injuries.length > 0 ? t('injuries.flagged') : null,
+                    ].filter(Boolean).join(t('common.listSeparator'))}
+                    accessibilityHint={t('home.markHint')}
                     accessibilityState={{ expanded }}
                     onPress={() => { tap('select'); setOpen(expanded ? null : entry.attendeeId); }}
                     style={({ pressed }) => [s.session, pressed && { opacity: 0.7 }]}
                   >
                     <View style={s.time}>
-                      <T variant="headline" tone={done ? 'label3' : 'label'}>{clockTime(entry.startsAt)}</T>
-                      <T variant="caption" tone="label3">{length(entry.startsAt, entry.endsAt)}</T>
+                      <T variant="headline" tone={done ? 'label2' : 'label'}>{clockTime(entry.startsAt)}</T>
+                      <T variant="caption" tone="label2">{length(entry.startsAt, entry.endsAt)}</T>
                     </View>
                     <View style={s.rail} />
                     <Avatar name={entry.clientName} size={42} />
                     <VStack gap={3} style={{ flex: 1 }}>
                       <T variant="headline" lines={1} tone={done ? 'label2' : 'label'}>{entry.clientName}</T>
-                      <T variant="footnote" tone="label2" lines={1}>
+                      <T variant="footnote" tone="label2" lines={2}>
                         {entry.plan ?? ([entry.sessionTypeName, entry.location].filter(Boolean).join(' · ') || t('common.session'))}
                       </T>
                       <HStack gap={6} wrap>
@@ -347,6 +363,7 @@ function SetupCard() {
   const { t } = useT();
   const router = useRouter();
   const { c } = useTheme();
+  const attempt = useAttempt();
   const list = useQuery((database) => setupChecklist(database), []);
   useFocusEffect(useCallback(() => { list.reload(); }, [list.reload]));
 
@@ -354,11 +371,11 @@ function SetupCard() {
   if (!data || data.dismissed) return null;
   const complete = data.done === data.total;
 
-  const dismiss = async () => {
+  const dismiss = () => attempt(async () => {
     if (!db) return;
     await dismissChecklist(db);
     touch();
-  };
+  });
   const open = (key: ChecklistKey) => {
     switch (key) {
       case 'client': router.push('/client/new'); break;
@@ -387,7 +404,7 @@ function SetupCard() {
             ? <Icon name="checkCircle" size={26} color={c.green} />
             : <IconTile icon={CHECKLIST_ICON[item.key]} hue="tint" />}
           title={t(`checklist.items.${item.key}.title`)}
-          titleTone={item.done ? 'label3' : 'label'}
+          titleTone={item.done ? 'label2' : 'label'}
           subtitle={item.done ? undefined : t(`checklist.items.${item.key}.hint`)}
           accessibilityLabel={item.done ? `${t(`checklist.items.${item.key}.title`)}, ${t('common.done')}` : undefined}
           onPress={item.done ? undefined : () => open(item.key)}
@@ -402,11 +419,16 @@ const TIP_LIMIT = 4;
 
 const NUDGE_ICON: Record<Nudge['kind'], IconName> = {
   renew: 'cart', overdue: 'invoice', inactive: 'message', unmarked: 'checkCircle', clearance: 'shield',
-  goal_reached: 'trophy', goal_behind: 'target',
+  goal_reached: 'trophy', goal_behind: 'target', draft: 'invoice',
+};
+/** Where pressing one goes, which its words do not say. */
+const HINT: Record<Nudge['kind'], TKey> = {
+  renew: 'home.opensClient', overdue: 'home.opensInvoices', inactive: 'home.opensClient', unmarked: 'home.opensCalendar',
+  clearance: 'home.opensClient', goal_reached: 'home.opensClient', goal_behind: 'home.opensClient', draft: 'home.opensInvoice',
 };
 const NUDGE_HUE: Record<Nudge['kind'], Hue> = {
   renew: 'orange', overdue: 'red', inactive: 'indigo', unmarked: 'green', clearance: 'pink',
-  goal_reached: 'green', goal_behind: 'orange',
+  goal_reached: 'green', goal_behind: 'orange', draft: 'orange',
 };
 
 /** "60m", narrow enough to sit under the start time. */
@@ -432,7 +454,7 @@ function Outcome({
 }: { label: string; icon: IconName; hue: Hue; active: boolean; onPress: () => void }) {
   const { c } = useTheme();
   const s = useStyles();
-  const color = (c as unknown as Record<string, string>)[hue]!;
+  const color = c.solid[hue];
   return (
     <Pressable
       accessibilityRole="button"
@@ -448,9 +470,11 @@ function Outcome({
 }
 
 const useStyles = makeStyles((c) => ({
+  me: { padding: (TOUCH - 40) / 2, margin: -(TOUCH - 40) / 2 },
   hero: { marginHorizontal: space.lg },
   session: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg },
-  time: { width: 52, alignItems: 'flex-start' },
+  // Wide enough for 08:30 at the largest text size.
+  time: { width: 60, alignItems: 'flex-start' },
   rail: { width: 3, alignSelf: 'stretch', borderRadius: 2, backgroundColor: c.tint, opacity: 0.8 },
   drawer: { paddingHorizontal: space.lg, paddingBottom: space.lg, gap: space.md },
   outcomes: { flexDirection: 'row', gap: space.sm },

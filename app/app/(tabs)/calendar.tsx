@@ -11,18 +11,20 @@
  */
 
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { busyDays, dayKey, sessionsBetween, type CalendarSession } from '@/features/scheduling';
-import { useT } from '@/i18n';
+import { useT, type TKey } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
 import {
   Avatar, Card, EmptyState, HStack, IconButton, Page, Section, Segmented, Spacer, T, Tag, tap, VStack,
 } from '@/ui/components';
+import { Icon } from '@/ui/icon';
+import { inTab } from '@/ui/screen';
 import { SyncBadge } from '@/ui/sync-badge';
 import { clockTime, dateText, timeRange } from '@/ui/format';
-import { makeStyles, radius, space, textEnd, useTheme, wash } from '@/ui/theme';
+import { makeStyles, MAX_TEXT_SCALE, radius, space, textEnd, TOUCH, useTheme, wash } from '@/ui/theme';
 
 const HOUR_HEIGHT = 64;
 const FIRST_HOUR = 6;
@@ -34,7 +36,9 @@ function startOfDay(d: Date) { return new Date(d.getFullYear(), d.getMonth(), d.
 function addDays(d: Date, n: number) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
 function startOfWeek(d: Date) { const s = startOfDay(d); return addDays(s, -((s.getDay() + 6) % 7)); }
 
-export default function CalendarScreen() {
+export default inTab(CalendarScreen);
+
+function CalendarScreen() {
   const router = useRouter();
   const { sync, syncNow } = useApp();
   const { t } = useT();
@@ -89,7 +93,7 @@ export default function CalendarScreen() {
               <Pressable
                 key={key}
                 accessibilityRole="button"
-                accessibilityLabel={dateText(d, { weekday: 'long', day: 'numeric', month: 'long' })}
+                accessibilityLabel={[dateText(d, { weekday: 'long', day: 'numeric', month: 'long' }), t('counts.sessions', { count })].join(t('common.listSeparator'))}
                 accessibilityState={{ selected: on }}
                 onPress={() => { tap('select'); setSelected(d); }}
                 style={s.day}
@@ -159,6 +163,7 @@ function DayTimeline({
 
   // Overlapping sessions sit side by side rather than on top of each other.
   const lanes = layoutLanes(sessions);
+  const { fontScale } = useWindowDimensions();
 
   return (
     <View style={{ height: hours.length * HOUR_HEIGHT + TIMELINE_PAD * 2, position: 'relative', paddingTop: TIMELINE_PAD }}>
@@ -170,7 +175,7 @@ function DayTimeline({
           onPress={() => { tap('select'); onBook(h); }}
           style={({ pressed }) => [s.hour, { top: TIMELINE_PAD + i * HOUR_HEIGHT }, pressed && { backgroundColor: c.fill2 }]}
         >
-          <T variant="caption" tone="label3" style={s.hourLabel}>{`${String(h).padStart(2, '0')}:00`}</T>
+          <T variant="caption" tone="label2" fit style={s.hourLabel}>{`${String(h).padStart(2, '0')}:00`}</T>
           <View style={s.hourLine} />
         </Pressable>
       ))}
@@ -180,18 +185,24 @@ function DayTimeline({
         const start = new Date(x.startsAt);
         const end = new Date(x.endsAt);
         const top = TIMELINE_PAD + Math.max(0, (start.getHours() - FIRST_HOUR + start.getMinutes() / 60) * HOUR_HEIGHT);
-        const height = Math.max(36, ((end.getTime() - start.getTime()) / 3600_000) * HOUR_HEIGHT - 3);
         const lane = lanes.get(x.id) ?? { index: 0, count: 1 };
-        const allDone = x.attendees.length > 0 && x.attendees.every((a) => a.status !== 'scheduled');
-        const colour = allDone ? c.green : x.colour || c.tint;
+        // A half hour is drawn tall enough to press, unless something booked
+        // straight after it in the same lane needs the room.
+        const room = Math.min(...sessions.filter((o) => new Date(o.startsAt) >= end && lanes.get(o.id)?.index === lane.index)
+          .map((o) => new Date(o.startsAt).getTime()), Infinity) - start.getTime();
+        const tall = (ms: number) => (ms / 3600_000) * HOUR_HEIGHT - 3;
+        const height = Math.max(tall(end.getTime() - start.getTime()), Math.min(TOUCH, Math.max(28, tall(room))));
+        const marked = x.attendees.length > 0 && x.attendees.every((a) => a.status !== 'scheduled');
+        const attended = x.attendees.some((a) => a.status === 'completed');
+        const colour = !marked ? x.colour || c.tint : attended ? c.green : c.gray;
         return (
           <Pressable
             key={x.id}
             accessibilityRole="button"
-            accessibilityLabel={t('calendar.sessionA11y', {
+            accessibilityLabel={[t('calendar.sessionA11y', {
               type: x.typeName, time: clockTime(x.startsAt),
               names: x.attendees.map((a) => a.name).join(t('common.listSeparator')) || t('calendar.nobody'),
-            })}
+            }), ...(marked ? new Set(x.attendees.map((a) => t(`outcomes.${a.status}` as TKey))) : [])].join(t('common.listSeparator'))}
             onPress={() => { tap(); onOpen(x.id); }}
             style={({ pressed }) => [s.block, {
               top, height,
@@ -201,10 +212,14 @@ function DayTimeline({
             }]}
           >
             <View style={[s.blockInner, { backgroundColor: wash(colour, c.scheme === 'dark' ? 0.28 : 0.16), borderStartColor: colour }]}>
-              <T variant="footnote" weight="700" lines={1}>
-                {x.attendees.map((a) => a.name.split(' ')[0]).join(t('common.listSeparator')) || x.typeName}
-              </T>
-              {height > 44 ? (
+              {/* The colour alone would say nothing to someone who cannot tell it from the others. */}
+              <HStack gap={4}>
+                {marked ? <Icon name={attended ? 'checkCircle' : 'closeCircle'} size={13} color={attended ? c.ink.green : c.ink.gray} /> : null}
+                <T variant="footnote" weight="700" lines={1} style={{ flex: 1 }}>
+                  {x.attendees.map((a) => a.name.split(' ')[0]).join(t('common.listSeparator')) || x.typeName}
+                </T>
+              </HStack>
+              {height > TOUCH * Math.min(MAX_TEXT_SCALE, fontScale) ? (
                 <T variant="caption" tone="label2" lines={1}>
                   {timeRange(clockTime(x.startsAt), clockTime(x.endsAt))} · {x.typeName}
                 </T>
@@ -280,9 +295,9 @@ function Agenda({ sessions, onOpen, onBook }: { sessions: CalendarSession[]; onO
                   onPress={() => { tap('select'); onOpen(x.id); }}
                   style={({ pressed }) => [s.agendaRow, i > 0 && s.agendaSep, pressed && { opacity: 0.6 }]}
                 >
-                  <VStack gap={0} style={{ width: 56 }}>
+                  <VStack gap={0} style={{ width: 60 }}>
                     <T variant="headline">{clockTime(x.startsAt)}</T>
-                    <T variant="caption" tone="label3">{clockTime(x.endsAt)}</T>
+                    <T variant="caption" tone="label2">{clockTime(x.endsAt)}</T>
                   </VStack>
                   <HStack gap={-8}>
                     {x.attendees.slice(0, 3).map((a) => <Avatar key={a.attendeeId} name={a.name} size={34} />)}
@@ -306,15 +321,15 @@ function Agenda({ sessions, onOpen, onBook }: { sessions: CalendarSession[]; onO
 const useStyles = makeStyles((c) => ({
   weekHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.md, gap: 4 },
   week: { flex: 1, flexDirection: 'row', justifyContent: 'space-between' },
-  day: { alignItems: 'center', gap: 4, flex: 1, paddingVertical: 4 },
+  day: { alignItems: 'center', gap: 4, flex: 1, minHeight: TOUCH, paddingVertical: 4 },
   dateBubble: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  dateOn: { backgroundColor: c.tint },
+  dateOn: { backgroundColor: c.solid.tint },
   dateOnText: { color: '#FFFFFF' },
   dateToday: { backgroundColor: wash(c.tint, 0.14) },
-  todayText: { color: c.tint },
+  todayText: { color: c.ink.tint },
   dots: { flexDirection: 'row', gap: 3, height: 5 },
-  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.label3 },
-  todayBtn: { height: 38, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: c.fill2, justifyContent: 'center' },
+  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.label2 },
+  todayBtn: { minHeight: TOUCH, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: c.fill2, justifyContent: 'center' },
   hour: { position: 'absolute', start: 0, end: 0, height: HOUR_HEIGHT, flexDirection: 'row' },
   hourLabel: { width: 52, textAlign: textEnd, paddingEnd: 8, marginTop: -7 },
   hourLine: { flex: 1, height: 0.5, backgroundColor: c.separator },

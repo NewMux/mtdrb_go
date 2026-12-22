@@ -10,6 +10,7 @@ import { listClients } from '@/features/queries';
 import { openOrStartWorkout } from '@/features/workflow';
 import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { Avatar, Body, EmptyState, ListRow, SearchField, Section, Tag } from '@/ui/components';
 import { space } from '@/ui/theme';
 
@@ -18,10 +19,11 @@ export default function PickClientScreen() {
   const { db, touch } = useApp();
   const router = useRouter();
   const { t } = useT();
+  const attempt = useAttempt();
   const [search, setSearch] = useState('');
   const clients = useQuery((database) => listClients(database, search), [search]);
 
-  const choose = async (id: string, name: string) => {
+  const choose = (id: string, name: string) => attempt(async () => {
     if (!db) return;
     if (next === 'workout') {
       const { id: workoutId, created } = await openOrStartWorkout(db, id);
@@ -30,7 +32,7 @@ export default function PickClientScreen() {
     } else {
       router.replace({ pathname: '/sell-package', params: { client: id, name } });
     }
-  };
+  });
 
   return (
     <>

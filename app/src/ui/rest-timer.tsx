@@ -14,7 +14,7 @@ import { ltr, useT } from '@/i18n';
 import { Glass } from './glass';
 import { Icon } from './icon';
 import { ProgressBar, T, tap } from './components';
-import { radius, space, useTheme } from './theme';
+import { radius, space, TOUCH_FLOOR, useTheme } from './theme';
 
 export function RestTimer({
   endsAt, total, onAdjust, onSkip,
@@ -50,7 +50,7 @@ export function RestTimer({
 
   return (
     <View pointerEvents="box-none" style={[styles.wrap, { bottom: insets.bottom + space.md }]}>
-      <Glass style={styles.capsule} intensity={80} tint={done ? c.green : undefined}>
+      <Glass style={styles.capsule} intensity={80} tint={done ? c.solid.green : undefined}>
         <View style={styles.row}>
           <Icon name="timer" size={20} color={done ? '#FFF' : c.tint} />
           <View style={{ flex: 1 }}>
@@ -65,8 +65,8 @@ export function RestTimer({
               <Chip label="+15" hint={t('restTimer.more')} onPress={() => onAdjust(15)} />
             </>
           ) : null}
-          <Pressable accessibilityRole="button" accessibilityLabel={done ? t('restTimer.dismiss') : t('restTimer.skip')} onPress={() => { tap(); onSkip(); }} hitSlop={8}
-            style={[styles.skip, { backgroundColor: done ? 'rgba(255,255,255,0.25)' : c.fill2 }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={done ? t('restTimer.dismiss') : t('restTimer.skip')} onPress={() => { tap(); onSkip(); }} 
+            style={({ pressed }) => [styles.skip, { opacity: pressed ? 0.6 : 1, backgroundColor: done ? 'rgba(255,255,255,0.25)' : c.fill2 }]}>
             <Icon name={done ? 'close' : 'chevronRight'} size={16} color={done ? '#FFF' : c.label} />
           </Pressable>
         </View>
@@ -88,10 +88,10 @@ function Chip({ label, hint, onPress }: { label: string; hint: string; onPress: 
 const styles = StyleSheet.create({
   wrap: { position: 'absolute', start: space.lg, end: space.lg, alignItems: 'center' },
   capsule: {
-    width: '100%', maxWidth: 520, borderRadius: radius.pill, paddingVertical: 10, paddingHorizontal: 18,
+    width: '100%', maxWidth: 520, borderRadius: radius.pill, paddingVertical: 6, paddingStart: 18, paddingEnd: 8,
     shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 20, shadowOffset: { width: 0, height: 8 },
   },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  chip: { height: 34, paddingHorizontal: 12, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  skip: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  chip: { minHeight: TOUCH_FLOOR, minWidth: TOUCH_FLOOR, borderRadius: TOUCH_FLOOR / 2, alignItems: 'center', justifyContent: 'center' },
+  skip: { width: TOUCH_FLOOR, height: TOUCH_FLOOR, borderRadius: TOUCH_FLOOR / 2, alignItems: 'center', justifyContent: 'center' },
 });

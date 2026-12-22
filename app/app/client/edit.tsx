@@ -21,6 +21,7 @@ import { birthInput, parseBirthDate } from '@/features/intake';
 import { clientDetail, emailInUse, type ClientDetail } from '@/features/queries';
 import { useT } from '@/i18n';
 import { useApp } from '@/state/app';
+import { useAction, useAttempt } from '@/state/notice';
 import { Banner, Body, Button, FieldRow, ListRow, Section, Segmented, Spacer, T } from '@/ui/components';
 import { moneyInput, parseMoney } from '@/ui/format';
 import { useIsOwner } from '@/ui/settings';
@@ -57,19 +58,21 @@ export default function EditClientScreen() {
 
   const [original, setOriginal] = useState<Form | null>(null);
   const [form, setForm] = useState<Form | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useAction();
+  const attempt = useAttempt();
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!db || !id) return;
-    void clientDetail(db, id).then((c) => {
+    void attempt(async () => {
+      const c = await clientDetail(db, id);
       if (!c) return;
       const f = formOf(c, currency);
       setOriginal(f);
       setForm(f);
     });
-  }, [db, id, currency]);
+  }, [db, id, currency, attempt]);
 
   if (!form || !original) return <Body><Spacer /></Body>;
 
@@ -94,7 +97,7 @@ export default function EditClientScreen() {
     return p;
   };
 
-  const save = async () => {
+  const save = () => run(async () => {
     if (!db || !valid) return;
     const patch = patchOf(form);
     setError(null);
@@ -102,26 +105,24 @@ export default function EditClientScreen() {
       setError(t('editClient.emailTaken'));
       return;
     }
-    setBusy(true);
     if (Object.keys(patch).length > 0) {
       await updateClient(db, id, patch);
       touch();
       void syncNow();
     }
-    setBusy(false);
     router.back();
-  };
+  });
 
   // Archiving and bringing back change the status alone: a half-typed field
   // elsewhere on the form must neither block it nor ride along with it.
-  const setArchived = async (archived: boolean) => {
+  const setArchived = (archived: boolean) => attempt(async () => {
     if (!db) return;
     setConfirmArchive(false);
     await setClientArchived(db, id, archived);
     touch();
     void syncNow();
     router.back();
-  };
+  });
 
   const statuses = (['active', 'paused', 'lead', 'archived'] as const).map((value) => ({ value, label: t(`editClient.statuses.${value}`) }));
   const overdrafts = (['default', 'allow', 'deny'] as const).map((value) => ({ value, label: t(`editClient.overdraftOptions.${value}`) }));

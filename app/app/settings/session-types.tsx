@@ -7,6 +7,7 @@ import { useRouter } from 'expo-router';
 import { allSessionTypes, archiveSessionType, type SessionTypeRow } from '@/features/settings';
 import { useT } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { Banner, Body, Button, ListRow, Section } from '@/ui/components';
 import { space, useTheme } from '@/ui/theme';
 
@@ -15,6 +16,7 @@ export default function SessionTypesScreen() {
   const { t, number } = useT();
   const router = useRouter();
   const types = useQuery((d) => allSessionTypes(d), []).data ?? [];
+  const attempt = useAttempt();
   const [error, setError] = useState<string | null>(null);
 
   const line = (type: SessionTypeRow) => [
@@ -23,12 +25,12 @@ export default function SessionTypesScreen() {
     type.creditCost === 0 ? t('sessionTypes.free') : `${t('sessionTypes.creditCost')}: ${number(type.creditCost)}`,
   ].join(' · ');
 
-  const restore = async (type: SessionTypeRow) => {
+  const restore = (type: SessionTypeRow) => attempt(async () => {
     if (!db) return;
     setError(await archiveSessionType(db, type.id, false) === 'name_taken' ? t('sessionTypes.exists') : null);
     touch();
     void syncNow();
-  };
+  });
 
   const inUse = types.filter((x) => !x.archived);
   const archived = types.filter((x) => x.archived);

@@ -141,8 +141,8 @@ export function LineChart({
       </View>
       {data.length > 1 ? (
         <HStack justify="space-between" style={{ marginTop: 4 }}>
-          <T variant="caption2" tone="label3">{data[0]!.label}</T>
-          <T variant="caption2" tone="label3">{data[data.length - 1]!.label}</T>
+          <T variant="caption2" tone="label2">{data[0]!.label}</T>
+          <T variant="caption2" tone="label2">{data[data.length - 1]!.label}</T>
         </HStack>
       ) : null}
     </View>
@@ -228,7 +228,7 @@ export function BarChart({
         </Svg>
         <HStack gap={gap} style={{ marginTop: 4 }}>
           {data.map((d, i) => (
-            <T key={i} variant="caption2" tone={i === shown ? 'label' : 'label3'} align="center" style={{ width: barW }} lines={1}>
+            <T key={i} variant="caption2" tone={i === shown ? 'label' : 'label2'} align="center" style={{ width: barW }} lines={1}>
               {d.label}
             </T>
           ))}

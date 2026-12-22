@@ -13,7 +13,7 @@
  */
 
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -24,7 +24,9 @@ import { UnsentWorkError } from '@/db/owner';
 import { MIN_PASSWORD, passwordStrength } from '@/features/onboarding';
 import { useT, type I18n } from '@/i18n';
 import { defaultCurrency } from '@/lib/locale';
+import { openOutside } from '@/lib/send-message';
 import { useApp } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { Banner, Button, Field, IconTile, ProgressBar, Spacer, T, VStack } from '@/ui/components';
 import { ActionSheet } from '@/ui/sheet';
 import { space, useTheme, type Hue } from '@/ui/theme';
@@ -41,6 +43,7 @@ const STRENGTH_VALUE: Record<ReturnType<typeof passwordStrength>, number> = {
 export default function SignUpScreen() {
   const { api, signUp } = useApp();
   const i18n = useT();
+  const attempt = useAttempt();
   const { t } = i18n;
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -163,12 +166,12 @@ export default function SignUpScreen() {
               onPress={() => { void create(false); }}
             />
             <Button label={t('common.back')} variant="plain" full onPress={() => { setError(null); setStage('account'); }} />
-            <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL(api.url('/legal/terms')); }} style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Pressable accessibilityRole="link" onPress={() => { void attempt(() => openOutside(api.url('/legal/terms'))); }} style={{ minHeight: 44, justifyContent: 'center' }}>
               <T variant="footnote" tone="label2" align="center">
                 {t('legal.agree')} <T variant="footnote" tone="tint">{t('legal.terms')}</T>
               </T>
             </Pressable>
-            <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL(api.url('/legal/privacy')); }} style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Pressable accessibilityRole="link" onPress={() => { void attempt(() => openOutside(api.url('/legal/privacy'))); }} style={{ minHeight: 44, justifyContent: 'center' }}>
               <T variant="footnote" tone="tint" align="center">{t('legal.privacy')}</T>
             </Pressable>
           </VStack>

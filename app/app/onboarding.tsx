@@ -37,6 +37,7 @@ import { cleanHours, normaliseTime, weekOrder, type Interval } from '@/features/
 import { useT, type TKey } from '@/i18n';
 import { currencyForCountry, deviceCountry, deviceTimeZone } from '@/lib/locale';
 import { DEMO, useApp } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import {
   Banner, Button, Card, Field, FieldRow, HStack, IconTile, ListRow, ProgressBar, Section, Segmented,
   Spacer, T, ToggleRow, VStack,
@@ -116,6 +117,7 @@ export default function OnboardingScreen() {
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
 
+  const attempt = useAttempt();
   const [step, setStep] = useState<SetupStep | null>(null);
   const [draft, setDraftState] = useState<Draft | null>(null);
   const [locked, setLocked] = useState(false);
@@ -128,7 +130,7 @@ export default function OnboardingScreen() {
   useEffect(() => {
     if (!db) return;
     let cancelled = false;
-    (async () => {
+    void attempt(async () => {
       const saved = await loadDraft<Draft>(db);
       const local = await practiceSettings(db);
       const banks = (await paymentMethods(db)).filter((m) => m.kind === 'bank_transfer');
@@ -180,7 +182,7 @@ export default function OnboardingScreen() {
         } : {}),
       });
       setStep(await savedStep(db));
-    })();
+    });
     return () => { cancelled = true; };
     // Once, on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -189,7 +191,7 @@ export default function OnboardingScreen() {
   const set = (patch: Partial<Draft>) => {
     setDraftState((d) => {
       const next = { ...(d as Draft), ...patch };
-      if (db) void saveDraft(db, next);
+      if (db) void attempt(() => saveDraft(db, next));
       return next;
     });
   };
@@ -200,7 +202,7 @@ export default function OnboardingScreen() {
   const goTo = async (next: SetupStep) => {
     setError(null);
     setStep(next);
-    if (db) await saveStep(db, next);
+    if (db) await attempt(() => saveStep(db, next));
   };
   const advance = () => goTo(SETUP_STEPS[Math.min(index + 1, total - 1)]!);
   const back = () => goTo(SETUP_STEPS[Math.max(index - 1, 0)]!);

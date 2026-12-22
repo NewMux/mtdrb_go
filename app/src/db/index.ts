@@ -9,7 +9,7 @@
 import { Platform } from 'react-native';
 import * as SQLite from 'expo-sqlite';
 import { migrate } from './migrate';
-import type { Database, Row } from './types';
+import { guarded, type Database, type Row } from './types';
 
 export type { Database, Row } from './types';
 export { getMeta, setMeta } from './types';
@@ -62,7 +62,7 @@ export async function openDatabase(): Promise<Database> {
     // still dropped from a build where the flag is not set.
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { openInPageDatabase } = require('@/demo/sqljs') as typeof import('@/demo/sqljs');
-    instance = await openInPageDatabase();
+    instance = guarded(await openInPageDatabase());
     return instance;
   }
 
@@ -72,7 +72,7 @@ export async function openDatabase(): Promise<Database> {
   await db.execAsync('PRAGMA journal_mode = WAL');
   await db.execAsync('PRAGMA foreign_keys = OFF');
 
-  const wrapped = new SQLiteDatabase(db);
+  const wrapped = guarded(new SQLiteDatabase(db));
   await migrate(wrapped);
   instance = wrapped;
   return instance;

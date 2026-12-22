@@ -22,13 +22,15 @@ import { useProgram } from '@/features/use-program';
 import { useT } from '@/i18n';
 import { shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
+import { useAction, useAttempt } from '@/state/notice';
 import {
   Avatar, Banner, Body, Button, Card, EmptyState, HStack, IconButton, IconTile, ListRow, Section,
   Spacer, Stepper, T, Tag, tap, VStack,
 } from '@/ui/components';
 import { ActionSheet } from '@/ui/sheet';
 import { by, dateText, repRange, rest as formatRest } from '@/ui/format';
-import { inputStart, makeStyles, space, type as typography, useTheme } from '@/ui/theme';
+import { HeaderSide } from '@/ui/header';
+import { type as typography, inputStart, makeStyles, MAX_TEXT_SCALE, space, TOUCH, useTheme } from '@/ui/theme';
 import { newId } from '@/lib/id';
 import { parseDay } from '@/lib/day';
 
@@ -52,6 +54,7 @@ function Builder({ id, fresh }: { id: string; fresh: boolean }) {
   const { t } = useT();
   const { doc, loading, update, flush } = useProgram(id);
   const clients = useQuery((d) => programClients(d, id), [id]);
+  const attempt = useAttempt();
   const [menu, setMenu] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
 
@@ -69,7 +72,12 @@ function Builder({ id, fresh }: { id: string; fresh: boolean }) {
     setBlock(blockId, (b) => ({ ...b, days: [...b.days, day] }));
     tap();
     // Saved before opening, so the day editor finds it.
-    setTimeout(() => { void flush().then(() => router.push({ pathname: '/program/day', params: { program: id, day: day.id } })); }, 0);
+    setTimeout(() => {
+      void attempt(async () => {
+        await flush();
+        router.push({ pathname: '/program/day', params: { program: id, day: day.id } });
+      });
+    }, 0);
   };
 
   const addBlock = () => {
@@ -81,21 +89,21 @@ function Builder({ id, fresh }: { id: string; fresh: boolean }) {
 
   const removeBlock = (blockId: string) => update((d) => ({ ...d, blocks: d.blocks.filter((b) => b.id !== blockId) }));
 
-  const duplicate = async () => {
+  const duplicate = () => attempt(async () => {
     if (!db) return;
     await flush();
     const copy = await duplicateProgram(db, id);
     touch();
     if (copy) router.replace({ pathname: '/program/[id]', params: { id: copy } });
-  };
+  });
 
-  const archive = async () => {
+  const archive = () => attempt(async () => {
     if (!db) return;
     await flush();
     await archiveProgram(db, id);
     touch();
     router.back();
-  };
+  });
 
   const weeks = totalWeeks(doc);
   const dayCount = doc.blocks.reduce((n, b) => n + b.days.length, 0);
@@ -104,28 +112,30 @@ function Builder({ id, fresh }: { id: string; fresh: boolean }) {
     <>
       <Stack.Screen options={{
         title: '',
-        headerRight: () => <IconButton icon="more" label={t('nav.more')} size={34} variant="gray" onPress={() => setMenu(true)} />,
+        headerRight: () => <HeaderSide><IconButton icon="more" label={t('nav.more')} size={34} variant="gray" onPress={() => setMenu(true)} /></HeaderSide>,
       }} />
       <Body keyboard>
         <View style={{ paddingHorizontal: space.xl }}>
           <TextInput
+            maxFontSizeMultiplier={MAX_TEXT_SCALE}
             accessibilityLabel={t('programs.name')}
             value={doc.name}
             onChangeText={(name) => update((d) => ({ ...d, name }))}
             placeholder={t('programs.name')}
-            placeholderTextColor={c.label3}
+            placeholderTextColor={c.label2}
             autoFocus={fresh}
             selectTextOnFocus={fresh}
-            style={[typography.title1, { textAlign: inputStart }, { color: c.label, padding: 0 }]}
+            style={[typography.title1, { textAlign: inputStart }, { color: c.label, minHeight: TOUCH, padding: 0 }]}
           />
           <TextInput
+            maxFontSizeMultiplier={MAX_TEXT_SCALE}
             accessibilityLabel={t('programs.description')}
             value={doc.description}
             onChangeText={(description) => update((d) => ({ ...d, description }))}
             placeholder={t('programs.descriptionHint')}
-            placeholderTextColor={c.label3}
+            placeholderTextColor={c.label2}
             multiline
-            style={[typography.subhead, { textAlign: inputStart }, { color: c.label2, padding: 0, marginTop: 6 }]}
+            style={[typography.subhead, { textAlign: inputStart }, { color: c.label2, minHeight: TOUCH, padding: 0, marginTop: 2 }]}
           />
           <HStack gap={6} style={{ marginTop: space.md }}>
             <Tag label={t('counts.weeks', { count: weeks })} hue="tint" icon="hourglass" />
@@ -145,10 +155,11 @@ function Builder({ id, fresh }: { id: string; fresh: boolean }) {
             <Card padded={false}>
               <View style={s.blockHead}>
                 <TextInput
+                  maxFontSizeMultiplier={MAX_TEXT_SCALE}
                   accessibilityLabel={t('programs.blockName')}
                   value={block.name}
                   onChangeText={(name) => setBlock(block.id, (b) => ({ ...b, name }))}
-                  style={[typography.headline, { textAlign: inputStart }, { color: c.label, flex: 1, padding: 0 }]}
+                  style={[typography.headline, { textAlign: inputStart }, { color: c.label, flex: 1, minHeight: TOUCH, padding: 0 }]}
                 />
               </View>
               <View style={{ paddingHorizontal: space.lg, paddingBottom: space.md }}>
@@ -223,18 +234,16 @@ function TemplatePreview({ template }: { template: ProgramTemplate }) {
   const router = useRouter();
   const { db, touch } = useApp();
   const { t } = useT();
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useAction();
   const [skipped, setSkipped] = useState<string[]>([]);
 
-  const use = async () => {
+  const use = () => run(async () => {
     if (!db) return;
-    setBusy(true);
     const result = await copyTemplate(db, template);
     touch();
-    setBusy(false);
     if (result.skipped.length) setSkipped(result.skipped);
     router.replace({ pathname: '/program/[id]', params: { id: result.id } });
-  };
+  });
 
   const exercises = template.days.reduce((n, d) => n + d.exercises.length, 0);
 

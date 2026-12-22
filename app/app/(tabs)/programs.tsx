@@ -15,29 +15,34 @@ import { emptyProgram, listPrograms, saveProgram } from '@/features/programs';
 import { useT } from '@/i18n';
 import { shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
+import { useAction } from '@/state/notice';
 import {
   Card, EmptyState, HStack, IconButton, IconTile, ListRow, Page, Section, Segmented, Spacer, T, Tag, tap, VStack,
 } from '@/ui/components';
 import { Icon } from '@/ui/icon';
+import { inTab } from '@/ui/screen';
 import { SyncBadge } from '@/ui/sync-badge';
 import { makeStyles, radius, space, useTheme, wash } from '@/ui/theme';
 
-export default function ProgramsScreen() {
+export default inTab(ProgramsScreen);
+
+function ProgramsScreen() {
   const router = useRouter();
   const { db, touch } = useApp();
   const { t } = useT();
+  const { run } = useAction();
   const [tab, setTab] = useState<'mine' | 'templates'>('mine');
 
   const programs = useQuery((database) => listPrograms(database), []);
   useFocusEffect(useCallback(() => { programs.reload(); }, [programs.reload]));
 
-  const create = async () => {
+  const create = () => run(async () => {
     if (!db) return;
     const doc = emptyProgram();
     await saveProgram(db, doc);
     touch();
     router.push({ pathname: '/program/[id]', params: { id: doc.id, fresh: '1' } });
-  };
+  });
 
   const mine = programs.data ?? [];
 

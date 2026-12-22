@@ -163,6 +163,16 @@ export function inFilter(inv: InvoiceRow, filter: InvoiceFilter, today: string):
   }
 }
 
+/**
+ * A sale that was drafted and never issued, because the connection dropped or
+ * the app was closed between the two. It has no number and nothing is owed, so
+ * none of the filters above but "all" holds it; the screens show it on its own
+ * until the trainer finishes it or discards it.
+ */
+export function isUnfinished(inv: Pick<InvoiceRow, 'status'>): boolean {
+  return inv.status === 'draft';
+}
+
 export interface InvoicePayment {
   id: string;
   amountMinor: number;

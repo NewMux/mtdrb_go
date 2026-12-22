@@ -23,6 +23,7 @@ import { useT } from '@/i18n';
 import { shipped } from '@/i18n/library';
 import { rosterOverview } from '@/features/queries';
 import { useApp, useQuery } from '@/state/app';
+import { useAction } from '@/state/notice';
 import { Avatar, Banner, Body, Button, EmptyState, ListRow, Section, Segmented, T, tap } from '@/ui/components';
 import { space } from '@/ui/theme';
 
@@ -41,7 +42,7 @@ export default function AssignScreen() {
   const [templateKey, setTemplateKey] = useState<string | null>(null);
   const [clientId, setClientId] = useState(params.client ?? null);
   const [start, setStart] = useState<'today' | 'monday'>('today');
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useAction();
 
   const programs = useQuery((d) => listPrograms(d), []);
   const clients = useQuery((d) => rosterOverview(d), []);
@@ -58,9 +59,8 @@ export default function AssignScreen() {
   const program = (programs.data ?? []).find((p) => p.id === programId);
   const client = (clients.data ?? []).find((c) => c.id === clientId);
 
-  const assign = async () => {
+  const assign = () => run(async () => {
     if (!db || (!programId && !template) || !clientId) return;
-    setBusy(true);
     // A suggested template becomes one of the trainer's programmes only now,
     // when it is the one being assigned.
     const id = template ? (await copyTemplate(db, template)).id : programId!;
@@ -68,9 +68,8 @@ export default function AssignScreen() {
     tap('success');
     touch();
     void syncNow();
-    setBusy(false);
     router.back();
-  };
+  });
 
   return (
     <>

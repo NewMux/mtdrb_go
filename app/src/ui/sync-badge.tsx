@@ -38,9 +38,9 @@ export function SyncBadge() {
       accessibilityRole="button"
       accessibilityLabel={t('sync.status', { label })}
       onPress={() => { tap(); router.push('/sync'); }}
-      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1, padding: 2, margin: -2 })}
     >
-      <Glass interactive style={{ height: 40, minWidth: 40, borderRadius: 20, paddingHorizontal: compact ? 0 : 12, alignItems: 'center', justifyContent: 'center' }}>
+      <Glass interactive style={{ minHeight: 40, minWidth: 40, borderRadius: 20, paddingHorizontal: compact ? 0 : 12, alignItems: 'center', justifyContent: 'center' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Icon name={icon} size={16} color={color} />
           {compact ? null : <T variant="footnote" weight="600">{label}</T>}

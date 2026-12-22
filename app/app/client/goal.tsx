@@ -20,6 +20,7 @@ import {
 } from '@/features/goals';
 import { useT, type TKey } from '@/i18n';
 import { useApp, useQuery } from '@/state/app';
+import { useAction } from '@/state/notice';
 import { Banner, Body, Button, HStack, IconTile, Section, Spacer, T, VStack } from '@/ui/components';
 import { GoalFields, KindGrid } from '@/ui/goals';
 import { space } from '@/ui/theme';
@@ -34,7 +35,7 @@ export default function GoalScreen() {
   const [form, setForm] = useState<GoalForm | null>(params.kind ? emptyForm(params.kind) : null);
   const [choosing, setChoosing] = useState(!params.goal && !params.kind);
   const [error, setError] = useState<FormError | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useAction();
 
   // An existing goal opens with its own numbers, once it has loaded.
   useEffect(() => {
@@ -50,20 +51,18 @@ export default function GoalScreen() {
     setError(null);
   };
 
-  const save = async () => {
+  const save = () => run(async () => {
     if (!db || !form) return;
     const result = draftFromForm(form, params.client, prefs.units, t, params.goal);
     if ('error' in result) { setError(result.error); return; }
     const draft = result.draft;
     // A latest result left as it was keeps the day it was recorded.
     if (existing.data && draft.currentValue === existing.data.currentValue) draft.currentOn = existing.data.currentOn;
-    setBusy(true);
     await saveGoal(db, draft);
     touch();
     void syncNow();
-    setBusy(false);
     router.back();
-  };
+  });
 
   const title = params.goal ? t('goals.editGoal') : t('goals.newGoal');
 

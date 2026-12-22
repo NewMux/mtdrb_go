@@ -17,10 +17,12 @@ import { useProgram } from '@/features/use-program';
 import { useT } from '@/i18n';
 import { shipped } from '@/i18n/library';
 import { useApp } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { Body, Button, Card, emptyDirection, EmptyState, HStack, IconButton, Section, Spacer, T, Tag, VStack } from '@/ui/components';
 import { ActionSheet } from '@/ui/sheet';
 import { latinDigits, load as formatLoad, normaliseNumber, parseLoad, unitLabel } from '@/ui/format';
-import { inputStart, makeStyles, radius, space, type as typography, useTheme } from '@/ui/theme';
+import { HeaderSide } from '@/ui/header';
+import { type as typography, inputStart, makeStyles, MAX_TEXT_SCALE, radius, space, TOUCH, useTheme } from '@/ui/theme';
 
 export default function DayScreen() {
   const { program, day: dayId } = useLocalSearchParams<{ program: string; day: string }>();
@@ -29,6 +31,7 @@ export default function DayScreen() {
   const { c } = useTheme();
   const { t } = useT();
   const { doc, loading, update, flush } = useProgram(program);
+  const attempt = useAttempt();
   const [menuFor, setMenuFor] = useState<Prescription | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -69,7 +72,7 @@ export default function DayScreen() {
 
   const deleteDay = () => {
     update((p) => ({ ...p, blocks: p.blocks.map((b) => ({ ...b, days: b.days.filter((d) => d.id !== dayId) })) }));
-    setTimeout(() => { void flush().then(() => router.back()); }, 0);
+    setTimeout(() => { void attempt(async () => { await flush(); router.back(); }); }, 0);
   };
 
   const labels = supersetLabels(day.prescriptions);
@@ -78,15 +81,16 @@ export default function DayScreen() {
     <>
       <Stack.Screen options={{
         title: day.name,
-        headerRight: () => <IconButton icon="trash" label={t('dayEditor.delete')} size={34} variant="gray" onPress={() => setConfirmDelete(true)} />,
+        headerRight: () => <HeaderSide><IconButton icon="trash" label={t('dayEditor.delete')} size={34} variant="gray" onPress={() => setConfirmDelete(true)} /></HeaderSide>,
       }} />
       <Body keyboard>
         <View style={{ paddingHorizontal: space.xl }}>
           <TextInput
+            maxFontSizeMultiplier={MAX_TEXT_SCALE}
             accessibilityLabel={t('dayEditor.name')}
             value={day.name}
             onChangeText={(name) => setDay((d) => ({ ...d, name }))}
-            style={[typography.title1, { textAlign: inputStart }, { color: c.label, padding: 0 }]}
+            style={[typography.title1, { textAlign: inputStart }, { color: c.label, minHeight: TOUCH, padding: 0 }]}
           />
           <T variant="subhead" tone="label2" style={{ marginTop: 4 }}>{doc.name}</T>
         </View>
@@ -169,7 +173,7 @@ function RxCard({
       <HStack gap={space.sm}>
         {label ? <Tag label={label} hue="purple" solid /> : null}
         <T variant="headline" lines={1} style={{ flex: 1 }}>{shipped(rx.exercise_name ?? '') || t('floor.exercise')}</T>
-        <IconButton icon="more" label={t('dayEditor.options')} variant="gray" size={30} onPress={onMenu} />
+        <IconButton icon="more" label={`${t('dayEditor.options')}: ${shipped(rx.exercise_name ?? '')}`} variant="gray" size={30} onPress={onMenu} />
       </HStack>
       <View style={s.grid}>
         <Mini label={t('dayEditor.sets')} value={String(rx.target_sets)} onChange={(text) => {
@@ -219,13 +223,14 @@ function Mini({
     <View style={s.mini}>
       <T variant="caption2" tone="label2" weight="600" align="center">{label.toUpperCase()}</T>
       <TextInput
+        maxFontSizeMultiplier={MAX_TEXT_SCALE}
         accessibilityLabel={label}
         value={text ?? value}
         onFocus={() => setText(value)}
         onBlur={() => setText(null)}
         onChangeText={(t) => { setText(t); onChange(t); }}
         placeholder={placeholder}
-        placeholderTextColor={c.label3}
+        placeholderTextColor={c.label2}
         keyboardType={keyboard}
         selectTextOnFocus
         style={[typography.headline, s.miniInput, { color: c.label }]}
@@ -239,13 +244,14 @@ function NoteField({ value, onChange }: { value: string; onChange: (t: string) =
   const { t } = useT();
   return (
     <TextInput
+      maxFontSizeMultiplier={MAX_TEXT_SCALE}
       accessibilityLabel={t('dayEditor.note')}
       value={value}
       onChangeText={onChange}
       placeholder={t('dayEditor.notePlaceholder')}
       {...emptyDirection(value)}
-      placeholderTextColor={c.label3}
-      style={[typography.subhead, { textAlign: inputStart }, { color: c.label2, marginTop: space.md, padding: 0 }]}
+      placeholderTextColor={c.label2}
+      style={[typography.subhead, { textAlign: inputStart }, { color: c.label2, marginTop: space.sm, minHeight: TOUCH, padding: 0 }]}
     />
   );
 }
@@ -253,5 +259,5 @@ function NoteField({ value, onChange }: { value: string; onChange: (t: string) =
 const useStyles = makeStyles((c) => ({
   grid: { flexDirection: 'row', gap: 6, marginTop: space.md },
   mini: { flex: 1, backgroundColor: c.surface2, borderRadius: radius.sm, paddingTop: 6, paddingBottom: 2 },
-  miniInput: { textAlign: 'center', height: 34, padding: 0, fontVariant: ['tabular-nums'] },
+  miniInput: { textAlign: 'center', minHeight: TOUCH, minWidth: 0, padding: 0, fontVariant: ['tabular-nums'] },
 }));

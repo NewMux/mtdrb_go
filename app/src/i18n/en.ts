@@ -402,12 +402,15 @@ export const en = {
   },
 
   errors: {
+    cannotOpen: 'Nothing on this device could open that.',
     offline: 'No connection. This needs the server; try again when you have signal.',
     rateLimited: 'Too many attempts. Wait a few minutes and try again.',
     currencyLocked: 'The currency is fixed once money has been recorded in it.',
     wrongPassword: 'That is not your current password.',
     emailTaken: 'That email address already has an account.',
     storage: 'Local storage is not open yet. Try again in a moment.',
+    device: 'This device could not save or read that. Check it has free space, then try again.',
+    read: 'Some of this screen could not be read from the device.',
     waiverIncomplete: 'A waiver needs a title and its text.',
     signatureName: 'A signature needs the client’s name.',
     refusals: {
@@ -978,6 +981,7 @@ export const en = {
     crashTitle: 'Something went wrong on this screen.',
     crashBody: 'Your work is saved on this device.',
     crashRetry: 'Try again',
+    crashLeave: 'Leave this screen',
     otherTabTitle: 'CoachPulse is open in another tab',
     otherTabBody: 'A browser lets one tab at a time hold the practice’s local copy. Close the other tab, then reload this one.',
     storageTitle: 'Can’t open storage',
@@ -1611,7 +1615,10 @@ export const en = {
     setNumber: 'Set {number}',
     setNote: 'Note on this set',
     setNotePlaceholder: 'Left knee drifted in on the last rep',
-    editSetA11y: 'Edit {set}: {load}, {reps} reps',
+    setA11y: { one: '{set}, {load}, {count} rep', other: '{set}, {load}, {count} reps' },
+    setIsDone: 'done',
+    setNotDone: 'not done yet',
+    editSetHint: 'Opens the set to edit it',
     setDoneA11y: '{set} done',
     saveSet: 'Save Set',
     deleteSet: 'Delete Set',
@@ -1668,6 +1675,8 @@ export const en = {
 
   invoices: {
     title: 'Invoice',
+    unfinished: { one: 'Unfinished Sale', other: 'Unfinished Sales' },
+    unfinishedNote: 'Drafted but never issued: no number, no sessions added, nothing owed. Open one to issue it or delete it.',
     filters: { open: 'Open', overdue: 'Overdue', paid: 'Paid', void: 'Void', all: 'All' },
     status: { draft: 'Draft', issued: 'Awaiting', partially_paid: 'Part paid', settled: 'Paid', void: 'Void', overdue: 'Overdue' },
     none: 'No invoices yet',
@@ -1986,6 +1995,11 @@ export const en = {
 
   /* The Today tab. */
   home: {
+    markHint: 'Opens the ways to mark it',
+    opensClient: 'Opens the client',
+    opensInvoices: 'Opens your invoices',
+    opensInvoice: 'Opens the unfinished sale',
+    opensCalendar: 'Opens the calendar',
     clearDay: 'A clear day, {name}',
     allMarked: 'All sessions marked',
     toGo: { one: '{count} to go', other: '{count} to go' },
@@ -2410,7 +2424,8 @@ export const en = {
     set: 'Set',
     reps: 'Reps',
     load: 'Load',
-    logPlanned: 'Log planned set {number}',
+    logPlanned: 'Log planned set {number}: {load}, {reps} reps',
+    setsDone: '{done} of {target} sets done',
     logSet: 'Log Set {number}',
     plates: 'Plates',
     warmups: 'Warm-ups',
@@ -2436,6 +2451,10 @@ export const en = {
 
   /* What Today suggests doing. */
   nudges: {
+    draft: 'Finish the sale to {name}',
+    draftBody: '{amount} was drafted but never issued. Issue it or discard it.',
+    drafts: { one: '{count} sale to finish', other: '{count} sales to finish' },
+    draftsBody: 'Drafted but never issued. Issue or discard each one.',
     unmarked: { one: '{count} session to mark', other: '{count} sessions to mark' },
     unmarkedBody: 'Finished but not marked — the credit and the revenue are waiting on you.',
     overdue: { one: '{count} overdue invoice', other: '{count} overdue invoices' },

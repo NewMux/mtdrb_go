@@ -39,10 +39,16 @@ const ALLOWED: Record<string, RegExp> = {
   'src/features/devices.ts': /^(Android|Windows|Linux|Edge|Opera|Firefox|Chrome|Safari)$/,
   // Headers, and errors for the log: describeError() says them on screen.
   'src/api/client.ts': /^(ApiError|NetworkError|network request failed|request failed with .*|text\/csv, application\/json|Content-Type|Idempotency-Key|Authorization|Bearer .*)$/,
+  'src/api/describe.ts': /^Error$/,
+  // For the log, beside the sentence the trainer is shown.
+  'src/state/notice.tsx': /^(failed:|could not read:)$/,
+  'src/ui/screen.tsx': /^a screen crashed:$/,
   'src/features/media.ts': /^ImageError$/,
+  'app/_layout.tsx': /^failed:$/,
+  'src/lib/attempt.ts': /^AbortError$/,
   'src/lib/direction.ts': /^layout direction changed$/,
   'src/lib/photo-files.web.ts': /^the photo could not be read$/,
-  'src/state/app.tsx': /^useApp must be used/,
+  'src/state/app.tsx': /^(useApp must be used.*|failed:)/,
   'src/sync/engine.ts': /^the server refused this operation$/,
   'src/lib/send-message.ts': /^sms:/,
   'src/ui/theme.ts': /(sans-serif|monospace|Menlo)/,

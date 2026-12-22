@@ -23,6 +23,7 @@ import { useApp, useQuery } from '@/state/app';
 import {
   Avatar, Card, ChipBar, EmptyState, IconButton, ListRow, Page, SearchField, Section, Spacer, T, Tag,
 } from '@/ui/components';
+import { inTab } from '@/ui/screen';
 import { SyncBadge } from '@/ui/sync-badge';
 import { shortDate } from '@/ui/format';
 import { useLowBalance } from '@/ui/settings';
@@ -32,7 +33,9 @@ type Filter = 'all' | 'low' | 'quiet' | 'noplan' | 'archived';
 
 const QUIET_DAYS = 14;
 
-export default function ClientsScreen() {
+export default inTab(ClientsScreen);
+
+function ClientsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ filter?: Filter }>();
   const { sync } = useApp();

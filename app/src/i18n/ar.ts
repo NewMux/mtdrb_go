@@ -508,12 +508,15 @@ export const ar: Widen<EnglishMessages> = {
   },
 
   errors: {
+    cannotOpen: 'لم يتمكن أي تطبيق على هذا الجهاز من فتح ذلك.',
     offline: 'لا يوجد اتصال. هذا يحتاج إلى الخادم؛ حاول مجددًا عند توفّر الإشارة.',
     rateLimited: 'محاولات كثيرة. انتظر بضع دقائق ثم حاول مجددًا.',
     currencyLocked: 'تُثبَّت العملة بعد تسجيل أي مبلغ بها.',
     wrongPassword: 'هذه ليست كلمة المرور الحالية.',
     emailTaken: 'لهذا البريد الإلكتروني حساب بالفعل.',
     storage: 'التخزين المحلي غير جاهز بعد. حاول بعد لحظات.',
+    device: 'لم يتمكن الجهاز من الحفظ أو القراءة. تأكد من وجود مساحة كافية ثم حاول مجددًا.',
+    read: 'تعذّرت قراءة جزء من هذه الشاشة من الجهاز.',
     waiverIncomplete: 'يحتاج إقرار المسؤولية إلى عنوان ونص.',
     signatureName: 'يحتاج التوقيع إلى اسم العميل.',
     refusals: {
@@ -1122,6 +1125,7 @@ export const ar: Widen<EnglishMessages> = {
     crashTitle: 'حدث خطأ في هذه الشاشة.',
     crashBody: 'عملك محفوظ على هذا الجهاز.',
     crashRetry: 'حاول مجددًا',
+    crashLeave: 'اخرج من هذه الشاشة',
     otherTabTitle: 'CoachPulse مفتوح في تبويب آخر',
     otherTabBody: 'يسمح المتصفح لتبويب واحد فقط بحمل النسخة المحلية من بيانات نشاطك. أغلق التبويب الآخر ثم أعد تحميل هذا التبويب.',
     storageTitle: 'تعذّر فتح التخزين',
@@ -1795,7 +1799,13 @@ export const ar: Widen<EnglishMessages> = {
     setNumber: 'المجموعة {number}',
     setNote: 'ملاحظة على هذه المجموعة',
     setNotePlaceholder: 'مالت الركبة اليسرى إلى الداخل في آخر تكرار',
-    editSetA11y: 'تعديل {set}: {load}، {reps} تكرار',
+    setA11y: {
+      zero: '{set}، {load}، بلا تكرارات', one: '{set}، {load}، تكرار واحد', two: '{set}، {load}، تكراران',
+      few: '{set}، {load}، {count} تكرارات', many: '{set}، {load}، {count} تكرارًا', other: '{set}، {load}، {count} تكرار',
+    },
+    setIsDone: 'منجزة',
+    setNotDone: 'لم تُنجز بعد',
+    editSetHint: 'يفتح المجموعة لتعديلها',
     setDoneA11y: 'تم أداء {set}',
     saveSet: 'حفظ المجموعة',
     deleteSet: 'حذف المجموعة',
@@ -1857,6 +1867,11 @@ export const ar: Widen<EnglishMessages> = {
 
   invoices: {
     title: 'فاتورة',
+    unfinished: {
+      zero: 'لا مبيعات غير مكتملة', one: 'عملية بيع غير مكتملة', two: 'عمليتا بيع غير مكتملتين',
+      few: 'مبيعات غير مكتملة', many: 'مبيعات غير مكتملة', other: 'مبيعات غير مكتملة',
+    },
+    unfinishedNote: 'مسودة لم تصدر: لا رقم لها، ولم تُضف جلسات، ولا شيء مستحق. افتحها لإصدارها أو حذفها.',
     filters: { open: 'مفتوحة', overdue: 'متأخرة', paid: 'مدفوعة', void: 'ملغاة', all: 'الكل' },
     status: { draft: 'مسودة', issued: 'بانتظار الدفع', partially_paid: 'مدفوعة جزئيًا', settled: 'مدفوعة', void: 'ملغاة', overdue: 'متأخرة' },
     none: 'لا فواتير بعد',
@@ -2262,6 +2277,11 @@ export const ar: Widen<EnglishMessages> = {
 
   /* The Today tab. */
   home: {
+    markHint: 'يعرض خيارات تسجيل النتيجة',
+    opensClient: 'يفتح ملف العميل',
+    opensInvoices: 'يفتح الفواتير',
+    opensInvoice: 'يفتح عملية البيع غير المكتملة',
+    opensCalendar: 'يفتح التقويم',
     clearDay: 'يوم بلا جلسات يا {name}',
     allMarked: 'سُجّلت كل الجلسات',
     toGo: {
@@ -2718,7 +2738,8 @@ export const ar: Widen<EnglishMessages> = {
     set: 'رقم',
     reps: 'التكرارات',
     load: 'الوزن',
-    logPlanned: 'تسجيل المجموعة المخططة {number}',
+    logPlanned: 'تسجيل المجموعة المخططة {number}: {load}، {reps} تكرار',
+    setsDone: 'أُنجز {done} من {target} مجموعات',
     logSet: 'تسجيل المجموعة {number}',
     plates: 'الأقراص',
     warmups: 'الإحماء',
@@ -2762,6 +2783,17 @@ export const ar: Widen<EnglishMessages> = {
 
   /* What Today suggests doing. */
   nudges: {
+    draft: 'أكمل عملية البيع لـ{name}',
+    draftBody: 'مسودة بقيمة {amount} لم تصدر. أصدرها أو احذفها.',
+    drafts: {
+      zero: 'لا مبيعات بحاجة إلى إكمال',
+      one: 'عملية بيع واحدة بحاجة إلى إكمال',
+      two: 'عمليتا بيع بحاجة إلى إكمال',
+      few: '{count} عمليات بيع بحاجة إلى إكمال',
+      many: '{count} عملية بيع بحاجة إلى إكمال',
+      other: '{count} عملية بيع بحاجة إلى إكمال',
+    },
+    draftsBody: 'مسودات لم تصدر. أصدر كل واحدة أو احذفها.',
     unmarked: {
       zero: 'لا جلسات بحاجة إلى تسجيل',
       one: 'جلسة واحدة بحاجة إلى تسجيل',

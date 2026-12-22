@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback, useMemo, useState } from 'react';
-import { Linking, Pressable, View } from 'react-native';
+import { Pressable, useWindowDimensions, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { reversePayment, setClientArchived, updateClient } from '@/features/actions';
@@ -22,7 +22,7 @@ import {
 import { adherence, clientFlags, liftRecords, type LiftRecord } from '@/features/insights';
 import { bodyReadings, deleteReading, siteSeries, type BodyReading } from '@/features/measurements';
 import { buildMessage, MESSAGE_KINDS, type MessageKind } from '@/features/messages';
-import { sendMessage } from '@/lib/send-message';
+import { openOutside, sendMessage } from '@/lib/send-message';
 import { clientPhotos } from '@/features/photos';
 import { nextSession } from '@/features/programs';
 import {
@@ -38,6 +38,7 @@ import {
 import { daysUntil, i18nFor, ltr, useT, type I18n, type Locale, type TKey } from '@/i18n';
 import { shipped } from '@/i18n/library';
 import { useApp, useQuery } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { LineChart, Ring, Sparkline } from '@/ui/charts';
 import {
   Avatar, Banner, Body, Button, Card, EmptyState, Field, HStack, IconButton, IconTile, ListRow,
@@ -52,6 +53,7 @@ import {
   bodyFat as formatBodyFat, centimetres, clockTime, dateText, load as formatLoad, money, shortDate,
 } from '@/ui/format';
 import { useLowBalance } from '@/ui/settings';
+import { HeaderSide } from '@/ui/header';
 import { makeStyles, radius, space, useTheme, wash, type Hue } from '@/ui/theme';
 
 type Tab = 'overview' | 'training' | 'progress' | 'notes' | 'billing';
@@ -62,9 +64,11 @@ export default function ClientScreen() {
   const router = useRouter();
   const s = useStyles();
   const { c } = useTheme();
+  const attempt = useAttempt();
   const [tab, setTab] = useState<Tab>('overview');
   const [messaging, setMessaging] = useState<'pick' | 'whatsapp' | 'sms' | null>(null);
   const { t, locale, number } = useT();
+  const { fontScale } = useWindowDimensions();
   /** What the messages are written in: the client's language, which starts out as the app's. */
   const [writing, setWriting] = useState<Locale>(locale);
   const [goalMenu, setGoalMenu] = useState<GoalWithProgress | null>(null);
@@ -97,12 +101,12 @@ export default function ClientScreen() {
   const profile = client.data;
   const currency = account?.currency ?? 'EUR';
 
-  const train = async () => {
+  const train = () => attempt(async () => {
     if (!db || !profile) return;
     const { id: workoutId, created } = await openOrStartWorkout(db, profile.id);
     if (created) touch();
     router.push({ pathname: '/workout/[id]', params: { id: workoutId, client: profile.id, name: profile.fullName } });
-  };
+  });
 
   if (!profile) {
     return (
@@ -127,13 +131,13 @@ export default function ClientScreen() {
   const openGoal = (goal?: GoalWithProgress) => router.push({
     pathname: '/client/goal', params: goal ? { client: profile.id, goal: goal.id } : { client: profile.id },
   });
-  const changeGoal = async (goal: GoalWithProgress, status: 'achieved' | 'abandoned' | 'active') => {
+  const changeGoal = (goal: GoalWithProgress, status: 'achieved' | 'abandoned' | 'active') => attempt(async () => {
     if (!db) return;
     await setGoalStatus(db, goal.id, status);
     tap(status === 'achieved' ? 'success' : 'light');
     touch(); goals.reload(); void syncNow();
     if (status === 'achieved') setTimeout(() => setCelebrating(goal), 300);
-  };
+  });
 
   const messageCtx = {
     goalTitle: celebrated ? goalTitle(celebrated, writing) : null,
@@ -156,25 +160,30 @@ export default function ClientScreen() {
     onPress: () => { setWriting(writing === 'ar' ? 'en' : 'ar'); again(); },
   });
 
-  const recordClearance = async () => {
+  const send = (channel: 'whatsapp' | 'sms', text: string) => attempt(async () => {
+    if (!(await sendMessage(channel, profile?.phone ?? null, text))) throw new Error(t('shares.cannotOpen'));
+  });
+  const recordClearance = () => attempt(async () => {
     if (!db || !parq.data) return;
     await clearParq(db, parq.data);
     tap('success');
     touch(); reload(); void syncNow();
-  };
-  const unarchive = async () => {
+  });
+  const unarchive = () => attempt(async () => {
     if (!db) return;
     await setClientArchived(db, profile.id, false);
     touch(); reload(); void syncNow();
-  };
+  });
 
   return (
     <>
       <Stack.Screen options={{
         title: '',
         headerRight: () => (
-          <IconButton icon="edit" label={t('editClient.title')} size={34} variant="gray"
-            onPress={() => router.push({ pathname: '/client/edit', params: { id: profile.id } })} />
+          <HeaderSide>
+            <IconButton icon="edit" label={t('editClient.title')} size={34} variant="gray"
+              onPress={() => router.push({ pathname: '/client/edit', params: { id: profile.id } })} />
+          </HeaderSide>
         ),
       }} />
       <Body>
@@ -240,7 +249,7 @@ export default function ClientScreen() {
 
         {tab === 'overview' ? (
           <>
-            <View style={s.duo}>
+            <View style={[s.duo, fontScale > 1.15 && { flexDirection: 'column' }]}>
               <Card style={{ flex: 1 }} onPress={() => setTab('billing')} accessibilityLabel={`${t('clientProfile.sessionsLeft')}: ${number(profile.creditsRemaining)}`}>
                 <HStack gap={space.md}>
                   <Ring
@@ -408,7 +417,7 @@ export default function ClientScreen() {
                 </Card>
               ) : (
                 <Card onPress={() => router.push({ pathname: '/client/note', params: { client: profile.id } })}>
-                  <T variant="body" tone="label3">{t('notes.emptyTitle')}</T>
+                  <T variant="body" tone="label2">{t('notes.emptyTitle')}</T>
                 </Card>
               )}
             </Section>
@@ -439,7 +448,7 @@ export default function ClientScreen() {
         actions={[
           { label: 'WhatsApp', icon: 'message', hue: 'green', onPress: () => setTimeout(() => setMessaging('whatsapp'), 250) },
           { label: t('clientProfile.textMessage'), icon: 'message', hue: 'tint', onPress: () => setTimeout(() => setMessaging('sms'), 250) },
-          ...(profile.phone ? [{ label: t('clientProfile.call'), icon: 'phone' as IconName, hue: 'green' as Hue, onPress: () => { void Linking.openURL(`tel:${profile.phone}`); } }] : []),
+          ...(profile.phone ? [{ label: t('clientProfile.call'), icon: 'phone' as IconName, hue: 'green' as Hue, onPress: () => { void attempt(() => openOutside(`tel:${profile.phone}`)); } }] : []),
         ]}
       />
       <ActionSheet
@@ -451,7 +460,7 @@ export default function ClientScreen() {
           ...MESSAGE_KINDS.filter((kind) => kind !== 'goal' || messageCtx.goalTitle).map((kind) => {
             const text = write(kind);
             const channel = messaging === 'sms' ? 'sms' : 'whatsapp';
-            return { label: t(`messages.labels.${kind}`), detail: text, onPress: () => { void sendMessage(channel, profile.phone, text); } };
+            return { label: t(`messages.labels.${kind}`), detail: text, onPress: () => { void send(channel, text); } };
           }),
           otherLanguage(() => setMessaging(messaging)),
         ]}
@@ -490,7 +499,7 @@ export default function ClientScreen() {
           { label: t('goals.actions.abandon'), icon: 'close', onPress: () => { void changeGoal(deleting, 'abandoned'); } },
           { label: t('goals.actions.delete'), icon: 'trash', destructive: true, onPress: () => {
             if (!db) return;
-            void deleteGoal(db, deleting).then(() => { touch(); goals.reload(); void syncNow(); });
+            void attempt(async () => { await deleteGoal(db, deleting); touch(); goals.reload(); void syncNow(); });
           } },
         ] : []}
       />
@@ -504,7 +513,7 @@ export default function ClientScreen() {
           return {
             label: channel === 'whatsapp' ? 'WhatsApp' : t('clientProfile.textMessage'), icon: 'message' as IconName,
             hue: (channel === 'whatsapp' ? 'green' : 'tint') as Hue, detail: text,
-            onPress: () => { void sendMessage(channel, profile.phone, text); },
+            onPress: () => { void send(channel, text); },
           };
         }), otherLanguage(() => setCelebrating(celebrating))] : []}
       />
@@ -529,7 +538,7 @@ function QuickAction({ icon, label, onPress }: { icon: IconName; label: string; 
       style={({ pressed }) => [s.quick, pressed && { opacity: 0.7, transform: [{ scale: 0.96 }] }]}
     >
       <Icon name={icon} size={20} color={c.tint} />
-      <T variant="caption" weight="600" tone="tint">{label}</T>
+      <T variant="caption" weight="600" tone="tint" align="center">{label}</T>
     </Pressable>
   );
 }
@@ -544,12 +553,13 @@ function NotesTab({ clientId, firstName, background, onChanged }: {
 }) {
   const { db } = useApp();
   const router = useRouter();
-  const { t } = useT();
+  const { t, date } = useT();
   const { c } = useTheme();
   const line = useInjuryLine();
   const injuries = useQuery((d) => listInjuries(d, clientId), [clientId]);
   const notes = useQuery((d) => listNotes(d, clientId), [clientId]);
   useFocusEffect(useCallback(() => { injuries.reload(); notes.reload(); }, [injuries.reload, notes.reload]));
+  const attempt = useAttempt();
   const [menu, setMenu] = useState<Injury | null>(null);
   const [deleting, setDeleting] = useState<Injury | null>(null);
   const [text, setText] = useState(background);
@@ -560,21 +570,21 @@ function NotesTab({ clientId, firstName, background, onChanged }: {
   const openInjury = (injury?: Injury) => router.push({
     pathname: '/client/injury', params: injury ? { client: clientId, injury: injury.id } : { client: clientId },
   });
-  const move = async (injury: Injury, status: InjuryStatus) => {
+  const move = (injury: Injury, status: InjuryStatus) => attempt(async () => {
     if (!db) return;
     await setInjuryStatus(db, injury.id, status);
     tap(status === 'resolved' ? 'success' : 'light');
     injuries.reload(); onChanged();
-  };
+  });
   // Starts from what is on file now, so text synced from another device while
   // the tab was open is edited, not overwritten.
   const startBackground = () => { setText(background); setEditing(true); };
-  const saveBackground = async () => {
+  const saveBackground = () => attempt(async () => {
     if (!db) return;
     await updateClient(db, clientId, { notes: text });
     setEditing(false);
     onChanged();
-  };
+  });
 
   const injuryRow = (i: Injury, first: boolean) => (
     <ListRow
@@ -610,7 +620,7 @@ function NotesTab({ clientId, firstName, background, onChanged }: {
           <Field value={text} onChangeText={setText} multiline autoFocus placeholder={t('notes.backgroundPlaceholder')} />
         ) : (
           <Card onPress={startBackground}>
-            <T variant="body" tone={background ? 'label' : 'label3'}>{background || t('notes.backgroundEmpty')}</T>
+            <T variant="body" tone={background ? 'label' : 'label2'}>{background || t('notes.backgroundEmpty')}</T>
           </Card>
         )}
       </Section>
@@ -627,6 +637,7 @@ function NotesTab({ clientId, firstName, background, onChanged }: {
               <Pressable
                 key={n.id}
                 accessibilityRole="button"
+                accessibilityLabel={[t(`notes.kinds.${n.kind}` as TKey), date(n.notedAt, 'medium'), n.body].join(t('common.listSeparator'))}
                 accessibilityHint={t('notes.editNote')}
                 onPress={() => { tap(); router.push({ pathname: '/client/note', params: { client: clientId, note: n.id } }); }}
                 style={({ pressed }) => [{ padding: space.lg }, i > 0 && { borderTopWidth: 0.5, borderTopColor: c.separator }, pressed && { backgroundColor: c.fill2 }]}
@@ -660,7 +671,7 @@ function NotesTab({ clientId, firstName, background, onChanged }: {
           ...(deleting.status !== 'resolved' ? [{ label: t('injuries.actions.resolved'), icon: 'checkCircle' as IconName, hue: 'green' as Hue, onPress: () => { void move(deleting, 'resolved'); } }] : []),
           { label: t('injuries.actions.delete'), icon: 'trash' as IconName, destructive: true, onPress: () => {
             if (!db) return;
-            void deleteInjury(db, deleting).then(() => { injuries.reload(); onChanged(); });
+            void attempt(async () => { await deleteInjury(db, deleting); injuries.reload(); onChanged(); });
           } },
         ] : []}
       />
@@ -706,7 +717,8 @@ function TrainingTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
             value={w.status === 'completed' ? undefined : t('clientProfile.inProgress')}
             valueTone="orange"
             onPress={() => router.push({ pathname: '/workout/[id]', params: { id: w.id, client: clientId } })}
-            trailing={w.status === 'completed' && w.setCount > 0 ? (
+            accessory="chevron"
+            action={w.status === 'completed' && w.setCount > 0 ? (
               <IconButton icon="share" size={44} variant="gray" label={t('shares.shareWorkout', { date: shortDate(w.performedOn) })}
                 onPress={() => router.push({ pathname: '/workout/share', params: { id: w.id } })} />
             ) : undefined}
@@ -761,6 +773,7 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
   const history = useQuery((d) => bodyReadings(d, clientId), [clientId]);
   const photos = useQuery((d) => clientPhotos(d, clientId), [clientId]);
   const goals = useQuery((d) => listGoals(d, clientId), [clientId]);
+  const attempt = useAttempt();
   const [picked, setPicked] = useState<BodyReading | null>(null);
   const [everything, setEverything] = useState(false);
 
@@ -780,13 +793,13 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
   const goodChange = weightChange !== null && (wantsGain ? weightChange >= 0 : weightChange <= 0);
 
   const measure = (entry?: string) => router.push({ pathname: '/client/measure', params: entry ? { client: clientId, entry } : { client: clientId } });
-  const remove = async (entry: BodyReading) => {
+  const remove = (entry: BodyReading) => attempt(async () => {
     setPicked(null);
     if (!db) return;
     await deleteReading(db, clientId, entry.id);
     touch();
     void syncNow();
-  };
+  });
   const summary = (r: BodyReading) => [
     r.weightGrams != null ? formatLoad(r.weightGrams, units) : null,
     r.bodyFatBP != null ? formatBodyFat(r.bodyFatBP) : null,
@@ -871,16 +884,17 @@ function BillingTab({ clientId, currency, onSell, onPay }: { clientId: string; c
   const invoices = useQuery((d) => outstandingInvoices(d, clientId), [clientId]);
   const payments = useQuery((d) => clientPayments(d, clientId), [clientId]);
   const { db, touch, syncNow } = useApp();
+  const attempt = useAttempt();
   const [reversing, setReversing] = useState<ClientPayment | null>(null);
 
   // A payment recorded by mistake is corrected, never deleted: the books keep
   // the payment and its reversal, and the invoice is owed again.
-  const reverse = async (p: ClientPayment) => {
+  const reverse = (p: ClientPayment) => attempt(async () => {
     if (!db) return;
     await reversePayment(db, p.id, t('clientProfile.reverseReason'));
     touch();
     void syncNow();
-  };
+  });
 
   return (
     <>
@@ -957,7 +971,7 @@ function packStatus(status: string): 'active' | 'exhausted' | 'expired' | 'cance
 const useStyles = makeStyles((c) => ({
   actions: { flexDirection: 'row', gap: space.sm, paddingHorizontal: space.lg, marginTop: space.xl, marginBottom: space.lg },
   quick: {
-    flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4, height: 62,
+    flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 62, padding: 4,
     borderRadius: radius.md, backgroundColor: c.surface,
   },
   duo: { flexDirection: 'row', gap: space.md, marginHorizontal: space.lg, marginTop: space.lg },

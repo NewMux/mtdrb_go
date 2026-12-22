@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useT, type TKey } from '@/i18n';
 import { DEMO, useApp } from '@/state/app';
+import { useAttempt } from '@/state/notice';
 import { Button, IconBubble, Spacer, T, tap, VStack } from '@/ui/components';
 import type { IconName } from '@/ui/icon';
 import { LanguageSwitch } from '@/ui/language';
@@ -31,6 +32,7 @@ const PAGES: { key: 'programmes' | 'credits' | 'professional'; icon: IconName; h
 export default function WelcomeScreen() {
   const { t, isRTL } = useT();
   const { enterDemo } = useApp();
+  const attempt = useAttempt();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
@@ -127,7 +129,7 @@ export default function WelcomeScreen() {
                 variant="filled"
                 full
                 busy={entering}
-                onPress={() => { setEntering(true); void enterDemo().finally(() => setEntering(false)); }}
+                onPress={() => { setEntering(true); void attempt(enterDemo).finally(() => setEntering(false)); }}
               />
               <T variant="footnote" tone="label2" align="center" style={{ marginTop: space.xs }}>{t('welcome.demoNote')}</T>
             </>
