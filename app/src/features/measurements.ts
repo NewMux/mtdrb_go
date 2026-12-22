@@ -11,7 +11,7 @@ import type { Database } from '@/db/types';
 import { enqueue } from '@/sync/outbox';
 import { newId } from '@/lib/id';
 import type { TKey } from '@/i18n';
-import { parseCentimetres } from '@/ui/format';
+import { parseCentimetres, parseLoad } from '@/ui/format';
 import { putReading, type ReadingInput } from './actions';
 import { SITES } from './goals';
 
@@ -30,6 +30,12 @@ export function siteKey(name: string, t: (key: TKey) => string): string | null {
 export function parseSite(text: string): number | null {
   const mm = parseCentimetres(text);
   return mm !== null && mm >= 1 && mm <= MAX_MILLIMETRES ? mm : null;
+}
+
+/** A body weight typed in the trainer's units, in grams; null when it is not one a person has. */
+export function parseBodyWeight(text: string, units: 'kg' | 'lb'): number | null {
+  const grams = parseLoad(text, units);
+  return grams !== null && grams > 0 && grams <= 1_000_000 ? grams : null;
 }
 
 export interface BodyReading {

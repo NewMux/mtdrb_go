@@ -154,16 +154,18 @@ func (s *Service) RecordPayment(ctx context.Context, tx pgx.Tx, tenantID ids.ID,
 		Notes: strings.TrimSpace(in.Notes), JournalEntryID: &posted.ID,
 	}
 
+	// The words come back as stored: for an erased client that is none, and
+	// this answer is kept for replays.
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO payments
 			(id, tenant_id, invoice_id, client_id, amount_minor, currency, instrument,
 			 received_on, reference, notes, journal_entry_id, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::payment_instrument, $8, $9, $10, $11, $12)
-		RETURNING server_seq`,
+		RETURNING reference, notes, server_seq`,
 		payment.ID, tenantID, payment.InvoiceID, payment.ClientID, payment.AmountMinor,
 		payment.Currency, string(payment.Instrument), payment.ReceivedOn, payment.Reference,
 		payment.Notes, posted.ID, in.RecordedBy,
-	).Scan(&payment.ServerSeq); err != nil {
+	).Scan(&payment.Reference, &payment.Notes, &payment.ServerSeq); err != nil {
 		if db.IsUniqueViolation(err, "payments_pkey") {
 			// Not visible above, so it is another practice's row.
 			return PaymentResult{}, db.ErrIDTakenElsewhere("payment")

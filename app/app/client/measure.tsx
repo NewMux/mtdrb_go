@@ -12,13 +12,13 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { recordBiometrics } from '@/features/actions';
 import { siteLabel, valueText } from '@/features/goals';
-import { bodyReadings, correctReading, MAX_SITE_NAME, parseSite, siteKey, sitesOf, type BodyReading } from '@/features/measurements';
+import { bodyReadings, correctReading, MAX_SITE_NAME, parseBodyWeight, parseSite, siteKey, sitesOf, type BodyReading } from '@/features/measurements';
 import { useT } from '@/i18n';
 import { localDay, parseDay } from '@/lib/day';
 import { useApp } from '@/state/app';
 import { Body, Button, FieldRow, Section, Spacer, T, tap } from '@/ui/components';
 import { DateRow } from '@/ui/date-picker';
-import { parseBodyFat, parseLoad } from '@/ui/format';
+import { parseBodyFat } from '@/ui/format';
 import { space } from '@/ui/theme';
 
 interface Form { day: string; weight: string; fat: string; sites: Record<string, string>; notes: string }
@@ -62,7 +62,7 @@ export default function MeasureScreen() {
   const read = (text: string, was: string | undefined, stored: number | null | undefined, parse: (s: string) => number | null) => (
     text.trim() === '' ? undefined : before && text === was ? stored ?? undefined : parse(text)
   );
-  const weight = read(form.weight, before?.form.weight, before?.reading.weightGrams, (s) => parseLoad(s, units));
+  const weight = read(form.weight, before?.form.weight, before?.reading.weightGrams, (s) => parseBodyWeight(s, units));
   const fat = read(form.fat, before?.form.fat, before?.reading.bodyFatBP, parseBodyFat);
   const lengths = places.map((s) => [s, read(form.sites[s] ?? '', before?.form.sites[s], before?.reading.circumferences[s], parseSite)] as const);
   const invalid = weight === null || fat === null || lengths.some(([, mm]) => mm === null);

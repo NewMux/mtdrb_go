@@ -46,6 +46,13 @@ export class ImageError extends Error {
   }
 }
 
+/**
+ * How long one picture may take. Android waits for ever on a connection that
+ * has gone quiet, and the photos behind it would wait with it until the app
+ * was restarted. Long enough for the largest at a slow phone's speed.
+ */
+const UPLOAD_MS = 5 * 60_000;
+
 export const plainFetch: typeof fetch = (input, init) => fetch(input, init);
 
 /** Puts an image in storage and returns its id. Not yet confirmed: whoever files it does that. */
@@ -64,10 +71,14 @@ export async function putImage(
     { kind, content_type: contentType, byte_size: blob.size, ...(clientId ? { client_id: clientId } : {}) },
   );
   let stored: Response;
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), UPLOAD_MS);
   try {
-    stored = await fetchImpl(target.upload_url, { method: 'PUT', headers: target.headers, body: blob });
+    stored = await fetchImpl(target.upload_url, { method: 'PUT', headers: target.headers, body: blob, signal: giveUp.signal });
   } catch (cause) {
     throw new NetworkError(cause);
+  } finally {
+    clearTimeout(timer);
   }
   if (!stored.ok) throw new ImageError('upload');
   return target.object.id;

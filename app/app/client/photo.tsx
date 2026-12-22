@@ -74,7 +74,7 @@ function PhotoForm({ photo }: { photo: ProgressPhoto }) {
         {photo.state === 'failed' ? (
           <Button label={t('photos.retry')} icon="sync" full busy={busy} onPress={() => { void run(async () => { await retryPhoto(db!, photo.id); void syncNow(); }); }} />
         ) : null}
-        <Button label={t('photos.save')} variant="filled" full busy={busy} disabled={!changed} onPress={() => { void run(() => correctPhoto(db!, api, photo, { pose, takenOn })); }} />
+        <Button label={t('photos.save')} variant="filled" full busy={busy} disabled={!changed} onPress={() => { void run(() => correctPhoto(db!, api, photo.id, { pose, takenOn })); }} />
         <Button label={t('photos.remove')} variant="plain" hue="red" full disabled={busy} onPress={() => setAsking(true)} />
       </View>
       <Spacer />
@@ -83,7 +83,7 @@ function PhotoForm({ photo }: { photo: ProgressPhoto }) {
         title={t('photos.removeTitle')}
         message={t('photos.removeBody')}
         onClose={() => setAsking(false)}
-        actions={[{ label: t('photos.remove'), icon: 'trash', destructive: true, onPress: () => { setAsking(false); void run(() => deletePhoto(db!, api, photoFiles, photo)); } }]}
+        actions={[{ label: t('photos.remove'), icon: 'trash', destructive: true, onPress: () => { setAsking(false); void run(() => deletePhoto(db!, api, photoFiles, photo.id)); } }]}
       />
     </Body>
   );

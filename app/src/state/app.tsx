@@ -286,9 +286,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!report.error && setup?.refused.length) {
       report.error = setup.refused[0]!.error.message;
     }
-    // Photos last, and only over a connection that just worked: the rest of
-    // the day's work is lines of text and must not wait behind megabytes.
-    if (!report.offline) report.pushed += await uploadPhotos(db, api, photoFiles).catch(() => 0);
     const at = new Date().toISOString();
     if (!report.offline) await setMeta(db, LAST_SYNC_KEY, at);
 
@@ -303,8 +300,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
     // Rows arrived, so anything on screen is now stale.
     if (report.pulled > 0 || report.pushed > 0 || setup?.refused.length) touch();
+
+    // Photos last, over a connection that just worked, and only once the rest
+    // is on screen: the day's work is lines of text and must not wait behind
+    // megabytes.
+    if (!report.offline) {
+      const landed = await uploadPhotos(db, api, photoFiles).catch(() => 0);
+      report.pushed += landed;
+      await refreshCounts(db);
+      if (landed > 0) touch();
+    }
     return report;
-  }, [db, account, api, touch]);
+  }, [db, account, api, touch, refreshCounts]);
 
   const syncNow = useCallback((): Promise<SyncReport | null> => {
     const run = runSync();

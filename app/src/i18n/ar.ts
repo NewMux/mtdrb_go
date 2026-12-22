@@ -1414,6 +1414,7 @@ export const ar: Widen<EnglishMessages> = {
     noChange: 'لا تغيير منذ {date}',
     once: 'قيس مرة واحدة، في {date}',
     history: 'السجل',
+    showAll: 'عرض الكل ({count})',
     correctAction: 'تصحيحه',
     remove: 'حذف القياس',
     removeBody: 'يُزال من الرسوم والأهداف وأي تقرير يُنشأ من الآن.',

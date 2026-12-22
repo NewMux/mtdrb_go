@@ -98,7 +98,7 @@ func (s *Service) Erase(ctx context.Context, tx pgx.Tx, clientID ids.ID, fullNam
 	out := Result{ClientID: clientID}
 
 	// Held to the end. Anything filing a record about this client takes the
-	// row FOR SHARE first (refuse_erased_client), so it either lands before
+	// row FOR KEY SHARE first (refuse_erased_client), so it either lands before
 	// this and is deleted with the rest, or waits and is refused.
 	var name string
 	var erasedAt *time.Time

@@ -13,6 +13,8 @@ import { View } from 'react-native';
 
 import * as outbox from '@/sync/outbox';
 import type { OutboxEntry } from '@/sync/outbox';
+import { NetworkError } from '@/api/client';
+import { describeError } from '@/api/describe';
 import { ErrorCode } from '@/api/types';
 import { dropRefused } from '@/features/expenses';
 import { discardPhoto, failedPhotos, retryPhoto, type FailedPhoto } from '@/features/photos';
@@ -26,10 +28,12 @@ import { describe as describeSync } from '@/ui/sync-badge';
 import { space } from '@/ui/theme';
 
 export default function SyncScreen() {
-  const { db, sync, syncNow, touch } = useApp();
+  const { db, api, sync, syncNow, touch } = useApp();
   const [failed, setFailed] = useState<OutboxEntry[]>([]);
   const [photos, setPhotos] = useState<FailedPhoto[]>([]);
-  const { t, date } = useT();
+  const [photoNote, setPhotoNote] = useState<string | null>(null);
+  const i18n = useT();
+  const { t, date } = i18n;
   const status = describeSync(sync);
 
   const load = useCallback(async () => {
@@ -59,7 +63,14 @@ export default function SyncScreen() {
   };
 
   const afterPhoto = async (work: Promise<void>, send: boolean) => {
-    await work;
+    setPhotoNote(null);
+    try {
+      await work;
+    } catch (cause) {
+      // Its picture reached storage, and taking it out of there needs a connection.
+      setPhotoNote(cause instanceof NetworkError ? t('photos.needsSignal') : describeError(cause, i18n));
+      return;
+    }
     await load();
     touch();
     if (send) void syncNow();
@@ -117,6 +128,7 @@ export default function SyncScreen() {
                 </HStack>
               </Card>
             ))}
+            {photoNote ? <Banner tone="red" message={photoNote} /> : null}
             {photos.map((p) => (
               <Card key={p.id}>
                 <T variant="headline">{p.clientName
@@ -125,7 +137,7 @@ export default function SyncScreen() {
                 <T variant="subhead" tone="red" style={{ marginTop: 4 }}>{t(`photos.problems.${p.problem as 'refused'}`)}</T>
                 <HStack gap={space.sm} style={{ marginTop: space.md }}>
                   <Button label={t('photos.retry')} variant="tinted" size="medium" style={{ flex: 1 }} full onPress={() => { void afterPhoto(retryPhoto(db!, p.id), true); }} />
-                  <Button label={t('photos.discard')} variant="destructive" size="medium" onPress={() => { void afterPhoto(discardPhoto(db!, photoFiles, p.id), false); }} />
+                  <Button label={t('photos.discard')} variant="destructive" size="medium" onPress={() => { void afterPhoto(discardPhoto(db!, api, photoFiles, p.id), false); }} />
                 </HStack>
               </Card>
             ))}

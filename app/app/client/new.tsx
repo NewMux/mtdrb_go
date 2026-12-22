@@ -28,8 +28,8 @@ import { useApp } from '@/state/app';
 import {
   Banner, Body, Button, FieldRow, HStack, IconTile, ListRow, ProgressBar, Section, Spacer, T,
 } from '@/ui/components';
-import { parseSite } from '@/features/measurements';
-import { parseBodyFat, parseLoad } from '@/ui/format';
+import { parseBodyWeight, parseSite } from '@/features/measurements';
+import { parseBodyFat } from '@/ui/format';
 import { GoalFields, KindGrid } from '@/ui/goals';
 import type { IconName } from '@/ui/icon';
 import { ParqForm, WaiverForm, waiverReady, type WaiverDraft } from '@/ui/intake';
@@ -203,7 +203,7 @@ export default function IntakeScreen() {
     await signWaiver(db!, { clientId, waiverId, signedName: waiver.signedName, strokes: waiver.strokes });
   });
 
-  const grams = weight.trim() === '' ? undefined : parseLoad(weight, prefs.units);
+  const grams = weight.trim() === '' ? undefined : parseBodyWeight(weight, prefs.units);
   const fat = bodyFat.trim() === '' ? undefined : parseBodyFat(bodyFat);
   const circumferences = useMemo(() => {
     const out: Record<string, number> = {};

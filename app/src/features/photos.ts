@@ -71,6 +71,9 @@ export async function photoById(db: Database, id: string): Promise<ProgressPhoto
 
 /* ──────────────────────────── the queue ──────────────────────────── */
 
+/** Photos being copied in, whose rows are not written yet: not strays. */
+const arriving = new Set<string>();
+
 /** Keeps a picture and queues it. Refuses here what the server would refuse later. */
 export async function queuePhoto(
   db: Database, files: PhotoFiles,
@@ -79,11 +82,16 @@ export async function queuePhoto(
   const type = imageType(input.image);
   if (!type || !ACCEPTS.progress_photo.types.includes(type)) throw new ImageError('type');
   const id = newId();
-  const file = await files.keep(id, input.image.uri, type.split('/')[1]!);
-  await db.execute(
-    `INSERT INTO photo_queue (id, client_id, pose, taken_on, file, content_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [id, input.clientId, input.pose, input.takenOn, file, type, new Date().toISOString()],
-  );
+  arriving.add(id);
+  try {
+    const file = await files.keep(id, input.image.uri, type.split('/')[1]!);
+    await db.execute(
+      `INSERT INTO photo_queue (id, client_id, pose, taken_on, file, content_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.clientId, input.pose, input.takenOn, file, type, new Date().toISOString()],
+    );
+  } finally {
+    arriving.delete(id);
+  }
   return id;
 }
 
@@ -110,19 +118,36 @@ export async function retryPhoto(db: Database, id: string): Promise<void> {
   await db.execute('UPDATE photo_queue SET problem = NULL, media_id = NULL WHERE id = ?', [id]);
 }
 
-/** Lets go of a photo that has not uploaded, and its picture. */
-export async function discardPhoto(db: Database, files: PhotoFiles, id: string): Promise<void> {
-  const row = await db.selectOne<{ file: string }>('SELECT file FROM photo_queue WHERE id = ?', [id]);
+/**
+ * Lets go of a photo that has not been filed, and its picture.
+ *
+ * One whose picture did reach storage, and whose filing then failed or was
+ * never answered, is taken out of there too, so that needs the server: else a
+ * photo the trainer deleted would sit in storage, or come back at the next sync.
+ */
+export async function discardPhoto(db: Database, api: ApiClient, files: PhotoFiles, id: string): Promise<void> {
+  const row = await db.selectOne<{ file: string; media_id: string | null }>('SELECT file, media_id FROM photo_queue WHERE id = ?', [id]);
+  if (row?.media_id) await deleteUnlessGone(api, `/v1/media/${row.media_id}`);
   await db.execute('DELETE FROM photo_queue WHERE id = ?', [id]);
   if (row) files.drop(row.file);
 }
 
 /** Deletes pictures no queued photo needs: the client erased, the practice signed out. */
 export async function sweepPhotoFiles(db: Database, files: PhotoFiles): Promise<void> {
-  const names = files.list();
+  // Looked at together, before anything is awaited: a photo taken while a sync
+  // tidies up is either still arriving or already has its row.
+  const names = files.list().filter((name) => !arriving.has(name.split('.')[0]!));
   if (names.length === 0) return;
   const kept = new Set((await db.select<{ file: string }>('SELECT file FROM photo_queue')).map((r) => r.file));
   for (const name of names) if (!kept.has(name)) files.drop(name);
+}
+
+async function deleteUnlessGone(api: ApiClient, path: string): Promise<void> {
+  try {
+    await api.delete(path);
+  } catch (cause) {
+    if (!(cause instanceof ApiError && cause.status === 404)) throw cause;
+  }
 }
 
 interface Queued { id: string; client_id: string; pose: Pose; taken_on: string; file: string; content_type: string; media_id: string | null }
@@ -172,9 +197,22 @@ async function drain(db: Database, api: ApiClient, files: PhotoFiles, fetchImpl:
         await api.delete(`/v1/media/${mediaId}`).catch(() => undefined);
         continue;
       }
-      await api.post(`/v1/clients/${photo.client_id}/photos`, {
+      const answer = await api.post<{ pose?: Pose; taken_on?: string } | undefined>(`/v1/clients/${photo.client_id}/photos`, {
         id: photo.id, media_id: mediaId, pose: now.pose, taken_on: now.taken_on,
       });
+      // The answer says how it is filed, which for a retry is how the first
+      // try filed it. Whatever the trainer has done since is made true of it.
+      let filed = { pose: answer?.pose ?? now.pose, taken_on: answer?.taken_on ?? now.taken_on };
+      let latest = await db.selectOne<Queued>('SELECT * FROM photo_queue WHERE id = ?', [photo.id]);
+      while (latest && (latest.pose !== filed.pose || latest.taken_on !== filed.taken_on)) {
+        filed = { pose: latest.pose, taken_on: latest.taken_on };
+        await api.patch(`/v1/clients/${photo.client_id}/photos/${photo.id}`, filed);
+        latest = await db.selectOne<Queued>('SELECT * FROM photo_queue WHERE id = ?', [photo.id]);
+      }
+      if (!latest) {
+        await api.delete(`/v1/media/${mediaId}`).catch(() => undefined);
+        continue;
+      }
       const at = new Date().toISOString();
       await db.transaction(async () => {
         // Only if it is still wanted: the practice may have signed out, or
@@ -220,7 +258,10 @@ function problemOf(cause: unknown): string | null {
 /* ──────────────────────── correcting, deleting ───────────────────── */
 
 /** Moves a photo to another pose or day. One already stored needs the server. */
-export async function correctPhoto(db: Database, api: ApiClient, photo: ProgressPhoto, to: { pose: Pose; takenOn: string }): Promise<void> {
+export async function correctPhoto(db: Database, api: ApiClient, id: string, to: { pose: Pose; takenOn: string }): Promise<void> {
+  // Read now: it may have uploaded since the screen drew it.
+  const photo = await photoById(db, id);
+  if (!photo) return;
   if (photo.state === 'stored') {
     await api.patch(`/v1/clients/${photo.clientId}/photos/${photo.id}`, { pose: to.pose, taken_on: to.takenOn });
     await db.execute('UPDATE progress_photos SET pose = ?, taken_on = ? WHERE id = ?', [to.pose, to.takenOn, photo.id]);
@@ -233,14 +274,12 @@ export async function correctPhoto(db: Database, api: ApiClient, photo: Progress
  * Deletes a photo everywhere. A stored one needs the server: saying "deleted"
  * while the picture sat in storage until the next signal would not be true.
  */
-export async function deletePhoto(db: Database, api: ApiClient, files: PhotoFiles, photo: ProgressPhoto): Promise<void> {
-  if (photo.state !== 'stored') return discardPhoto(db, files, photo.id);
-  try {
-    await api.delete(`/v1/clients/${photo.clientId}/photos/${photo.id}`);
-  } catch (cause) {
-    // Another device got there first.
-    if (!(cause instanceof ApiError && cause.status === 404)) throw cause;
-  }
+export async function deletePhoto(db: Database, api: ApiClient, files: PhotoFiles, id: string): Promise<void> {
+  const photo = await photoById(db, id);
+  if (!photo) return;
+  if (photo.state !== 'stored') return discardPhoto(db, api, files, photo.id);
+  // Not there means another device got to it first.
+  await deleteUnlessGone(api, `/v1/clients/${photo.clientId}/photos/${photo.id}`);
   await db.execute('DELETE FROM progress_photos WHERE id = ?', [photo.id]);
 }
 

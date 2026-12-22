@@ -29,11 +29,16 @@ function world() {
     refuse: null as { status: number; code: string } | null,
     missing: new Set<string>(),
     puts: 0,
+    /** How the server says a photo is filed; left out, as it was sent. */
+    filed: {} as Record<string, string>,
+    /** What happens while the photo is being filed. */
+    onFile: () => {},
   };
   const { fetch, calls } = stubFetch((url) => {
     if (!state.online) throw new TypeError('Network request failed');
     if (url.endsWith('/media/uploads')) return { status: 201, body: { object: { id: `m${state.puts + 1}` }, upload_url: 'https://store.test/put', headers: {} } };
     if (url.endsWith('/photos') && state.refuse) return { status: state.refuse.status, body: { error: { code: state.refuse.code, message: 'no' } } };
+    if (url.endsWith('/photos')) { state.onFile(); return { status: 201, body: state.filed }; }
     return { status: 200, body: {} };
   });
   const api = new ApiClient({ baseUrl: 'https://api.test', tokens: memoryTokens(), fetchImpl: fetch });
@@ -126,7 +131,9 @@ describe('the photo queue', () => {
     await uploadPhotos(db, w.api, files, w.raw);
     expect((await photoById(db, refused))?.state).toBe('failed');
     expect((await failedPhotos(db))[0]?.problem).toBe('client');
-    await discardPhoto(db, files, refused);
+    await discardPhoto(db, w.api, files, refused);
+    // Its picture did reach storage, and is taken out of there.
+    expect(w.paths().at(-1)).toMatch(/^DELETE \/v1\/media\/m/);
     expect(files.list()).toEqual([]);
   });
 
@@ -154,12 +161,88 @@ describe('the photo queue', () => {
     const w = world();
     const id = await take(files);
     const raw = (async (url: string, init?: RequestInit) => {
-      if (url.startsWith('https:')) await discardPhoto(db, files, id);
+      if (url.startsWith('https:')) await discardPhoto(db, w.api, files, id);
       return w.raw(url, init);
     }) as unknown as typeof fetch;
     expect(await uploadPhotos(db, w.api, files, raw)).toBe(0);
     expect(w.paths().at(-1)).toBe('DELETE /v1/media/m1');
     expect(await clientPhotos(db, 'c1')).toEqual([]);
+  });
+
+  it('files what the trainer last said, when a try whose answer was lost filed something else', async () => {
+    const { files } = memoryFiles();
+    const w = world();
+    const id = await take(files);
+    w.state.refuse = { status: 503, code: 'unavailable' };
+    await uploadPhotos(db, w.api, files, w.raw);
+    await correctPhoto(db, w.api, id, { pose: 'side', takenOn: '2026-05-01' });
+    // The first try had landed after all, so the server answers with that.
+    w.state.refuse = null;
+    w.state.filed = { pose: 'front', taken_on: '2026-05-01' };
+    expect(await uploadPhotos(db, w.api, files, w.raw)).toBe(1);
+    expect(w.paths().at(-1)).toBe(`PATCH /v1/clients/c1/photos/${id}`);
+    expect(JSON.parse(String(w.calls.at(-1)!.init!.body))).toEqual({ pose: 'side', taken_on: '2026-05-01' });
+    expect(await photoById(db, id)).toMatchObject({ pose: 'side', state: 'stored' });
+  });
+
+  it('deletes a photo discarded while it was being filed, so no sync brings it back', async () => {
+    const { files } = memoryFiles();
+    const w = world();
+    const id = await take(files);
+    w.state.onFile = () => { void db.execute('DELETE FROM photo_queue WHERE id = ?', [id]); };
+    expect(await uploadPhotos(db, w.api, files, w.raw)).toBe(0);
+    expect(w.paths().at(-1)).toBe('DELETE /v1/media/m1');
+    expect(await photoById(db, id)).toBeNull();
+  });
+
+  it('does not say a photo is deleted while its picture is still in storage', async () => {
+    const { files } = memoryFiles();
+    const w = world();
+    const id = await take(files);
+    w.state.refuse = { status: 503, code: 'unavailable' };
+    await uploadPhotos(db, w.api, files, w.raw);
+    w.state.online = false;
+    await expect(deletePhoto(db, w.api, files, id)).rejects.toThrow();
+    expect((await photoById(db, id))?.state).toBe('waiting');
+    w.state.online = true;
+    await deletePhoto(db, w.api, files, id);
+    expect(w.paths().at(-1)).toBe('DELETE /v1/media/m1');
+    expect(await photoById(db, id)).toBeNull();
+    expect(files.list()).toEqual([]);
+  });
+
+  it('does not sweep up a photo still being saved', async () => {
+    const { files, held } = memoryFiles();
+    const slow: PhotoFiles = {
+      ...files,
+      keep: async (...args) => {
+        const name = await files.keep(...args);
+        await sweepPhotoFiles(db, files);
+        return name;
+      },
+    };
+    const id = await take(slow);
+    expect([...held]).toEqual([`${id}.jpeg`]);
+  });
+
+  it('gives up on a picture storage never finishes taking', async () => {
+    const { files } = memoryFiles();
+    const w = world();
+    await take(files);
+    const raw = (async (url: string, init?: RequestInit) => {
+      if (url.startsWith('file:')) return w.raw(url, init);
+      return new Promise((_resolve, reject) => {
+        init!.signal!.addEventListener('abort', () => reject(new Error('aborted')));
+        jest.advanceTimersByTime(10 * 60_000);
+      });
+    }) as unknown as typeof fetch;
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    try {
+      expect(await uploadPhotos(db, w.api, files, raw)).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(await photoCounts(db)).toEqual({ waiting: 1, failed: 0 });
   });
 
   it('refuses what is not a photograph, and sweeps up pictures nothing needs', async () => {
@@ -176,17 +259,17 @@ describe('the photo queue', () => {
     const { files } = memoryFiles();
     const w = world();
     const id = await take(files);
-    await correctPhoto(db, w.api, (await photoById(db, id))!, { pose: 'back', takenOn: '2026-04-30' });
+    await correctPhoto(db, w.api, id, { pose: 'back', takenOn: '2026-04-30' });
     expect(w.calls).toEqual([]);
     await uploadPhotos(db, w.api, files, w.raw);
     const stored = (await photoById(db, id))!;
     expect(stored).toMatchObject({ pose: 'back', takenOn: '2026-04-30', state: 'stored' });
 
     w.state.online = false;
-    await expect(deletePhoto(db, w.api, files, stored)).rejects.toThrow();
+    await expect(deletePhoto(db, w.api, files, id)).rejects.toThrow();
     expect(await photoById(db, id)).not.toBeNull();
     w.state.online = true;
-    await deletePhoto(db, w.api, files, stored);
+    await deletePhoto(db, w.api, files, id);
     expect(w.paths().at(-1)).toBe(`DELETE /v1/clients/c1/photos/${id}`);
     expect(await photoById(db, id)).toBeNull();
   });

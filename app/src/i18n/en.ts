@@ -1242,6 +1242,7 @@ export const en = {
     noChange: 'No change since {date}',
     once: 'Measured once, on {date}',
     history: 'History',
+    showAll: 'Show All ({count})',
     correctAction: 'Correct It',
     remove: 'Delete Measurement',
     removeBody: 'It leaves the charts, the goals and any report made from now on.',

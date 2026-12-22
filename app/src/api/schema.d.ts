@@ -1448,13 +1448,16 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description The settings as they now stand */
+                /** @description The logo as it now stands */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Settings"];
+                        "application/json": {
+                            /** Format: uuid */
+                            logo_media_id: string | null;
+                        };
                     };
                 };
                 400: components["responses"]["BadRequest"];
@@ -2268,8 +2271,9 @@ export interface paths {
          *     and no ledger entry changes. An unpaid invoice can still be settled.
          *
          *     Devices are told through sync: the `clients` row arrives with
-         *     `erased_at` set, and anything a device had queued for the client is
-         *     refused as `not_found`. Repeating the call answers with the first
+         *     `erased_at` set, and records a device had queued about the client are
+         *     refused as `not_found`. A payment or an attendance mark is a fact for
+         *     the books and is still taken, without its notes or reference. Repeating the call answers with the first
          *     erasure's time.
          */
         post: {

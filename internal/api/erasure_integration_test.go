@@ -71,7 +71,9 @@ type erasable struct {
 	*harness
 	session
 	client, other, invoice, workout string
-	shared                          string
+	// A session marked before the erasure, and what a phone could book or sign.
+	taken, sessionType, waiver string
+	shared                     string
 }
 
 // newErasable is a practice with one client who has some of everything.
@@ -100,8 +102,8 @@ func newErasable(t *testing.T) erasable {
 		answers = append(answers, map[string]any{"question": string(q), "yes": i == 0, "detail": secret + " knee"})
 	}
 	post(created, at+"/parq", map[string]any{"answers": answers})
-	waiver := post(created, "/v1/waivers", map[string]any{"title": "Terms", "body": "At my own risk."})["id"].(string)
-	post(created, at+"/waivers/"+waiver+"/sign", map[string]any{"signed_name": secret + " Rivers"})
+	f.waiver = post(created, "/v1/waivers", map[string]any{"title": "Terms", "body": "At my own risk."})["id"].(string)
+	post(created, at+"/waivers/"+f.waiver+"/sign", map[string]any{"signed_name": secret + " Rivers"})
 	post(created, at+"/biometrics", map[string]any{"weight_grams": 88000, "circumferences": map[string]int{"waist": 900}, "notes": secret})
 	// One taken back before the erasure: erased with the rest, not counted.
 	wrong := post(created, at+"/biometrics", map[string]any{"weight_grams": 880, "notes": secret})["id"].(string)
@@ -153,8 +155,9 @@ func newErasable(t *testing.T) erasable {
 			"session_type_id": typeID, "starts_at": time.Now().UTC().AddDate(0, 0, days).Format(time.RFC3339), "client_ids": who,
 			"notes": "Booked", "location": "Studio"})
 	}
-	taken := book(solo, -2, f.client)["attendees"].([]any)[0].(map[string]any)["id"].(string)
-	post(ok, "/v1/sessions/attendees/"+taken+"/mark", map[string]any{"status": "completed", "notes": secret + " did well"})
+	f.sessionType = solo
+	f.taken = book(solo, -2, f.client)["attendees"].([]any)[0].(map[string]any)["id"].(string)
+	post(ok, "/v1/sessions/attendees/"+f.taken+"/mark", map[string]any{"status": "completed", "notes": secret + " did well"})
 	book(solo, 3, f.client)
 	book(pair, 5, f.client, f.other)
 
@@ -274,10 +277,26 @@ func TestAnErasedClientCannotBePutBack(t *testing.T) {
 		op("injury.save", map[string]any{"id": ids.New(), "client_id": f.client, "body_area": "knee", "title": secret, "severity": 1}),
 		op("parq.submit", map[string]any{"id": ids.New(), "client_id": f.client, "answers": answers}),
 		op("workout.start", map[string]any{"id": ids.New(), "client_id": f.client, "notes": secret}),
+		op("waiver.sign", map[string]any{"id": ids.New(), "client_id": f.client, "waiver_id": f.waiver, "signed_name": secret}),
+		op("client.set_tags", map[string]any{"client_id": f.client, "tag_ids": []string{}}),
+		op("session.book", map[string]any{"id": ids.New(), "session_type_id": f.sessionType, "client_ids": []string{f.client},
+			"starts_at": time.Now().UTC().AddDate(0, 0, 9), "notes": secret}),
 	}})
 	if out["applied"] != float64(0) {
 		t.Errorf("push = %v", out)
 	}
+
+	// The facts the books need are taken, without the words beside them.
+	out = f.must(http.StatusOK, http.MethodPost, "/v1/sync/push", f.access, map[string]any{"operations": []map[string]any{
+		op("payment.record", map[string]any{"id": ids.New(), "invoice_id": f.invoice, "amount_minor": 1000, "currency": "AED",
+			"instrument": "cash", "reference": secret, "notes": "from " + secret}),
+		op("attendance.mark", map[string]any{"attendee_id": f.taken, "status": "no_show", "notes": secret + " never came"}),
+	}})
+	if out["applied"] != float64(2) {
+		t.Errorf("push = %v", out)
+	}
+	f.must(http.StatusCreated, http.MethodPost, "/v1/invoices/"+f.invoice+"/payments", f.access,
+		map[string]any{"amount_minor": 1000, "instrument": "cash", "notes": secret})
 	for path, body := range map[string]map[string]any{
 		"/v1/media/uploads": {"kind": "progress_photo", "content_type": "image/jpeg", "byte_size": 10, "client_id": f.client},
 		"/v1/invoices": {"client_id": f.client, "notes": secret, "lines": []map[string]any{

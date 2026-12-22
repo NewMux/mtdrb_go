@@ -735,6 +735,7 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
   const photos = useQuery((d) => clientPhotos(d, clientId), [clientId]);
   const goals = useQuery((d) => listGoals(d, clientId), [clientId]);
   const [picked, setPicked] = useState<BodyReading | null>(null);
+  const [everything, setEverything] = useState(false);
 
   const chrono = useMemo(() => history.data ?? [], [history.data]);
   const rows = useMemo(() => [...chrono].reverse(), [chrono]);
@@ -810,11 +811,15 @@ function ProgressTab({ clientId, units }: { clientId: string; units: 'kg' | 'lb'
 
       {rows.length > 0 ? (
         <Section title={t('measure.history')}>
-          {rows.slice(0, 10).map((r, i) => (
+          {(everything ? rows : rows.slice(0, 10)).map((r, i) => (
             <ListRow key={r.id} first={i === 0} title={shortDate(r.measuredOn)} lines={3}
               subtitle={Object.entries(r.circumferences).map(([s, mm]) => `${siteLabel(s, t)} ${centimetres(mm)}`).join(' · ') || undefined}
               value={summary(r)} accessory="none" onPress={() => setPicked(r)} />
           ))}
+          {/* A slip can be in any of them, not only the latest. */}
+          {!everything && rows.length > 10 ? (
+            <ListRow title={t('measure.showAll', { count: rows.length })} accessory="none" onPress={() => setEverything(true)} />
+          ) : null}
         </Section>
       ) : null}
       <ActionSheet

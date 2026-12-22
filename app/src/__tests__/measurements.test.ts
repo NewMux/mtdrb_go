@@ -1,7 +1,7 @@
 import { MemoryDatabase } from './support';
 import { siteLabel } from '@/features/goals';
 import {
-  bodyReadings, correctReading, deleteReading, parseSite, siteKey, siteSeries, sitesOf,
+  bodyReadings, correctReading, deleteReading, parseBodyWeight, parseSite, siteKey, siteSeries, sitesOf,
 } from '@/features/measurements';
 import { recordBiometrics } from '@/features/actions';
 import type { TKey } from '@/i18n';
@@ -28,6 +28,13 @@ describe('places on the body', () => {
     expect(parseSite('301')).toBeNull();
     expect(parseSite('0')).toBeNull();
     expect(parseSite('abc')).toBeNull();
+  });
+
+  it('refuses a weight no person has', () => {
+    expect(parseBodyWeight('82.4', 'kg')).toBe(82_400);
+    expect(parseBodyWeight('180', 'lb')).toBe(81_647);
+    expect(parseBodyWeight('0', 'kg')).toBeNull();
+    expect(parseBodyWeight('8240000', 'kg')).toBeNull();
   });
 });
 

@@ -717,10 +717,14 @@ paths:
                 media_id: { type: [string, "null"], format: uuid, description: Null removes the logo }
       responses:
         "200":
-          description: The settings as they now stand
+          description: The logo as it now stands
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Settings" }
+              schema:
+                type: object
+                required: [logo_media_id]
+                properties:
+                  logo_media_id: { type: [string, "null"], format: uuid }
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1112,8 +1116,9 @@ paths:
         and no ledger entry changes. An unpaid invoice can still be settled.
 
         Devices are told through sync: the `clients` row arrives with
-        `erased_at` set, and anything a device had queued for the client is
-        refused as `not_found`. Repeating the call answers with the first
+        `erased_at` set, and records a device had queued about the client are
+        refused as `not_found`. A payment or an attendance mark is a fact for
+        the books and is still taken, without its notes or reference. Repeating the call answers with the first
         erasure's time.
       requestBody:
         required: true

@@ -43,10 +43,10 @@ leaves:
 | | |
 |---|---|
 | Server tests | 366 test functions, unit and integration, green (the live S3 test skips without a store) |
-| Client tests | 369 offline (the day tests in two time zones), plus 15 against a live server |
+| Client tests | 375 offline (the day tests in two time zones), plus 15 against a live server |
 | Production Go | ~29,100 lines |
 | Test Go | ~16,900 lines |
-| Migrations | 25, each verified to roll back and reapply |
+| Migrations | 26, each verified to roll back and reapply |
 | Tables | 47, every one under forced row-level security |
 | Client routes | 60, on Expo SDK 54 |
 
@@ -103,7 +103,8 @@ could do neither: it asked for a waist once, at intake, and never showed it.
   delivered sessions stay under "Erased client", and no ledger entry changes.
   It works with an unpaid invoice or unused sessions, because a privacy
   request cannot wait for them, and says so first. Other devices forget the
-  client at their next sync, and work they had queued about them is refused.
+  client at their next sync. Records they had queued about the client are
+  refused; a payment or an attendance mark is still taken, without its words.
 
 Kept by an erasure, and said on the screen: package names, invoice lines,
 reasons typed on corrections, saved places and group sessions' notes. The
