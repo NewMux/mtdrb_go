@@ -34,9 +34,9 @@ type WorkoutExercise struct {
 	ServerSeq             int64   `json:"server_seq"`
 }
 
-// maxExerciseNote bounds the note on one exercise of a workout, in
-// characters, as the column's check does.
-const maxExerciseNote = 2000
+// maxLogNote bounds a note on a set or on one exercise of a workout, in
+// characters. The app holds the same limit.
+const maxLogNote = 2000
 
 // SwapExerciseInput puts another exercise in a prescription's place.
 type SwapExerciseInput struct {
@@ -107,9 +107,9 @@ type NoteExerciseInput struct {
 // clears it. It never changes which exercise is in the slot.
 func (s *Service) NoteExercise(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in NoteExerciseInput) (WorkoutExercise, error) {
 	notes := strings.TrimSpace(in.Notes)
-	if utf8.RuneCountInString(notes) > maxExerciseNote {
+	if utf8.RuneCountInString(notes) > maxLogNote {
 		return WorkoutExercise{}, errs.Invalid(errs.CodeValidation,
-			"an exercise note is limited to %d characters", maxExerciseNote).
+			"an exercise note is limited to %d characters", maxLogNote).
 			WithField("notes", "is too long")
 	}
 	if err := checkSlot(ctx, tx, in.WorkoutID, in.SlotID, in.ExerciseID); err != nil {

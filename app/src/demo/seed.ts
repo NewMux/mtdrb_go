@@ -645,6 +645,8 @@ export async function seedLogger(db: Database): Promise<void> {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [newId(), workout.id, rx.id, instead.id, rx.exercise_id, 'Rack was taken. Felt strong here; start one step heavier next time.', at, at],
       );
+      // Done instead of it, not as well as it.
+      await db.execute(`DELETE FROM set_logs WHERE workout_session_id = ? AND exercise_id = ?`, [workout.id, rx.exercise_id]);
       for (let set = 1; set <= (rx.target_sets ?? 3); set++) {
         await db.execute(
           `INSERT INTO set_logs (id, workout_session_id, exercise_id, program_exercise_id, set_index, reps, load_grams,

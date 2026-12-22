@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -187,6 +188,18 @@ func (s *Service) LogSet(ctx context.Context, tx pgx.Tx, tenantID ids.ID, in Log
 	if in.RIR != nil && (*in.RIR < 0 || *in.RIR > 10) {
 		return SetLog{}, errs.Invalid(errs.CodeValidation, "reps in reserve must be between 0 and 10").
 			WithField("rir", "must be between 0 and 10")
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(in.Notes)) > maxLogNote {
+		return SetLog{}, errs.Invalid(errs.CodeValidation, "a set note is limited to %d characters", maxLogNote).
+			WithField("notes", "is too long")
+	}
+	// The foreign keys look past row-level security, so they alone would let a
+	// set take a place in another practice's workout.
+	if err := workoutVisible(ctx, tx, in.WorkoutID); err != nil {
+		return SetLog{}, err
+	}
+	if err := exerciseVisible(ctx, tx, in.ExerciseID); err != nil {
+		return SetLog{}, err
 	}
 
 	if in.ID != nil {
@@ -421,6 +434,10 @@ type CloneResult struct {
 // so the trainer confirms each one as it is actually done — prefilled numbers
 // that silently count as performed would put lifts in a client's history that
 // never happened.
+//
+// Sets already in this workout are left alone, as the app's own Repeat leaves
+// them: with one set done, last time's second and third come in after it.
+// Calling it again therefore adds nothing.
 func (s *Service) ClonePreviousSets(ctx context.Context, tx pgx.Tx, tenantID, workoutID, exerciseID ids.ID) (CloneResult, error) {
 	var clientID ids.ID
 	if err := tx.QueryRow(ctx,
@@ -440,16 +457,30 @@ func (s *Service) ClonePreviousSets(ctx context.Context, tx pgx.Tx, tenantID, wo
 		return CloneResult{}, errs.NotFound("previous performance of this exercise")
 	}
 
-	result := CloneResult{WorkoutID: workoutID, ClonedFrom: &previous.WorkoutID}
+	var working, index int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE NOT is_warmup), coalesce(max(set_index), 0)
+		  FROM set_logs
+		 WHERE workout_session_id = $1 AND exercise_id = $2 AND deleted_at IS NULL`,
+		workoutID, exerciseID).Scan(&working, &index); err != nil {
+		return CloneResult{}, errs.Internal(err, "count the sets already logged")
+	}
+
+	result := CloneResult{WorkoutID: workoutID, ClonedFrom: &previous.WorkoutID, Sets: []SetLog{}}
 	notCompleted := false
 	for _, prev := range previous.Sets {
 		if prev.IsWarmup {
 			continue
 		}
+		if working > 0 {
+			working--
+			continue
+		}
+		index++
 		logged, err := s.LogSet(ctx, tx, tenantID, LogSetInput{
 			WorkoutID:   workoutID,
 			ExerciseID:  exerciseID,
-			SetIndex:    prev.SetIndex,
+			SetIndex:    index,
 			Reps:        prev.Reps,
 			LoadGrams:   prev.LoadGrams,
 			RPETenths:   prev.RPETenths,

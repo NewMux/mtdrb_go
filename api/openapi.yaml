@@ -2055,6 +2055,10 @@ paths:
         **not completed**, so the trainer confirms each as it is actually done
         — prefilled numbers that silently counted as performed would put lifts
         in a client's history that never happened. Warm-ups are skipped.
+
+        Sets already in this workout are left alone: with one set done, last
+        time's second and third come in after it. `sets` holds only those
+        added, so a repeated call answers with none.
       responses:
         "201":
           description: Prefilled
@@ -4152,7 +4156,7 @@ components:
         tempo: { type: string }
         is_warmup: { type: boolean }
         completed: { type: boolean, default: true }
-        notes: { type: string }
+        notes: { type: string, maxLength: 2000 }
         form_check_media_id: { type: string, format: uuid, nullable: true }
 
     VolumePoint:

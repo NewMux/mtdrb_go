@@ -220,6 +220,12 @@ export default function WorkoutScreen() {
     after();
   };
 
+  /**
+   * Holds the screen on this exercise. Left to itself it moves on once the
+   * prescribed sets are ticked, which would close a note half typed.
+   */
+  const stay = () => { if (active) setCurrent(active.id); };
+
   const saveSet = async (set: LoggedSet, change: SetInput) => {
     if (!db) return;
     setEditing(null);
@@ -256,6 +262,8 @@ export default function WorkoutScreen() {
     }
     after();
   };
+
+  const openSwap = () => { stay(); setPicking(false); setSwapping(true); };
 
   const saveNote = async (text: string) => {
     if (!db || !active) return;
@@ -311,13 +319,13 @@ export default function WorkoutScreen() {
   const menuActions: SheetAction[] = active ? [
     ...(canSwap ? [{
       label: t('logger.swapAction'), detail: active.rx ? t('logger.swapHint') : t('logger.replaceHint'),
-      icon: 'swap' as const, onPress: () => { setPicking(false); setSwapping(true); },
+      icon: 'swap' as const, onPress: openSwap,
     }] : []),
     ...(active.swappedFrom ? [{
       label: t('logger.swapBack', { exercise: active.swappedFrom.name }), icon: 'repeat' as const,
       onPress: () => { void swapTo(active.swappedFrom!.id, active.swappedFrom!.name); },
     }] : []),
-    { label: t(active.note ? 'logger.editNote' : 'logger.addNote'), icon: 'note', onPress: () => setNoting(true) },
+    { label: t(active.note ? 'logger.editNote' : 'logger.addNote'), icon: 'note', onPress: () => { stay(); setNoting(true); } },
   ] : [];
 
   return (
@@ -405,7 +413,7 @@ export default function WorkoutScreen() {
           <Section plain>
             {warnings.data?.get(active.exerciseId) ? (
               <InjuryWarning exercise={active.name} hits={warnings.data.get(active.exerciseId)!} style={{ marginBottom: space.md }}
-                onSwap={canSwap ? () => { setPicking(false); setSwapping(true); } : undefined} />
+                onSwap={canSwap ? openSwap : undefined} />
             ) : null}
             <Card>
               <HStack justify="space-between" align="flex-start">
@@ -435,7 +443,7 @@ export default function WorkoutScreen() {
                 <ExerciseNoteEditor key={active.id} initial={active.note} onSave={(text) => { void saveNote(text); }} onCancel={() => setNoting(false)} />
               ) : active.note ? (
                 <Pressable accessibilityRole="button" accessibilityLabel={`${t('logger.editNote')}. ${active.note}`}
-                  onPress={() => { tap('select'); setNoting(true); }} style={({ pressed }) => [s.note, pressed && { opacity: 0.6 }]}>
+                  onPress={() => { tap('select'); stay(); setNoting(true); }} style={({ pressed }) => [s.note, pressed && { opacity: 0.6 }]}>
                   <Icon name="note" size={16} color={c.indigo} />
                   <T variant="subhead" style={{ flex: 1 }}>{active.note}</T>
                 </Pressable>
@@ -493,7 +501,7 @@ export default function WorkoutScreen() {
                     <SetRow
                       set={set} units={units} position={set.isWarmup === 1 ? null : working.indexOf(set) + 1}
                       open={editing === set.id} onToggle={() => { void toggle(set); }}
-                      onEdit={() => setEditing(editing === set.id ? null : set.id)}
+                      onEdit={() => { stay(); setEditing(editing === set.id ? null : set.id); }}
                     />
                     {editing === set.id ? (
                       <SetEditor

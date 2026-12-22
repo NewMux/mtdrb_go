@@ -4274,6 +4274,10 @@ export interface paths {
          *     **not completed**, so the trainer confirms each as it is actually done
          *     — prefilled numbers that silently counted as performed would put lifts
          *     in a client's history that never happened. Warm-ups are skipped.
+         *
+         *     Sets already in this workout are left alone: with one set done, last
+         *     time's second and third come in after it. `sets` holds only those
+         *     added, so a repeated call answers with none.
          */
         post: {
             parameters: {

@@ -223,6 +223,63 @@ func TestASetKeepsOnlyAPrescriptionFromItsOwnProgramme(t *testing.T) {
 	}
 }
 
+// Repeating last time fills in what is left and never replaces what was done
+// today, however often it is asked for.
+func TestCloningLastTimeLeavesTodaysSetsAlone(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	squat := f.exerciseNamed(t, "Back Squat")
+	client := f.newClient(t, "Dana")
+	before, _ := f.plannedWorkout(t, client, squat)
+	today, _ := f.plannedWorkout(t, client, squat)
+
+	if err := f.tx(t, func(tx pgx.Tx) error {
+		log := func(workout ids.ID, index, reps int, warmup bool) error {
+			_, err := f.svc.LogSet(ctx, tx, f.tenantID, programming.LogSetInput{
+				WorkoutID: workout, ExerciseID: squat, SetIndex: index, Reps: ptr(reps), IsWarmup: warmup})
+			return err
+		}
+		for i := 1; i <= 3; i++ {
+			if err := log(before, i, 5, false); err != nil {
+				return err
+			}
+		}
+		if err := log(today, 1, 10, true); err != nil {
+			return err
+		}
+		if err := log(today, 2, 7, false); err != nil {
+			return err
+		}
+		for round, added := range []int{2, 0} {
+			got, err := f.svc.ClonePreviousSets(ctx, tx, f.tenantID, today, squat)
+			if err != nil {
+				return err
+			}
+			if got.Sets == nil || len(got.Sets) != added {
+				t.Errorf("round %d added %v, want %d sets", round, got.Sets, added)
+			}
+		}
+		w, err := f.svc.GetWorkout(ctx, tx, today)
+		if err != nil {
+			return err
+		}
+		if len(w.Sets) != 4 {
+			t.Fatalf("the workout holds %d sets, want 4", len(w.Sets))
+		}
+		if !w.Sets[0].IsWarmup || *w.Sets[1].Reps != 7 || !w.Sets[1].Completed {
+			t.Errorf("what was done today changed: %+v", w.Sets[:2])
+		}
+		for _, set := range w.Sets[2:] {
+			if set.Completed || *set.Reps != 5 {
+				t.Errorf("a set from last time came in as %+v", set)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestASwapOrNoteIsRefusedWhenItCannotBeKept(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
@@ -250,16 +307,38 @@ func TestASwapOrNoteIsRefusedWhenItCannotBeKept(t *testing.T) {
 	note := func(in programming.NoteExerciseInput) func(pgx.Tx) error {
 		return func(tx pgx.Tx) error { _, err := f.svc.NoteExercise(ctx, tx, f.tenantID, in); return err }
 	}
+	set := func(in programming.LogSetInput) func(pgx.Tx) error {
+		in.SetIndex = 1
+		return func(tx pgx.Tx) error { _, err := f.svc.LogSet(ctx, tx, f.tenantID, in); return err }
+	}
+	// Another practice's workout, which the foreign key alone would accept.
+	theirWorkout := ids.New()
+	if err := f.pool.InTenantTx(ctx, other, func(tx pgx.Tx) error {
+		theirClient := ids.New()
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO clients (id, tenant_id, full_name) VALUES ($1, $2, 'Theirs')`, theirClient, other); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx,
+			`INSERT INTO workout_sessions (id, tenant_id, client_id, performed_on) VALUES ($1, $2, $3, '2026-04-01')`,
+			theirWorkout, other, theirClient)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		run  func(pgx.Tx) error
 		kind errs.Kind
 	}{
-		"another practice's exercise": {swap(programming.SwapExerciseInput{WorkoutID: workoutID, SlotID: rx, ExerciseID: foreign}), errs.KindNotFound},
-		"replacing theirs":            {swap(programming.SwapExerciseInput{WorkoutID: workoutID, SlotID: rx, ExerciseID: press, SwappedFromID: &foreign}), errs.KindNotFound},
-		"no such workout":             {swap(programming.SwapExerciseInput{WorkoutID: ids.New(), SlotID: rx, ExerciseID: press}), errs.KindNotFound},
-		"nothing to replace":          {swap(programming.SwapExerciseInput{WorkoutID: workoutID, SlotID: ids.New(), ExerciseID: press}), errs.KindInvalid},
-		"no slot":                     {note(programming.NoteExerciseInput{WorkoutID: workoutID, ExerciseID: squat, Notes: "x"}), errs.KindInvalid},
-		"a note too long":             {note(programming.NoteExerciseInput{WorkoutID: workoutID, SlotID: rx, ExerciseID: squat, Notes: strings.Repeat("ي", 2001)}), errs.KindInvalid},
+		"another practice's exercise":          {swap(programming.SwapExerciseInput{WorkoutID: workoutID, SlotID: rx, ExerciseID: foreign}), errs.KindNotFound},
+		"replacing theirs":                     {swap(programming.SwapExerciseInput{WorkoutID: workoutID, SlotID: rx, ExerciseID: press, SwappedFromID: &foreign}), errs.KindNotFound},
+		"a set in another practice's workout":  {set(programming.LogSetInput{WorkoutID: theirWorkout, ExerciseID: squat}), errs.KindNotFound},
+		"a set of another practice's exercise": {set(programming.LogSetInput{WorkoutID: workoutID, ExerciseID: foreign}), errs.KindNotFound},
+		"a set note too long":                  {set(programming.LogSetInput{WorkoutID: workoutID, ExerciseID: squat, Notes: strings.Repeat("ي", 2001)}), errs.KindInvalid},
+		"no such workout":                      {swap(programming.SwapExerciseInput{WorkoutID: ids.New(), SlotID: rx, ExerciseID: press}), errs.KindNotFound},
+		"nothing to replace":                   {swap(programming.SwapExerciseInput{WorkoutID: workoutID, SlotID: ids.New(), ExerciseID: press}), errs.KindInvalid},
+		"no slot":                              {note(programming.NoteExerciseInput{WorkoutID: workoutID, ExerciseID: squat, Notes: "x"}), errs.KindInvalid},
+		"a note too long":                      {note(programming.NoteExerciseInput{WorkoutID: workoutID, SlotID: rx, ExerciseID: squat, Notes: strings.Repeat("ي", 2001)}), errs.KindInvalid},
 	} {
 		if err := f.tx(t, c.run); err == nil || errs.KindOf(err) != c.kind {
 			t.Errorf("%s: got %v, want kind %v", name, err, c.kind)

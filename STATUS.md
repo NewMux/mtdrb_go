@@ -42,7 +42,7 @@ leaves:
 
 | | |
 |---|---|
-| Server tests | 328 test functions, unit and integration, green (the live S3 test skips without a store) |
+| Server tests | 329 test functions, unit and integration, green (the live S3 test skips without a store) |
 | Client tests | 307 offline (the day tests in two time zones), plus 13 against a live server |
 | Production Go | ~23,700 lines |
 | Test Go | ~14,100 lines |
@@ -106,7 +106,8 @@ Found on the way and fixed:
 | Bug | Cause |
 |---|---|
 | Ticking a set wiped its note, tempo, RIR and rest | The tick sent a whole set built from the four fields the screen had |
-| *Repeat* replaced sets already done today with last week's, unticked, and lost their prescription | It numbered from 1 whatever was there |
+| *Repeat* replaced sets already done today with last week's, unticked, and lost their prescription | It numbered from 1 whatever was there, on the device and in `clone-previous` |
+| A set could be logged into another practice's workout, given its id | The same foreign key; the workout and exercise are now looked up under row-level security |
 | A set was refused for good when its prescription had been removed on another device | The foreign key failed the operation. The link is now dropped and the set kept |
 | A set could name another client's, or another practice's, prescription | A foreign key looks past row-level security; the prescription must now be in the workout's own programme |
 | A load such as 97.5 was cut to "97" or "9." between the stepper's buttons | Fixed type size in a phone's half width; the figure now shrinks to fit |

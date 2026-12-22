@@ -249,6 +249,10 @@ it('seeds the demo with a swap to repeat and notes to read, once', async () => {
     const offers = await Promise.all(next.day.prescriptions.map((p) => lastSwap(demo, dana, p.id, id)));
     const offered = offers.filter((o) => o !== null);
     expect(offered).toHaveLength(1);
+    // Done instead of the prescribed lift, not as well as it.
+    expect(await demo.select(
+      `SELECT 1 FROM workout_exercises we JOIN set_logs sl ON sl.workout_session_id = we.workout_session_id
+          AND sl.exercise_id = we.swapped_from_exercise_id`)).toEqual([]);
     expect((await lastExerciseNote(demo, dana, offered[0]!.id, id))?.notes).toBeTruthy();
     expect((await demo.selectOne<{ n: number }>(`SELECT count(*) AS n FROM set_logs WHERE notes <> ''`))!.n).toBe(2);
 
